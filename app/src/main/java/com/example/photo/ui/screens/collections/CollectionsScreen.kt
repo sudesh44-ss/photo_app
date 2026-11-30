@@ -1,6 +1,7 @@
 package com.example.photo.ui.screens.collections
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.photo.model.CollectionItem
@@ -73,6 +75,7 @@ import com.example.photo.ui.theme.AppSpacing
 import com.example.photo.ui.theme.GlassBorder
 import com.example.photo.ui.theme.GlassCardFill
 import com.example.photo.ui.theme.LocalAppColors
+import com.example.photo.ui.theme.PastelCoralRose
 import com.example.photo.ui.theme.TextSecondary
 
 /**
@@ -85,7 +88,9 @@ import com.example.photo.ui.theme.TextSecondary
 @Composable
 fun CollectionsScreen(
     collections: List<CollectionItem>,
+    deletedCount: Int = 0,
     onCollectionClick: (CollectionItem) -> Unit,
+    onNavigateToRecycleBin: () -> Unit = {},
     onCreateCollection: (String, String) -> Unit,
     onRenameCollection: (String, String, String?) -> Unit,
     onDeleteCollection: (String) -> Unit,
@@ -196,25 +201,29 @@ fun CollectionsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // Auto Collections
-                    if (autoCollections.isNotEmpty()) {
-                        item(span = { GridItemSpan(2) }) {
-                            Text(
-                                text = "Smart Collections",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.textPrimary
-                                ),
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
-                        }
-                        items(autoCollections, key = { it.id }) { collection ->
-                            CollectionCard(
-                                collection = collection,
-                                onClick = { onCollectionClick(collection) }
-                            )
-                        }
+                    // Smart Collections (2-Column Grid)
+                    item(span = { GridItemSpan(2) }) {
+                        Text(
+                            text = "Smart Collections",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary
+                            ),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                    items(autoCollections, key = { it.id }) { collection ->
+                        CollectionCard(
+                            collection = collection,
+                            onClick = { onCollectionClick(collection) }
+                        )
+                    }
+                    item(key = "col_recycle_bin") {
+                        RecycleBinCollectionCard(
+                            deletedCount = deletedCount,
+                            onClick = onNavigateToRecycleBin
+                        )
                     }
 
                     // User Collections
@@ -315,7 +324,7 @@ fun CollectionsScreen(
                     }
                 }
 
-                val totalCollections = autoCollections.size + userCollections.size
+                val totalCollections = autoCollections.size + 1 + userCollections.size
                 if (totalCollections > 4) {
                     GlassFastScrollbar(
                         gridState = gridState,
@@ -632,5 +641,120 @@ fun CollectionsScreen(
             },
             onDismiss = { showDeleteBatchConfirm = false }
         )
+    }
+}
+
+/**
+ * Recycle Bin Card for Smart Collections:
+ * Completes the 2x2 Smart Collections grid alongside Favorites, Saved Items, and Tagged.
+ * - Leading Icon: 40.dp CircleShape soft light-pastel coral-rose translucent ring
+ *   (Color(0x24FDA4AF) fill, 1.dp Color(0x52FDA4AF) border, #FDA4AF / #E11D48 monochrome trash line icon, zero outer glow).
+ * - Title: "Recycle Bin" (15.sp SemiBold)
+ * - Subtitle: "Deleted screenshots" (12.sp Normal)
+ * - Bottom Row: "${deletedCount} items" (11.sp Medium) + monochrome "Auto" pill badge (1.dp border).
+ */
+@Composable
+private fun RecycleBinCollectionCard(
+    deletedCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    val shape = RoundedCornerShape(AppRadii.cardLarge)
+    val cardBorder = BorderStroke(1.dp, colors.cardBorderBrush)
+    val cardFillModifier = Modifier.background(colors.cardFillBrush)
+    val iconTint = if (colors.isDark) PastelCoralRose.copy(alpha = 0.90f) else Color(0xFFE11D48)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(cardFillModifier)
+            .border(cardBorder, shape)
+            .clickable(onClick = onClick)
+            .padding(14.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x24FDA4AF))
+                        .border(1.dp, Color(0x52FDA4AF), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Trash,
+                        contentDescription = "Recycle Bin",
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "Recycle Bin",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Deleted screenshots",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = colors.textSecondary
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "$deletedCount items",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textSecondary
+                    )
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.surfaceElevated)
+                        .border(1.dp, colors.border, CircleShape)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "Auto",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary
+                        )
+                    )
+                }
+            }
+        }
     }
 }

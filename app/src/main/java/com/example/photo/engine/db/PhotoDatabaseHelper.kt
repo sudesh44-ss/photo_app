@@ -23,6 +23,14 @@ class PhotoDatabaseHelper(context: Context) : SQLiteOpenHelper(
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
         ensureDefaultCollections(db)
+        ensurePerformanceIndexes(db)
+    }
+
+    private fun ensurePerformanceIndexes(db: SQLiteDatabase) {
+        try {
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_images_active_lookup ON images(is_hidden, is_recycled, date_added DESC);")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_image_categories_img ON image_categories(image_id);")
+        } catch (_: Exception) {}
     }
 
     private fun ensureDefaultCollections(db: SQLiteDatabase) {
@@ -81,6 +89,8 @@ class PhotoDatabaseHelper(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_images_hidden ON images(is_hidden);")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_images_vault ON images(vault_file_path);")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_images_hidden_by_folder ON images(hidden_by_folder_id);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_images_active_lookup ON images(is_hidden, is_recycled, date_added DESC);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_image_categories_img ON image_categories(image_id);")
 
         // 2. OCR Data Table
         db.execSQL(

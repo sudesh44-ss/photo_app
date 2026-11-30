@@ -1,6 +1,7 @@
 package com.example.photo.ui.screens.library
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -130,6 +132,12 @@ fun LibraryScreen(
     var showCollectionDialog by remember { mutableStateOf(false) }
     var showCategoryTagDialog by remember { mutableStateOf(false) }
 
+    val gridState = rememberLazyGridState()
+
+    BackHandler(enabled = isSelectionMode) {
+        onCloseSelection()
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -139,7 +147,13 @@ fun LibraryScreen(
             // Top Bar
             GlassTopBar(
                 title = "Image Library",
-                onBackClick = onBackClick,
+                onBackClick = {
+                    if (isSelectionMode) {
+                        onCloseSelection()
+                    } else {
+                        onBackClick()
+                    }
+                },
                 actions = {
                     IconButton(onClick = { showSortSheet = true }) {
                         Icon(
@@ -203,6 +217,7 @@ fun LibraryScreen(
                 ScreenshotGrid(
                     items = items,
                     columns = columns,
+                    gridState = gridState,
                     selectedIds = selectedIds,
                     isSelectionMode = isSelectionMode,
                     onItemClick = { item ->

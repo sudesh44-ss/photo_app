@@ -1,6 +1,7 @@
 package com.example.photo.ui.screens.collections
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -90,6 +92,12 @@ fun CollectionDetailScreen(
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
     val isSelectionMode = selectedIds.isNotEmpty()
 
+    val gridState = rememberLazyGridState()
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedIds = emptySet()
+    }
+
     var sortOrder by remember { mutableStateOf(SortOrder.RECENTLY_ADDED) }
     var showSortSheet by remember { mutableStateOf(false) }
 
@@ -118,7 +126,13 @@ fun CollectionDetailScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             GlassTopBar(
                 title = collection?.name ?: "Collection",
-                onBackClick = onBackClick,
+                onBackClick = {
+                    if (isSelectionMode) {
+                        selectedIds = emptySet()
+                    } else {
+                        onBackClick()
+                    }
+                },
                 actions = {
                     // Sort action
                     IconButton(onClick = { showSortSheet = true }) {
@@ -190,6 +204,7 @@ fun CollectionDetailScreen(
                 ScreenshotGrid(
                     items = sortedItems,
                     columns = columns,
+                    gridState = gridState,
                     selectedIds = selectedIds,
                     isSelectionMode = isSelectionMode,
                     onItemClick = { item ->

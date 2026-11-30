@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -77,6 +78,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.photo.util.AppImageLoader
+import java.io.File
 import com.example.photo.model.CategoryItem
 import com.example.photo.model.CollectionItem
 import com.example.photo.model.ScreenshotItem
@@ -156,10 +161,14 @@ fun ViewerScreen(
 
     val context = LocalContext.current
 
-    val imageKey = item.vaultFilePath ?: item.uri.toString()
-    var highResBitmap by remember(imageKey) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(imageKey) {
-        highResBitmap = ThumbnailCache.loadThumbnail(context, item.uri, 1600, item.vaultFilePath)
+    val fullResModel = remember(item.id, item.vaultFilePath, item.uri) {
+        item.vaultFilePath?.let { File(it) } ?: item.uri
+    }
+    val viewerImageRequest = remember(fullResModel) {
+        ImageRequest.Builder(context)
+            .data(fullResModel)
+            .crossfade(150)
+            .build()
     }
 
     // Zoom & Pan state
@@ -174,6 +183,25 @@ fun ViewerScreen(
     var showCollectionDialog by remember { mutableStateOf(false) }
     var showTagsDialog by remember { mutableStateOf(false) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
+
+    val hasOpenOverlay = scale > 1.05f || isFullScreen || showMenu || showDeleteConfirm ||
+        showCategoryDialog || showCollectionDialog || showTagsDialog || showFeedbackDialog
+
+    BackHandler(enabled = hasOpenOverlay) {
+        when {
+            showDeleteConfirm -> showDeleteConfirm = false
+            showCategoryDialog -> showCategoryDialog = false
+            showCollectionDialog -> showCollectionDialog = false
+            showTagsDialog -> showTagsDialog = false
+            showFeedbackDialog -> showFeedbackDialog = false
+            showMenu -> showMenu = false
+            scale > 1.05f -> {
+                scale = 1f
+                offset = Offset.Zero
+            }
+            isFullScreen -> isFullScreen = false
+        }
+    }
 
     val formattedDate = remember(item.dateAdded) {
         val sdf = SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault())
@@ -461,21 +489,20 @@ fun ViewerScreen(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (highResBitmap != null) {
-                        Image(
-                            bitmap = highResBitmap!!.asImageBitmap(),
-                            contentDescription = item.filename,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer(
-                                    scaleX = scale,
-                                    scaleY = scale,
-                                    translationX = offset.x,
-                                    translationY = offset.y
-                                )
-                        )
-                    }
+                    AsyncImage(
+                        model = viewerImageRequest,
+                        imageLoader = AppImageLoader.get(context),
+                        contentDescription = item.filename,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offset.x,
+                                translationY = offset.y
+                            )
+                    )
 
                     if (scale > 1f) {
                         Box(

@@ -35,7 +35,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Scale
 import com.example.photo.model.ScreenshotItem
+import com.example.photo.util.AppImageLoader
+import com.example.photo.util.ThumbnailCacheManager
 import java.io.File
 import com.example.photo.ui.theme.AppIcons
 import com.example.photo.ui.theme.AppRadii
@@ -146,11 +151,42 @@ fun ScreenshotGridItem(
 ) {
     val context = LocalContext.current
     val colors = LocalAppColors.current
-    val imageKey = item.vaultFilePath ?: item.uri.toString()
-    var bitmap by remember(imageKey) { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(imageKey) {
-        bitmap = ThumbnailCache.loadThumbnail(context, item.uri, 300, item.vaultFilePath)
+    val thumbManager = remember { ThumbnailCacheManager.getInstance(context) }
+    val thumbFile = remember(item.id, item.isHidden) {
+        thumbManager.getThumbnailFile(item.id, item.isHidden)
+    }
+    val hasDiskThumb = remember(thumbFile, item.id) {
+        thumbFile.exists() && thumbFile.length() > 0L
+    }
+
+    if (!hasDiskThumb) {
+        LaunchedEffect(item.id, item.isHidden) {
+            thumbManager.getOrCreateThumbnail(
+                id = item.id,
+                uri = item.uri,
+                filePath = item.filePath,
+                isHidden = item.isHidden,
+                vaultFilePath = item.vaultFilePath
+            )
+        }
+    }
+
+    val model = remember(item.id, item.isHidden, hasDiskThumb) {
+        if (hasDiskThumb) {
+            thumbFile
+        } else {
+            item.vaultFilePath?.let { File(it) } ?: item.uri
+        }
+    }
+
+    val imageRequest = remember(model) {
+        ImageRequest.Builder(context)
+            .data(model)
+            .size(ThumbnailCacheManager.THUMBNAIL_SIZE, ThumbnailCacheManager.THUMBNAIL_SIZE)
+            .scale(Scale.FILL)
+            .crossfade(false)
+            .build()
     }
 
     Box(
@@ -168,26 +204,13 @@ fun ScreenshotGridItem(
                 onLongClick = onLongClick
             )
     ) {
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap!!.asImageBitmap(),
-                contentDescription = item.filename,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = AppIcons.Gallery,
-                    contentDescription = null,
-                    tint = colors.textSecondary.copy(alpha = 0.35f),
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-        }
+        AsyncImage(
+            model = imageRequest,
+            imageLoader = AppImageLoader.get(context),
+            contentDescription = item.filename,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
 
         // Favorite Badge
         if (item.isFavorite) {

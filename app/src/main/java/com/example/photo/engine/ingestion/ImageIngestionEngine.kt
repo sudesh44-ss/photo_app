@@ -16,6 +16,7 @@ import com.example.photo.engine.db.dao.QueuePriority
 import com.example.photo.engine.db.dao.QueueState
 import com.example.photo.model.ScanProgressInfo
 import com.example.photo.model.ScanState
+import com.example.photo.util.ThumbnailCacheManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -276,6 +277,16 @@ class ImageIngestionEngine(
                         status = "PENDING"
                     )
                     discovered.add(entity)
+
+                    // Pre-generate 360px WebP thumbnail on background IO
+                    try {
+                        ThumbnailCacheManager.getInstance(context).getOrCreateThumbnail(
+                            id = id,
+                            uri = uri,
+                            filePath = path,
+                            isHidden = false
+                        )
+                    } catch (_: Exception) {}
 
                     if (!isTrashedInMediaStore) {
                         queueItemsToEnqueue.add(

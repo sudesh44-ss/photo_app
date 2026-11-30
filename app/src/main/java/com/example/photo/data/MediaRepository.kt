@@ -61,6 +61,7 @@ import com.example.photo.model.ScanState
 import com.example.photo.model.ScreenshotItem
 import com.example.photo.model.SortOrder
 import com.example.photo.ui.components.ThumbnailCache
+import com.example.photo.util.ThumbnailCacheManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -177,6 +178,19 @@ class MediaRepository(private val context: Context) {
     private val _hiddenCategories = MutableStateFlow<List<CategoryItem>>(emptyList())
     val hiddenCategories: StateFlow<List<CategoryItem>> = _hiddenCategories.asStateFlow()
 
+    // Optimistic instant UI update tracking flows (<16ms)
+    private val _pendingHiddenIds = MutableStateFlow<Set<Long>>(emptySet())
+    val pendingHiddenIds: StateFlow<Set<Long>> = _pendingHiddenIds.asStateFlow()
+
+    private val _pendingHiddenCategoryIds = MutableStateFlow<Set<String>>(emptySet())
+    val pendingHiddenCategoryIds: StateFlow<Set<String>> = _pendingHiddenCategoryIds.asStateFlow()
+
+    private val _pendingUnhiddenIds = MutableStateFlow<Set<Long>>(emptySet())
+    val pendingUnhiddenIds: StateFlow<Set<Long>> = _pendingUnhiddenIds.asStateFlow()
+
+    private val _pendingUnhiddenCategoryIds = MutableStateFlow<Set<String>>(emptySet())
+    val pendingUnhiddenCategoryIds: StateFlow<Set<String>> = _pendingUnhiddenCategoryIds.asStateFlow()
+
     private val _collections = MutableStateFlow<List<CollectionItem>>(listOf(
         CollectionItem(
             id = "col_favorites",
@@ -244,6 +258,27 @@ class MediaRepository(private val context: Context) {
         _hiddenItems.value = hidden
         recalculateCollectionCounts()
         updateAllExistingTags()
+        pregenerateMissingThumbnails()
+    }
+
+    fun pregenerateMissingThumbnails() {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val thumbManager = ThumbnailCacheManager.getInstance(context)
+                val currentItems = _items.value
+                for (item in currentItems) {
+                    if (!thumbManager.hasThumbnail(item.id, item.isHidden)) {
+                        thumbManager.getOrCreateThumbnail(
+                            id = item.id,
+                            uri = item.uri,
+                            filePath = item.filePath,
+                            isHidden = item.isHidden,
+                            vaultFilePath = item.vaultFilePath
+                        )
+                    }
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     init {
@@ -763,6 +798,7 @@ class MediaRepository(private val context: Context) {
     fun permanentlyDelete(ids: Set<Long>) {
         try {
             imageRecordDao.permanentlyDelete(ids)
+            ThumbnailCacheManager.getInstance(context).onImagesDeleted(ids)
         } catch (_: Exception) {}
 
         reloadItemsAndRecycleBin()
@@ -770,7 +806,9 @@ class MediaRepository(private val context: Context) {
 
     fun emptyRecycleBin() {
         try {
+            val recycledIds = _recycledItems.value.map { it.id }.toSet()
             imageRecordDao.emptyRecycleBin()
+            ThumbnailCacheManager.getInstance(context).onImagesDeleted(recycledIds)
         } catch (_: Exception) {}
 
         reloadItemsAndRecycleBin()
@@ -975,59 +1013,103 @@ class MediaRepository(private val context: Context) {
     }
 
     suspend fun hideCategories(categoryIds: List<String>): VaultOperationResult = withContext(Dispatchers.IO) {
-        val allUrisNeedingConsent = mutableListOf<Uri>()
-        var totalSuccess = 0
-        var totalFailure = 0
+        if (categoryIds.isEmpty()) return@withContext VaultOperationResult()
+        val catSet = categoryIds.toSet()
+        _pendingHiddenCategoryIds.value = _pendingHiddenCategoryIds.value + catSet
+        _pendingUnhiddenCategoryIds.value = _pendingUnhiddenCategoryIds.value - catSet
 
-        for (catId in categoryIds) {
-            val fromDb = categoryDao.getImagesForCategory(catId)
-            val fromMemory = _items.value.filter {
-                !it.isRecycled && !it.isHidden && (it.categoryId == catId || catId in it.additionalCategoryIds)
-            }.map { it.id }
-            val allImageIds = (fromDb + fromMemory).distinct()
-
-            if (allImageIds.isNotEmpty()) {
-                val result = hiddenVaultManager.hideImages(allImageIds.toSet(), hiddenByFolderId = catId)
-                totalSuccess += result.successCount
-                totalFailure += result.failureCount
-                allUrisNeedingConsent.addAll(result.urisNeedingDeleteConsent)
-            }
-            categoryDao.hideCategory(catId, true)
+        val containedImageIds = _items.value
+            .filter { it.categoryId in catSet || it.additionalCategoryIds.any { c -> c in catSet } }
+            .map { it.id }
+            .toSet()
+        if (containedImageIds.isNotEmpty()) {
+            _pendingHiddenIds.value = _pendingHiddenIds.value + containedImageIds
+            _pendingUnhiddenIds.value = _pendingUnhiddenIds.value - containedImageIds
+            ThumbnailCacheManager.getInstance(context).onImagesHidden(containedImageIds)
         }
 
-        _categories.value = categoryDao.getAllCategories()
-        _hiddenCategories.value = categoryDao.getHiddenCategories()
-        reloadItemsAndRecycleBin()
-        recalculateCategoryCounts()
+        try {
+            val allUrisNeedingConsent = mutableListOf<Uri>()
+            var totalSuccess = 0
+            var totalFailure = 0
 
-        VaultOperationResult(
-            successCount = totalSuccess,
-            failureCount = totalFailure,
-            urisNeedingDeleteConsent = allUrisNeedingConsent
-        )
+            for (catId in categoryIds) {
+                val fromDb = categoryDao.getImagesForCategory(catId)
+                val fromMemory = _items.value.filter {
+                    !it.isRecycled && !it.isHidden && (it.categoryId == catId || catId in it.additionalCategoryIds)
+                }.map { it.id }
+                val allImageIds = (fromDb + fromMemory).distinct()
+
+                if (allImageIds.isNotEmpty()) {
+                    val result = hiddenVaultManager.hideImages(allImageIds.toSet(), hiddenByFolderId = catId)
+                    totalSuccess += result.successCount
+                    totalFailure += result.failureCount
+                    allUrisNeedingConsent.addAll(result.urisNeedingDeleteConsent)
+                }
+                categoryDao.hideCategory(catId, true)
+            }
+
+            _categories.value = categoryDao.getAllCategories()
+            _hiddenCategories.value = categoryDao.getHiddenCategories()
+            reloadItemsAndRecycleBin()
+            recalculateCategoryCounts()
+
+            VaultOperationResult(
+                successCount = totalSuccess,
+                failureCount = totalFailure,
+                urisNeedingDeleteConsent = allUrisNeedingConsent
+            )
+        } finally {
+            _pendingHiddenCategoryIds.value = _pendingHiddenCategoryIds.value - catSet
+            if (containedImageIds.isNotEmpty()) {
+                _pendingHiddenIds.value = _pendingHiddenIds.value - containedImageIds
+            }
+        }
     }
 
     suspend fun unhideCategories(categoryIds: List<String>): Boolean = withContext(Dispatchers.IO) {
-        var allOk = true
-        for (catId in categoryIds) {
-            val fromDb = imageRecordDao.getHiddenImageIdsForCategory(catId)
-            val fromMemory = _hiddenItems.value.filter {
-                it.isHidden && (it.hiddenByFolderId == catId || it.categoryId == catId || catId in it.additionalCategoryIds)
-            }.map { it.id }
-            val allImageIds = (fromDb + fromMemory).distinct()
+        if (categoryIds.isEmpty()) return@withContext true
+        val catSet = categoryIds.toSet()
+        _pendingUnhiddenCategoryIds.value = _pendingUnhiddenCategoryIds.value + catSet
+        _pendingHiddenCategoryIds.value = _pendingHiddenCategoryIds.value - catSet
 
-            if (allImageIds.isNotEmpty()) {
-                val ok = hiddenVaultManager.unhideImages(allImageIds.toSet())
-                if (!ok) allOk = false
-            }
-            categoryDao.hideCategory(catId, false)
+        val containedImageIds = _hiddenItems.value
+            .filter { it.hiddenByFolderId in catSet || it.categoryId in catSet || it.additionalCategoryIds.any { c -> c in catSet } }
+            .map { it.id }
+            .toSet()
+        if (containedImageIds.isNotEmpty()) {
+            _pendingUnhiddenIds.value = _pendingUnhiddenIds.value + containedImageIds
+            _pendingHiddenIds.value = _pendingHiddenIds.value - containedImageIds
+            ThumbnailCacheManager.getInstance(context).onImagesUnhidden(containedImageIds)
         }
 
-        _categories.value = categoryDao.getAllCategories()
-        _hiddenCategories.value = categoryDao.getHiddenCategories()
-        reloadItemsAndRecycleBin()
-        recalculateCategoryCounts()
-        allOk
+        try {
+            var allOk = true
+            for (catId in categoryIds) {
+                val fromDb = imageRecordDao.getHiddenImageIdsForCategory(catId)
+                val fromMemory = _hiddenItems.value.filter {
+                    it.isHidden && (it.hiddenByFolderId == catId || it.categoryId == catId || catId in it.additionalCategoryIds)
+                }.map { it.id }
+                val allImageIds = (fromDb + fromMemory).distinct()
+
+                if (allImageIds.isNotEmpty()) {
+                    val ok = hiddenVaultManager.unhideImages(allImageIds.toSet())
+                    if (!ok) allOk = false
+                }
+                categoryDao.hideCategory(catId, false)
+            }
+
+            _categories.value = categoryDao.getAllCategories()
+            _hiddenCategories.value = categoryDao.getHiddenCategories()
+            reloadItemsAndRecycleBin()
+            recalculateCategoryCounts()
+            allOk
+        } finally {
+            _pendingUnhiddenCategoryIds.value = _pendingUnhiddenCategoryIds.value - catSet
+            if (containedImageIds.isNotEmpty()) {
+                _pendingUnhiddenIds.value = _pendingUnhiddenIds.value - containedImageIds
+            }
+        }
     }
 
     fun hideCategory(id: String, hide: Boolean = true) {
@@ -1041,59 +1123,95 @@ class MediaRepository(private val context: Context) {
     }
 
     suspend fun hideCollections(collectionIds: List<String>): VaultOperationResult = withContext(Dispatchers.IO) {
-        val allUrisNeedingConsent = mutableListOf<Uri>()
-        var totalSuccess = 0
-        var totalFailure = 0
-
-        for (colId in collectionIds) {
-            val fromDb = collectionDao.getImagesForCollection(colId)
-            val fromMemory = _items.value.filter {
-                !it.isRecycled && !it.isHidden && colId in it.collectionIds
-            }.map { it.id }
-            val allImageIds = (fromDb + fromMemory).distinct()
-
-            if (allImageIds.isNotEmpty()) {
-                val result = hiddenVaultManager.hideImages(allImageIds.toSet(), hiddenByFolderId = colId)
-                totalSuccess += result.successCount
-                totalFailure += result.failureCount
-                allUrisNeedingConsent.addAll(result.urisNeedingDeleteConsent)
-            }
-            collectionDao.hideCollection(colId, true)
+        if (collectionIds.isEmpty()) return@withContext VaultOperationResult()
+        val colSet = collectionIds.toSet()
+        val containedImageIds = _items.value
+            .filter { !it.isRecycled && !it.isHidden && it.collectionIds.any { c -> c in colSet } }
+            .map { it.id }
+            .toSet()
+        if (containedImageIds.isNotEmpty()) {
+            _pendingHiddenIds.value = _pendingHiddenIds.value + containedImageIds
+            _pendingUnhiddenIds.value = _pendingUnhiddenIds.value - containedImageIds
+            ThumbnailCacheManager.getInstance(context).onImagesHidden(containedImageIds)
         }
 
-        _collections.value = collectionDao.getAllCollections()
-        _hiddenCollections.value = collectionDao.getHiddenCollections()
-        reloadItemsAndRecycleBin()
-        recalculateCollectionCounts()
+        try {
+            val allUrisNeedingConsent = mutableListOf<Uri>()
+            var totalSuccess = 0
+            var totalFailure = 0
 
-        VaultOperationResult(
-            successCount = totalSuccess,
-            failureCount = totalFailure,
-            urisNeedingDeleteConsent = allUrisNeedingConsent
-        )
+            for (colId in collectionIds) {
+                val fromDb = collectionDao.getImagesForCollection(colId)
+                val fromMemory = _items.value.filter {
+                    !it.isRecycled && !it.isHidden && colId in it.collectionIds
+                }.map { it.id }
+                val allImageIds = (fromDb + fromMemory).distinct()
+
+                if (allImageIds.isNotEmpty()) {
+                    val result = hiddenVaultManager.hideImages(allImageIds.toSet(), hiddenByFolderId = colId)
+                    totalSuccess += result.successCount
+                    totalFailure += result.failureCount
+                    allUrisNeedingConsent.addAll(result.urisNeedingDeleteConsent)
+                }
+                collectionDao.hideCollection(colId, true)
+            }
+
+            _collections.value = collectionDao.getAllCollections()
+            _hiddenCollections.value = collectionDao.getHiddenCollections()
+            reloadItemsAndRecycleBin()
+            recalculateCollectionCounts()
+
+            VaultOperationResult(
+                successCount = totalSuccess,
+                failureCount = totalFailure,
+                urisNeedingDeleteConsent = allUrisNeedingConsent
+            )
+        } finally {
+            if (containedImageIds.isNotEmpty()) {
+                _pendingHiddenIds.value = _pendingHiddenIds.value - containedImageIds
+            }
+        }
     }
 
     suspend fun unhideCollections(collectionIds: List<String>): Boolean = withContext(Dispatchers.IO) {
-        var allOk = true
-        for (colId in collectionIds) {
-            val fromDb = imageRecordDao.getHiddenImageIdsForCollection(colId)
-            val fromMemory = _hiddenItems.value.filter {
-                it.isHidden && (it.hiddenByFolderId == colId || colId in it.collectionIds)
-            }.map { it.id }
-            val allImageIds = (fromDb + fromMemory).distinct()
-
-            if (allImageIds.isNotEmpty()) {
-                val ok = hiddenVaultManager.unhideImages(allImageIds.toSet())
-                if (!ok) allOk = false
-            }
-            collectionDao.hideCollection(colId, false)
+        if (collectionIds.isEmpty()) return@withContext true
+        val colSet = collectionIds.toSet()
+        val containedImageIds = _hiddenItems.value
+            .filter { it.isHidden && (it.hiddenByFolderId in colSet || it.collectionIds.any { c -> c in colSet }) }
+            .map { it.id }
+            .toSet()
+        if (containedImageIds.isNotEmpty()) {
+            _pendingUnhiddenIds.value = _pendingUnhiddenIds.value + containedImageIds
+            _pendingHiddenIds.value = _pendingHiddenIds.value - containedImageIds
+            ThumbnailCacheManager.getInstance(context).onImagesUnhidden(containedImageIds)
         }
 
-        _collections.value = collectionDao.getAllCollections()
-        _hiddenCollections.value = collectionDao.getHiddenCollections()
-        reloadItemsAndRecycleBin()
-        recalculateCollectionCounts()
-        allOk
+        try {
+            var allOk = true
+            for (colId in collectionIds) {
+                val fromDb = imageRecordDao.getHiddenImageIdsForCollection(colId)
+                val fromMemory = _hiddenItems.value.filter {
+                    it.isHidden && (it.hiddenByFolderId == colId || colId in it.collectionIds)
+                }.map { it.id }
+                val allImageIds = (fromDb + fromMemory).distinct()
+
+                if (allImageIds.isNotEmpty()) {
+                    val ok = hiddenVaultManager.unhideImages(allImageIds.toSet())
+                    if (!ok) allOk = false
+                }
+                collectionDao.hideCollection(colId, false)
+            }
+
+            _collections.value = collectionDao.getAllCollections()
+            _hiddenCollections.value = collectionDao.getHiddenCollections()
+            reloadItemsAndRecycleBin()
+            recalculateCollectionCounts()
+            allOk
+        } finally {
+            if (containedImageIds.isNotEmpty()) {
+                _pendingUnhiddenIds.value = _pendingUnhiddenIds.value - containedImageIds
+            }
+        }
     }
 
     fun hideCollection(id: String, hide: Boolean = true) {
@@ -1107,17 +1225,33 @@ class MediaRepository(private val context: Context) {
     }
 
     suspend fun hideImages(ids: Set<Long>): VaultOperationResult = withContext(Dispatchers.IO) {
-        val result = hiddenVaultManager.hideImages(ids)
-        reloadItemsAndRecycleBin()
-        recalculateCategoryCounts()
-        result
+        if (ids.isEmpty()) return@withContext VaultOperationResult()
+        _pendingHiddenIds.value = _pendingHiddenIds.value + ids
+        _pendingUnhiddenIds.value = _pendingUnhiddenIds.value - ids
+        try {
+            ThumbnailCacheManager.getInstance(context).onImagesHidden(ids)
+            val result = hiddenVaultManager.hideImages(ids)
+            reloadItemsAndRecycleBin()
+            recalculateCategoryCounts()
+            result
+        } finally {
+            _pendingHiddenIds.value = _pendingHiddenIds.value - ids
+        }
     }
 
     suspend fun unhideImages(ids: Set<Long>): Boolean = withContext(Dispatchers.IO) {
-        val ok = hiddenVaultManager.unhideImages(ids)
-        reloadItemsAndRecycleBin()
-        recalculateCategoryCounts()
-        ok
+        if (ids.isEmpty()) return@withContext true
+        _pendingUnhiddenIds.value = _pendingUnhiddenIds.value + ids
+        _pendingHiddenIds.value = _pendingHiddenIds.value - ids
+        try {
+            ThumbnailCacheManager.getInstance(context).onImagesUnhidden(ids)
+            val ok = hiddenVaultManager.unhideImages(ids)
+            reloadItemsAndRecycleBin()
+            recalculateCategoryCounts()
+            ok
+        } finally {
+            _pendingUnhiddenIds.value = _pendingUnhiddenIds.value - ids
+        }
     }
 
     fun setImagesHidden(ids: Set<Long>, isHidden: Boolean) {
@@ -1640,6 +1774,8 @@ class MediaRepository(private val context: Context) {
     // Data & Storage Actions
     fun clearThumbnailCache() {
         ThumbnailCache.cache.evictAll()
+        ThumbnailCacheManager.getInstance(context).clearPublicCache()
+        com.example.photo.util.AppImageLoader.get(context).memoryCache?.clear()
     }
 
     fun clearAnalysisAndOcrData() {
@@ -1672,7 +1808,9 @@ class MediaRepository(private val context: Context) {
         val prefsSize = if (prefsFile.exists()) prefsFile.length() else 4096L
 
         val ocrBytes = _items.value.sumOf { (it.ocrText?.toByteArray()?.size ?: 0).toLong() }
-        val thumbnailBytes = (ThumbnailCache.cache.size() * 1024).toLong()
+        val diskThumbBytes = ThumbnailCacheManager.getInstance(context).getDiskCacheSizeBytes()
+        val memThumbBytes = (ThumbnailCache.cache.size() * 1024).toLong()
+        val thumbnailBytes = diskThumbBytes + memThumbBytes
 
         return StorageMetrics(
             metadataSizeBytes = prefsSize + (_items.value.size * 128L),

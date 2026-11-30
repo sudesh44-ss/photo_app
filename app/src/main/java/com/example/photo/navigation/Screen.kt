@@ -2,6 +2,7 @@ package com.example.photo.navigation
 
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.photo.ui.theme.AppIcons
+import java.io.Serializable
 
 /**
  * The four primary navigation destinations for the floating bottom navigation bar.
@@ -10,7 +11,7 @@ enum class MainTab(
     val title: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
-) {
+) : Serializable {
     HOME(
         title = "Home",
         selectedIcon = AppIcons.Home,
@@ -36,7 +37,7 @@ enum class MainTab(
 /**
  * Comprehensive screen destinations supported across the app navigation backstack.
  */
-sealed class Screen {
+sealed class Screen : Serializable {
     data class TabScreen(val tab: MainTab) : Screen()
     object Library : Screen()
     data class CategoryDetail(val categoryId: String) : Screen()

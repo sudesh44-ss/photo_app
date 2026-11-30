@@ -108,6 +108,12 @@ fun SettingsSectionDetailScreen(
     val hiddenCategories by viewModel.hiddenCategories.collectAsState()
     val hiddenCollections by viewModel.hiddenCollections.collectAsState()
     val hiddenPhotos by viewModel.hiddenItems.collectAsState()
+    val activeItems by viewModel.activeItems.collectAsState()
+    val categories by viewModel.categories.collectAsState()
+
+    val indexedCount = activeItems.size
+    val screenshotsCount = remember(activeItems) { activeItems.count { it.isScreenshot } }
+    val categoriesCount = remember(categories) { categories.count { !it.isHidden } }
 
     val vaultUseSamePassword by viewModel.vaultUseSamePassword.collectAsState()
     val vaultHasUnifiedPassword by viewModel.vaultHasUnifiedPassword.collectAsState()
@@ -261,6 +267,14 @@ fun SettingsSectionDetailScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
+                    }
+
+                    item {
+                        LibraryOverviewSection(
+                            indexedCount = indexedCount,
+                            screenshotsCount = screenshotsCount,
+                            categoriesCount = categoriesCount
+                        )
                     }
                 }
 

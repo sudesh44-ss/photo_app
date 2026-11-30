@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import android.util.Log
 import com.example.photo.engine.db.dao.ImageEntity
 import com.example.photo.engine.db.dao.ImageRecordDao
+import com.example.photo.util.ThumbnailCacheManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -108,6 +109,7 @@ class HiddenVaultManager(
             val result = hideSingleImage(entity, hiddenByFolderId)
             if (result.success) {
                 successCount++
+                ThumbnailCacheManager.getInstance(context).onImagesHidden(setOf(entity.id))
                 result.uriNeedingConsent?.let { urisNeedingConsent.add(it) }
             } else {
                 failureCount++
@@ -433,6 +435,7 @@ class HiddenVaultManager(
                 )
             } catch (_: Exception) {}
 
+            ThumbnailCacheManager.getInstance(context).onImagesUnhidden(setOf(entity.id))
             Log.i(TAG, "Successfully restored image ${entity.id} to $restoredUri ($restoredFilePath)")
             return true
         } catch (e: Exception) {

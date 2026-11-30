@@ -1,5 +1,11 @@
 package com.example.photo.ui.screens.home
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,10 +69,8 @@ import com.example.photo.ui.theme.getCategoryPastelColor
  * Implements:
  * - Top Header: #000000 background, left "Intelligence" (22.sp SemiBold #FFFFFF) + "Smart Screenshot Assistant" (12.sp #8CFFFFFF),
  *   right 22.dp thin white line icons for Search and Settings gear.
- * - Library Overview: 3 Bento cards in an equal-width horizontal row (8.dp gap), RoundedCornerShape(20.dp),
- *   Color(0x0DFFFFFF) fill, 1.dp border. Bold #FFFFFF metric numbers above 11.sp muted gray labels.
- * - Quick Access: 3 Action cards (20.dp radius, 1.dp border) with centered 22.dp thin white line icons
- *   (Gallery frame, QR scan corners, Trash bin) above 12.sp white labels.
+ * - Quick Access: Action cards (20.dp radius, 1.dp border) with centered 22.dp thin white line icons
+ *   above 12.sp white labels.
  * - Recently Added: Section title #FFFFFF, "View all" in #FFFFFF (12.sp), horizontal row of 18.dp rounded thumbnails
  *   with 1.dp Color(0x1FFFFFFF) border.
  * - Discovered Categories: Full-width glass capsule cards (22.dp radius, 1.dp border, ~68.dp height).
@@ -81,9 +86,10 @@ fun HomeScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToLibrary: () -> Unit,
     onNavigateToScan: () -> Unit,
-    onNavigateToRecycleBin: () -> Unit,
+    onNavigateToRecycleBin: () -> Unit = {},
     onScreenshotClick: (ScreenshotItem) -> Unit,
     onCategoryClick: (CategoryItem) -> Unit,
+    isScanning: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val visibleCategories = remember(categories) {
@@ -95,9 +101,6 @@ fun HomeScreen(
         )
         sortedNew + sortedOthers
     }
-    val totalIndexed = items.size
-    val screenshotsDetected = items.count { it.isScreenshot }
-    val categoriesCount = visibleCategories.size
 
     val colors = LocalAppColors.current
 
@@ -109,8 +112,10 @@ fun HomeScreen(
     ) {
         // Top Header
         HomeTopBar(
+            onScanClick = onNavigateToScan,
             onSearchClick = onNavigateToSearch,
-            onSettingsClick = onNavigateToSettings
+            onSettingsClick = onNavigateToSettings,
+            isScanning = isScanning
         )
 
         if (items.isEmpty()) {
@@ -132,48 +137,11 @@ fun HomeScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    top = AppSpacing.sm,
+                    top = 16.dp,
                     bottom = AppSpacing.bottomScrollPadding
                 )
             ) {
-                // Library Overview (3 Bento Cards)
-                item {
-                    Text(
-                        text = "Library Overview",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textPrimary
-                        ),
-                        modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = AppSpacing.xs)
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = AppSpacing.lg),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        BentoStatCard(
-                            value = totalIndexed.toString(),
-                            label = "Indexed",
-                            modifier = Modifier.weight(1f)
-                        )
-                        BentoStatCard(
-                            value = screenshotsDetected.toString(),
-                            label = "Screenshots",
-                            modifier = Modifier.weight(1f)
-                        )
-                        BentoStatCard(
-                            value = categoriesCount.toString(),
-                            label = "Categories",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(AppSpacing.xl))
-                }
-
-                // Quick Access (3 Action Cards)
+                // Quick Access (Action Cards)
                 item {
                     Text(
                         text = "Quick Access",
@@ -198,20 +166,8 @@ fun HomeScreen(
                             onClick = onNavigateToLibrary,
                             modifier = Modifier.weight(1f)
                         )
-                        QuickActionCard(
-                            icon = AppIcons.ScanningLibrary,
-                            title = "Scan Device",
-                            accentColor = PastelPeriwinkle,
-                            onClick = onNavigateToScan,
-                            modifier = Modifier.weight(1f)
-                        )
-                        QuickActionCard(
-                            icon = AppIcons.Trash,
-                            title = "Recycle Bin",
-                            accentColor = PastelCoralRose,
-                            onClick = onNavigateToRecycleBin,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                     Spacer(modifier = Modifier.height(AppSpacing.xl))
                 }
@@ -306,8 +262,10 @@ fun HomeScreen(
  */
 @Composable
 private fun HomeTopBar(
+    onScanClick: () -> Unit,
     onSearchClick: () -> Unit,
-    onSettingsClick: () -> Unit
+    onSettingsClick: () -> Unit,
+    isScanning: Boolean = false
 ) {
     val colors = LocalAppColors.current
     Row(
@@ -341,6 +299,35 @@ private fun HomeTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(contentAlignment = Alignment.TopEnd) {
+                GlassIconButton(
+                    icon = AppIcons.ScanningLibrary,
+                    onClick = onScanClick,
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                    contentDescription = "Scan Device"
+                )
+                if (isScanning) {
+                    val infiniteTransition = rememberInfiniteTransition(label = "scanPulse")
+                    val alpha by infiniteTransition.animateFloat(
+                        initialValue = 0.4f,
+                        targetValue = 1.0f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(800, easing = LinearEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "scanAlpha"
+                    )
+                    val indicatorColor = if (!colors.isDark) Color(0xFF059669) else Color(0xFF34D399)
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 2.dp, end = 2.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(indicatorColor.copy(alpha = alpha))
+                    )
+                }
+            }
             GlassIconButton(
                 icon = AppIcons.Search,
                 onClick = onSearchClick,
@@ -354,54 +341,6 @@ private fun HomeTopBar(
                 size = 40.dp,
                 iconSize = 20.dp,
                 contentDescription = "Settings"
-            )
-        }
-    }
-}
-
-/**
- * Bento Stat Card:
- * RoundedCornerShape(20.dp), neutral frosted glass fill, 1.dp specular rim border.
- * Large bold metric number above 11.sp muted gray label.
- */
-@Composable
-private fun BentoStatCard(
-    value: String,
-    label: String,
-    modifier: Modifier = Modifier
-) {
-    val colors = LocalAppColors.current
-    val shape = RoundedCornerShape(AppRadii.card)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.cardFillBrush)
-            .border(1.dp, colors.cardBorderBrush, shape)
-            .padding(horizontal = 12.dp, vertical = 14.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary
-                )
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = colors.textSecondary
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
         }
     }

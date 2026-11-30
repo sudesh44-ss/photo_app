@@ -82,12 +82,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _backStack = MutableStateFlow<List<Screen>>(listOf(Screen.TabScreen(MainTab.HOME)))
     val backStack: StateFlow<List<Screen>> = _backStack.asStateFlow()
 
-    val currentScreen: StateFlow<Screen> = _backStack.combine(_backStack) { stack, _ ->
+    val currentScreen: StateFlow<Screen> = _backStack.map { stack ->
         stack.lastOrNull() ?: Screen.TabScreen(MainTab.HOME)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, Screen.TabScreen(MainTab.HOME))
 
-    val currentTab: StateFlow<MainTab> = currentScreen.combine(currentScreen) { screen, _ ->
-        (screen as? Screen.TabScreen)?.tab ?: MainTab.HOME
+    val currentTab: StateFlow<MainTab> = _backStack.map { stack ->
+        stack.filterIsInstance<Screen.TabScreen>().lastOrNull()?.tab ?: MainTab.HOME
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MainTab.HOME)
 
     // Appearance & Display Preferences
@@ -121,11 +121,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Core Data
     val allItems: StateFlow<List<ScreenshotItem>> = repository.items
-    val categories: StateFlow<List<CategoryItem>> = repository.categories
-    val hiddenCategories: StateFlow<List<CategoryItem>> = repository.hiddenCategories
+
+    val pendingHiddenIds = repository.pendingHiddenIds
+    val pendingHiddenCategoryIds = repository.pendingHiddenCategoryIds
+    val pendingUnhiddenIds = repository.pendingUnhiddenIds
+    val pendingUnhiddenCategoryIds = repository.pendingUnhiddenCategoryIds
+
+    // Optimistic Categories & Collections (<16ms instant UI updates)
+    val categories: StateFlow<List<CategoryItem>> =
+        combine(repository.categories, pendingHiddenCategoryIds) { cats, pendingHiddenCats ->
+            cats.filterNot { it.id in pendingHiddenCats }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val hiddenCategories: StateFlow<List<CategoryItem>> =
+        combine(repository.hiddenCategories, pendingUnhiddenCategoryIds) { cats, pendingUnhiddenCats ->
+            cats.filterNot { it.id in pendingUnhiddenCats }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val collections: StateFlow<List<CollectionItem>> = repository.collections
     val hiddenCollections: StateFlow<List<CollectionItem>> = repository.hiddenCollections
-    val hiddenItems: StateFlow<List<ScreenshotItem>> = repository.hiddenItems
+
+    val hiddenItems: StateFlow<List<ScreenshotItem>> =
+        combine(repository.hiddenItems, pendingUnhiddenIds) { items, pendingUnhidden ->
+            items.filterNot { it.id in pendingUnhidden }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val allExistingTags: StateFlow<List<String>> = repository.allExistingTags
     val taggedImages: Flow<List<ScreenshotItem>> = repository.taggedImages
     val taggedImagesCount: Flow<Int> = repository.taggedImagesCount
@@ -150,10 +170,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ids.isNotEmpty()
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    // Active Library Items (excluding recycled and hidden items)
+    // Active Library Items (excluding recycled, hidden, and optimistically pending-hidden items)
     val activeItems: StateFlow<List<ScreenshotItem>> =
-        combine(allItems, _filterCriteria, _sortOrder) { items, filter, sort ->
-            var result = items.filterNot { it.isRecycled || it.isHidden }
+        combine(allItems, _filterCriteria, _sortOrder, pendingHiddenIds, pendingHiddenCategoryIds) { items, filter, sort, pendingHidden, pendingHiddenCats ->
+            var result = items.filterNot {
+                it.isRecycled || it.isHidden || it.id in pendingHidden ||
+                (it.categoryId != null && it.categoryId in pendingHiddenCats) ||
+                it.additionalCategoryIds.any { c -> c in pendingHiddenCats }
+            }
 
             if (filter.onlyFavorites) {
                 result = result.filter { it.isFavorite }
@@ -233,7 +257,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Navigation Methods
     fun navigateTo(screen: Screen) {
-        _backStack.value = _backStack.value + screen
+        if (screen is Screen.TabScreen) {
+            switchTab(screen.tab)
+            return
+        }
+        val current = _backStack.value
+        if (current.lastOrNull() == screen) return
+        _backStack.value = current + screen
     }
 
     fun replaceCurrentScreen(screen: Screen) {
@@ -247,7 +277,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun switchTab(tab: MainTab) {
         clearSelection()
-        _backStack.value = listOf(Screen.TabScreen(tab))
+        val current = _backStack.value
+        if (current.lastOrNull() == Screen.TabScreen(tab)) return
+
+        _backStack.value = if (tab == MainTab.HOME) {
+            listOf(Screen.TabScreen(MainTab.HOME))
+        } else {
+            listOf(Screen.TabScreen(MainTab.HOME), Screen.TabScreen(tab))
+        }
     }
 
     fun navigateBack(): Boolean {
@@ -255,6 +292,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return if (current.size > 1) {
             clearSelection()
             _backStack.value = current.dropLast(1)
+            true
+        } else if (current.firstOrNull() != Screen.TabScreen(MainTab.HOME)) {
+            clearSelection()
+            _backStack.value = listOf(Screen.TabScreen(MainTab.HOME))
             true
         } else {
             false
@@ -389,15 +430,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Category and Tag operations
     fun assignCategory(ids: Set<Long>, categoryId: String?) {
-        repository.assignCategory(ids, categoryId)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.assignCategory(ids, categoryId)
+        }
     }
 
     fun removeCategoryFromImages(ids: Set<Long>, categoryId: String) {
-        repository.removeCategoryFromImages(ids, categoryId)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.removeCategoryFromImages(ids, categoryId)
+        }
     }
 
     fun addCategoryToImages(ids: Set<Long>, categoryId: String, isPrimary: Boolean = false) {
-        repository.addCategoryToImages(ids, categoryId, isPrimary)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.addCategoryToImages(ids, categoryId, isPrimary)
+        }
     }
 
     fun createAndAssignCategory(ids: Set<Long>, categoryName: String): CategoryItem {
@@ -428,15 +475,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Collection Operations
     fun addToCollection(ids: Set<Long>, collectionId: String) {
-        repository.addToCollection(ids, collectionId)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.addToCollection(ids, collectionId)
+        }
     }
 
     fun moveImagesToCollection(ids: Set<Long>, sourceCollectionId: String?, targetCollectionId: String) {
-        repository.moveImagesToCollection(ids, sourceCollectionId, targetCollectionId)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.moveImagesToCollection(ids, sourceCollectionId, targetCollectionId)
+        }
     }
 
     fun removeFromCollection(ids: Set<Long>, collectionId: String) {
-        repository.removeFromCollection(ids, collectionId)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.removeFromCollection(ids, collectionId)
+        }
     }
 
     // Scoped Storage consent coordination

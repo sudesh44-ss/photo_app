@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -51,6 +52,7 @@ import com.example.photo.ui.screens.similar.SimilarImagesScreen
 import com.example.photo.ui.screens.viewer.ViewerScreen
 import com.example.photo.ui.theme.PhotoTheme
 import com.example.photo.ui.viewmodel.MainViewModel
+import com.example.photo.util.AppImageLoader
 
 class MainActivity : ComponentActivity() {
     private var contentObserver: ContentObserver? = null
@@ -85,6 +87,9 @@ class MainActivity : ComponentActivity() {
             true,
             contentObserver!!
         )
+
+        // Initialize high-performance Coil ImageLoader singleton (25% RAM cache, 250MB disk cache)
+        AppImageLoader.get(this)
 
         setContent {
             val viewModel: MainViewModel = viewModel()
@@ -173,8 +178,17 @@ fun PhotoAppContent(viewModel: MainViewModel) {
     val selectedItemIds by viewModel.selectedItemIds.collectAsState()
     val isSelectionMode by viewModel.isSelectionMode.collectAsState()
 
+    val saveableStateHolder = rememberSaveableStateHolder()
+
     // System Back Navigation
-    BackHandler(enabled = backStack.size > 1) {
+    // Priority 1: Clear multi-selection mode if active across the app
+    BackHandler(enabled = isSelectionMode) {
+        viewModel.clearSelection()
+    }
+
+    // Priority 2: Step back 1 screen at a time through the LIFO back stack
+    val canNavigateBack = backStack.size > 1 || currentScreen != Screen.TabScreen(MainTab.HOME)
+    BackHandler(enabled = !isSelectionMode && canNavigateBack) {
         if (currentScreen is Screen.HiddenFolders || currentScreen is Screen.HiddenPhotos) {
             viewModel.lockVault()
         }
@@ -193,7 +207,8 @@ fun PhotoAppContent(viewModel: MainViewModel) {
             label = "ScreenTransition",
             modifier = Modifier.fillMaxSize()
         ) { screen ->
-            when (screen) {
+            saveableStateHolder.SaveableStateProvider(key = screen) {
+                when (screen) {
                 is Screen.TabScreen -> {
                     when (screen.tab) {
                         MainTab.HOME -> HomeScreen(
@@ -205,7 +220,8 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                             onNavigateToScan = { viewModel.navigateTo(Screen.Scan) },
                             onNavigateToRecycleBin = { viewModel.navigateTo(Screen.RecycleBin) },
                             onScreenshotClick = { item -> viewModel.navigateTo(Screen.Viewer(item.id)) },
-                            onCategoryClick = { cat -> viewModel.navigateTo(Screen.CategoryDetail(cat.id)) }
+                            onCategoryClick = { cat -> viewModel.navigateTo(Screen.CategoryDetail(cat.id)) },
+                            isScanning = scanProgress.state.isRunning
                         )
 
                         MainTab.CATEGORIES -> CategoriesScreen(
@@ -253,7 +269,9 @@ fun PhotoAppContent(viewModel: MainViewModel) {
 
                         MainTab.COLLECTIONS -> CollectionsScreen(
                             collections = collections,
+                            deletedCount = recycledItems.size,
                             onCollectionClick = { col -> viewModel.navigateTo(Screen.CollectionDetail(col.id)) },
+                            onNavigateToRecycleBin = { viewModel.navigateTo(Screen.RecycleBin) },
                             onCreateCollection = { name, desc -> viewModel.repository.createCollection(name, desc) },
                             onRenameCollection = { id, name, desc -> viewModel.repository.renameCollection(id, name, desc) },
                             onDeleteCollection = { id -> viewModel.repository.deleteCollection(id) },
@@ -509,6 +527,7 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                 )
             }
         }
+    }
 
         // Floating Bottom Navigation (Only visible on top-level tabs and when not in selection mode)
         if (currentScreen is Screen.TabScreen && !isSelectionMode) {
