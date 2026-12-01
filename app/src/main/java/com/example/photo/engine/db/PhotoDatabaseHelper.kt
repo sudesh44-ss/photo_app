@@ -18,6 +18,9 @@ class PhotoDatabaseHelper(context: Context) : SQLiteOpenHelper(
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
+        try {
+            db.enableWriteAheadLogging()
+        } catch (_: Exception) {}
     }
 
     override fun onOpen(db: SQLiteDatabase) {
@@ -30,6 +33,7 @@ class PhotoDatabaseHelper(context: Context) : SQLiteOpenHelper(
         try {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_images_active_lookup ON images(is_hidden, is_recycled, date_added DESC);")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_image_categories_img ON image_categories(image_id);")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_image_collections_img ON image_collections(image_id);")
         } catch (_: Exception) {}
     }
 
@@ -78,7 +82,10 @@ class PhotoDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 original_display_name TEXT,
                 original_mime_type TEXT,
                 original_date_taken INTEGER,
-                hidden_by_folder_id TEXT
+                hidden_by_folder_id TEXT,
+                thumbnail_path TEXT,
+                cached_source_modified INTEGER NOT NULL DEFAULT 0,
+                cached_source_size INTEGER NOT NULL DEFAULT 0
             );
             """.trimIndent()
         )
@@ -152,6 +159,7 @@ class PhotoDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 parent_id TEXT,
                 is_hidden INTEGER NOT NULL DEFAULT 0,
                 is_user_created INTEGER NOT NULL DEFAULT 0,
+                is_new INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 FOREIGN KEY (parent_id) REFERENCES categories(id) ON DELETE SET NULL
@@ -188,6 +196,7 @@ class PhotoDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 is_auto INTEGER NOT NULL DEFAULT 0,
                 is_favorite INTEGER NOT NULL DEFAULT 0,
                 is_hidden INTEGER NOT NULL DEFAULT 0,
+                is_new INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             );
@@ -567,11 +576,30 @@ class PhotoDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 db.execSQL("CREATE INDEX IF NOT EXISTS idx_images_hidden_by_folder ON images(hidden_by_folder_id);")
             } catch (_: Exception) {}
         }
+        if (oldVersion < 9) {
+            try {
+                db.execSQL("ALTER TABLE categories ADD COLUMN is_new INTEGER NOT NULL DEFAULT 0;")
+            } catch (_: Exception) {}
+            try {
+                db.execSQL("ALTER TABLE collections ADD COLUMN is_new INTEGER NOT NULL DEFAULT 0;")
+            } catch (_: Exception) {}
+        }
+        if (oldVersion < 10) {
+            try {
+                db.execSQL("ALTER TABLE images ADD COLUMN thumbnail_path TEXT;")
+            } catch (_: Exception) {}
+            try {
+                db.execSQL("ALTER TABLE images ADD COLUMN cached_source_modified INTEGER NOT NULL DEFAULT 0;")
+            } catch (_: Exception) {}
+            try {
+                db.execSQL("ALTER TABLE images ADD COLUMN cached_source_size INTEGER NOT NULL DEFAULT 0;")
+            } catch (_: Exception) {}
+        }
     }
 
     companion object {
         const val DATABASE_NAME = "screenshot_intelligence.db"
-        const val DATABASE_VERSION = 8
+        const val DATABASE_VERSION = 10
 
         @Volatile
         private var instance: PhotoDatabaseHelper? = null

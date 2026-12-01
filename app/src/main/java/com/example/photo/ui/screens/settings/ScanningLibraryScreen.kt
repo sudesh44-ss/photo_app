@@ -1,6 +1,12 @@
 package com.example.photo.ui.screens.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,6 +67,12 @@ fun ScanningLibraryScreen(
 
     val autoDetect by viewModel.autoDetectScreenshots.collectAsState()
     val includeNonScreenshots by viewModel.includeNonScreenshots.collectAsState()
+    val autoIndexNotifications by viewModel.autoIndexNotifications.collectAsState()
+    val notifyOnNewCategories by viewModel.notifyOnNewCategories.collectAsState()
+    val notifyOnNewScreenshots by viewModel.notifyOnNewScreenshots.collectAsState()
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* handled gracefully */ }
     val activeItems by viewModel.activeItems.collectAsState()
     val categories by viewModel.categories.collectAsState()
 
@@ -160,6 +172,117 @@ fun ScanningLibraryScreen(
                             GlassToggle(
                                 checked = includeNonScreenshots,
                                 onCheckedChange = { viewModel.setIncludeNonScreenshots(it) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Smart Notifications
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(AppRadii.cardLarge))
+                        .background(colors.cardFillBrush)
+                        .border(1.dp, colors.cardBorderBrush, RoundedCornerShape(AppRadii.cardLarge))
+                        .padding(AppSpacing.lg)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)
+                    ) {
+                        Text(
+                            text = "Smart Notifications",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = AppSpacing.xs),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Auto-Index Notifications",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                )
+                                Text(
+                                    text = "Alert when background indexing organizes screenshots or discovers folders",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = colors.textSecondary)
+                                )
+                            }
+                            GlassToggle(
+                                checked = autoIndexNotifications,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setAutoIndexNotifications(enabled)
+                                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                }
+                            )
+                        }
+                        HorizontalDivider(color = colors.border)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = AppSpacing.xs),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Notify on New Categories",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                )
+                                Text(
+                                    text = "Show alerts when a new smart category is auto-discovered",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = colors.textSecondary)
+                                )
+                            }
+                            GlassToggle(
+                                checked = autoIndexNotifications && notifyOnNewCategories,
+                                onCheckedChange = { if (autoIndexNotifications) viewModel.setNotifyOnNewCategories(it) }
+                            )
+                        }
+                        HorizontalDivider(color = colors.border)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = AppSpacing.xs),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Notify on New Screenshots",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                )
+                                Text(
+                                    text = "Summarize newly indexed screenshots and affected categories",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = colors.textSecondary)
+                                )
+                            }
+                            GlassToggle(
+                                checked = autoIndexNotifications && notifyOnNewScreenshots,
+                                onCheckedChange = { if (autoIndexNotifications) viewModel.setNotifyOnNewScreenshots(it) }
                             )
                         }
                     }

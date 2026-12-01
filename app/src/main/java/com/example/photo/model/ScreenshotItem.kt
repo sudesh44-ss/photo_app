@@ -51,7 +51,10 @@ data class ScreenshotItem(
     val originalDisplayName: String? = null,
     val originalMimeType: String? = null,
     val originalDateTaken: Long? = null,
-    val hiddenByFolderId: String? = null
+    val hiddenByFolderId: String? = null,
+    val thumbnailPath: String? = null,
+    val cachedSourceModified: Long = 0L,
+    val cachedSourceSize: Long = 0L
 ) {
     val resolutionString: String
         get() = if (width > 0 && height > 0) "${width} × ${height}" else "Unknown"

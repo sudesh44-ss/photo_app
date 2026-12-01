@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.photo.data.SmartActivityBanner
 import com.example.photo.model.CategoryItem
 import com.example.photo.model.ScreenshotItem
 import com.example.photo.ui.components.EmptyState
@@ -88,8 +89,12 @@ fun HomeScreen(
     onNavigateToScan: () -> Unit,
     onNavigateToRecycleBin: () -> Unit = {},
     onScreenshotClick: (ScreenshotItem) -> Unit,
+    onScreenshotWithContextClick: ((ScreenshotItem, List<ScreenshotItem>) -> Unit)? = null,
     onCategoryClick: (CategoryItem) -> Unit,
     isScanning: Boolean = false,
+    latestActivityBanner: SmartActivityBanner? = null,
+    onActivityBannerClick: (SmartActivityBanner) -> Unit = {},
+    onDismissActivityBanner: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val visibleCategories = remember(categories) {
@@ -141,6 +146,17 @@ fun HomeScreen(
                     bottom = AppSpacing.bottomScrollPadding
                 )
             ) {
+                if (latestActivityBanner != null) {
+                    item(key = "smart_activity_banner") {
+                        SmartActivityBannerCard(
+                            banner = latestActivityBanner,
+                            onClick = { onActivityBannerClick(latestActivityBanner) },
+                            onDismiss = onDismissActivityBanner
+                        )
+                        Spacer(modifier = Modifier.height(AppSpacing.md))
+                    }
+                }
+
                 // Quick Access (Action Cards)
                 item {
                     Text(
@@ -200,11 +216,12 @@ fun HomeScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
+                    val recentItems = remember(items) { items.take(10) }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = AppSpacing.lg),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(items.take(10), key = { it.id }) { item ->
+                        items(recentItems, key = { it.id }) { item ->
                             Box(
                                 modifier = Modifier
                                     .size(110.dp)
@@ -215,7 +232,13 @@ fun HomeScreen(
                                     item = item,
                                     isSelected = false,
                                     isSelectionMode = false,
-                                    onClick = { onScreenshotClick(item) },
+                                    onClick = {
+                                        if (onScreenshotWithContextClick != null) {
+                                            onScreenshotWithContextClick(item, recentItems)
+                                        } else {
+                                            onScreenshotClick(item)
+                                        }
+                                    },
                                     onLongClick = {}
                                 )
                             }
@@ -251,6 +274,68 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SmartActivityBannerCard(
+    banner: SmartActivityBanner,
+    onClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val shape = RoundedCornerShape(AppRadii.card)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AppSpacing.lg)
+            .clip(shape)
+            .background(colors.cardFillBrush)
+            .border(1.dp, colors.cardBorderBrush, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        PastelIconRing(
+            icon = AppIcons.Sparkles,
+            accentColor = PastelPeriwinkle,
+            size = 36.dp,
+            iconSize = 18.dp
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = banner.title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = banner.subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.sp,
+                    color = colors.textSecondary
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = AppIcons.Close,
+                contentDescription = "Dismiss notification banner",
+                tint = colors.textSecondary,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

@@ -21,25 +21,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.example.photo.model.ScreenshotItem
 import com.example.photo.util.AppImageLoader
+import com.example.photo.util.PersistentThumbModel
 import com.example.photo.util.ThumbnailCacheManager
 import java.io.File
 import com.example.photo.ui.theme.AppIcons
@@ -152,37 +149,29 @@ fun ScreenshotGridItem(
     val context = LocalContext.current
     val colors = LocalAppColors.current
 
-    val thumbManager = remember { ThumbnailCacheManager.getInstance(context) }
-    val thumbFile = remember(item.id, item.isHidden) {
-        thumbManager.getThumbnailFile(item.id, item.isHidden)
-    }
-    val hasDiskThumb = remember(thumbFile, item.id) {
-        thumbFile.exists() && thumbFile.length() > 0L
-    }
-
-    if (!hasDiskThumb) {
-        LaunchedEffect(item.id, item.isHidden) {
-            thumbManager.getOrCreateThumbnail(
-                id = item.id,
-                uri = item.uri,
-                filePath = item.filePath,
-                isHidden = item.isHidden,
-                vaultFilePath = item.vaultFilePath
-            )
-        }
+    // Zero main-thread File.exists() or disk I/O during composition:
+    // PersistentThumbnailInterceptor resolves persistent_thumbs/*.webp strictly on Dispatchers.IO.
+    val thumbModel = remember(item.id, item.isHidden, item.thumbnailPath, item.vaultFilePath, item.uri) {
+        PersistentThumbModel(
+            id = item.id,
+            uri = item.uri,
+            filePath = item.filePath,
+            isHidden = item.isHidden,
+            vaultFilePath = item.vaultFilePath,
+            thumbnailPath = item.thumbnailPath
+        )
     }
 
-    val model = remember(item.id, item.isHidden, hasDiskThumb) {
-        if (hasDiskThumb) {
-            thumbFile
-        } else {
-            item.vaultFilePath?.let { File(it) } ?: item.uri
-        }
-    }
-
-    val imageRequest = remember(model) {
+    val cacheKey = "thumb_${item.id}_${item.dateModified}_${item.sizeBytes}_${item.isHidden}"
+    val imageRequest = remember(thumbModel, cacheKey) {
         ImageRequest.Builder(context)
-            .data(model)
+            .data(thumbModel)
+            .memoryCacheKey(cacheKey)
+            .diskCacheKey(cacheKey)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .allowHardware(true)
             .size(ThumbnailCacheManager.THUMBNAIL_SIZE, ThumbnailCacheManager.THUMBNAIL_SIZE)
             .scale(Scale.FILL)
             .crossfade(false)

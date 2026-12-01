@@ -224,11 +224,12 @@ class SmartSearchEngine(
         query: String,
         filters: SearchFilters = SearchFilters(),
         sortOrder: SortOrder = SortOrder.RELEVANCE,
-        existingCategories: List<CategoryItem> = emptyList()
+        existingCategories: List<CategoryItem> = emptyList(),
+        limit: Int = 120,
+        onProgress: (Int) -> Unit = {}
     ): List<SearchMatch> {
+        val startMs = System.currentTimeMillis()
         val cleanQuery = query.trim()
-        val allImages = imageRecordDao.getAllActiveImages()
-        val imageMap = allImages.associateBy { it.id }
 
         // Multi-level comparator for deterministic, stable sorting
         val comparator = when (sortOrder) {
@@ -253,9 +254,32 @@ class SmartSearchEngine(
         if (cleanQuery.isBlank()) {
             if (!filters.isActive) return emptyList()
 
+            val filterIds = searchDao.searchImages(
+                query = "",
+                additionalTerms = emptyList(),
+                ocrEnabled = filters.ocrEnabled,
+                topicEnabled = filters.topicEnabled,
+                filter = FilterCriteria(
+                    categoryId = filters.categoryId,
+                    collectionId = filters.collectionId,
+                    contentType = filters.contentType,
+                    tag = filters.tag,
+                    isScreenshotOnly = filters.isScreenshotOnly,
+                    startDate = filters.dateStartMs,
+                    endDate = filters.dateEndMs,
+                    onlyFavorites = filters.onlyFavorites
+                ),
+                sort = sortOrder
+            )
+            val candidateImages = if (filterIds.isNotEmpty()) {
+                imageRecordDao.getImagesByIds(filterIds)
+            } else {
+                imageRecordDao.getAllActiveImages()
+            }
+
             val filterMatches = mutableListOf<SearchMatch>()
-            for (img in allImages) {
-                if (img.isRecycled) continue
+            for (img in candidateImages) {
+                if (img.isRecycled || img.isHidden) continue
                 if (filters.onlyFavorites && !img.isFavorite) continue
                 if (filters.categoryId != null) {
                     val matchesPrimary = img.categoryId == filters.categoryId
@@ -288,16 +312,50 @@ class SmartSearchEngine(
                     )
                 )
             }
-            return filterMatches.sortedWith(comparator)
+            return filterMatches.sortedWith(comparator).take(limit)
         }
 
         val parsedQuery = parseQuery(cleanQuery, existingCategories)
+        val lowerQuery = cleanQuery.lowercase(Locale.ROOT)
+        val categoryMap = existingCategories.associateBy { it.id }
 
-        // Expand candidate search terms with detected concepts and related terms
-        val candidateExpansionTerms = (parsedQuery.detectedConcepts + parsedQuery.relatedConcepts)
-            .take(5) // Limit to top 5 concept expansions to maintain query speed
+        // Separate intent-only modifier tokens from content tokens when the intent was inferred
+        val modifierStopwords = buildSet {
+            if (parsedQuery.inferredFavoritesOnly) {
+                addAll(listOf("favorite", "favorites", "starred", "favourite", "saved"))
+            }
+            if (parsedQuery.inferredDateRange != null) {
+                addAll(listOf("today", "yesterday", "recent", "week", "month"))
+            }
+        }
+        val baseTokens = parsedQuery.tokens.filter { it.length >= 2 }.ifEmpty { parsedQuery.tokens }
+        val contentTokens = baseTokens.filter { it !in modifierStopwords }.ifEmpty { baseTokens }
 
-        // 1. Database Candidate Retrieval (FTS5 + LIKE across OCR, topics, tags, and categories)
+        // Build per-token and query-wide offline synonym/concept expansions
+        val perTokenSynonyms: Map<String, List<String>> = contentTokens.associateWith { tok ->
+            val directSyns = ConceptTaxonomy.getQuerySynonymExpansions(tok)
+            val norm = ConceptTaxonomy.normalizeConceptName(tok).lowercase(Locale.ROOT)
+            val related = if (contentTokens.size == 1) {
+                ConceptTaxonomy.getRelatedConcepts(tok).map { it.lowercase(Locale.ROOT) }
+            } else {
+                emptyList()
+            }
+            (directSyns + listOfNotNull(norm.takeIf { it.isNotBlank() && it != tok }) + related).distinct()
+        }
+        val querySynonymExpansions = (ConceptTaxonomy.getQuerySynonymExpansions(lowerQuery) +
+            perTokenSynonyms.values.flatten()).distinct()
+
+        // Expand candidate search terms for SearchDao (synonyms + concepts)
+        val candidateExpansionTerms = (
+            querySynonymExpansions +
+            parsedQuery.detectedConcepts +
+            parsedQuery.relatedConcepts
+        ).distinct().take(20)
+
+        // 1. Indexed Candidate Retrieval (Category/Tag SQL + standalone FTS, bounded to <= 260 IDs)
+        onProgress(25)
+        val tDaoStart = System.currentTimeMillis()
+        val sqlCandidateLimit = (limit * 2).coerceIn(180, 260)
         val matchingIds = searchDao.searchImages(
             query = cleanQuery,
             additionalTerms = candidateExpansionTerms,
@@ -316,38 +374,53 @@ class SmartSearchEngine(
             sort = sortOrder
         )
 
-        // Also evaluate any active image that might directly match parsed concepts or detected categories
-        val candidateIds = matchingIds.toMutableSet()
         val matchedCategoryIds = existingCategories
-            .filter { cat -> parsedQuery.detectedCategoryNames.any { it.equals(cat.name, ignoreCase = true) } }
+            .filter { cat ->
+                !cat.isHidden && parsedQuery.detectedCategoryNames.any { it.equals(cat.name, ignoreCase = true) }
+            }
             .map { it.id }
             .toSet()
 
-        for (img in allImages) {
-            if (img.id in candidateIds) continue
-            if (matchedCategoryIds.isNotEmpty() && (img.categoryId in matchedCategoryIds || img.additionalCategoryIds.any { it in matchedCategoryIds })) {
-                candidateIds.add(img.id)
-                continue
-            }
-            if (filters.topicEnabled && candidateExpansionTerms.isNotEmpty()) {
-                val conceptsToCheck = (listOfNotNull(img.topic, img.subtopic) + img.relatedConcepts + img.tags)
-                if (conceptsToCheck.any { c -> candidateExpansionTerms.any { term -> c.contains(term, ignoreCase = true) } }) {
-                    candidateIds.add(img.id)
-                }
-            }
+        // Indexed lookup for matched categories so category-only hits appear in Tier 1 without crowding out OCR/Tag matches
+        val categoryCandidateIds = if (matchedCategoryIds.isNotEmpty()) {
+            imageRecordDao.getActiveImageIdsForCategories(matchedCategoryIds, limit.coerceAtMost(140))
+        } else {
+            emptyList()
         }
 
-        if (candidateIds.isEmpty()) return emptyList()
+        val candidateIds = linkedSetOf<Long>().apply {
+            addAll(categoryCandidateIds)
+            addAll(matchingIds)
+        }.take(sqlCandidateLimit)
+        val daoMs = System.currentTimeMillis() - tDaoStart
+
+        if (candidateIds.isEmpty()) {
+            try {
+                android.util.Log.i(
+                    "SearchPerf",
+                    "search('$cleanQuery') -> 0 candidates in ${System.currentTimeMillis() - startMs}ms (dao=${daoMs}ms, matchedCats=${matchedCategoryIds.size})"
+                )
+            } catch (_: Throwable) {}
+            onProgress(100)
+            return emptyList()
+        }
+
+        // Fetch ONLY the bounded matching items by ID instead of deserializing all 6,000+ rows on every query
+        onProgress(60)
+        val tFetchStart = System.currentTimeMillis()
+        val candidateImages = imageRecordDao.getImagesByIds(candidateIds)
+        val fetchMs = System.currentTimeMillis() - tFetchStart
+        onProgress(88)
+        val tScoreStart = System.currentTimeMillis()
+        val imageMap = candidateImages.associateBy { it.id }
 
         val matches = mutableListOf<SearchMatch>()
-        val lowerQuery = cleanQuery.lowercase(Locale.ROOT)
-        val categoryMap = existingCategories.associateBy { it.id }
 
         for (id in candidateIds) {
             val img = imageMap[id] ?: continue
 
             // 2. Strict Filter Enforcement
-            if (img.isRecycled) continue // Recycled images must NEVER be returned in active search
+            if (img.isRecycled || img.isHidden) continue // Hidden and recycled images must NEVER appear
             if ((filters.onlyFavorites || parsedQuery.inferredFavoritesOnly) && !img.isFavorite) continue
             if (filters.categoryId != null) {
                 val matchesPrimary = img.categoryId == filters.categoryId
@@ -366,145 +439,270 @@ class SmartSearchEngine(
                 }
             }
 
-            // 3. Explainable Composite Relevance Scoring
-            var score = 1.0f
+            // Collect non-hidden category names (fallback to raw ID only when category list was omitted, e.g. minimal unit tests)
+            val primaryCategoryItem = img.categoryId?.let { categoryMap[it] }
+            val primaryCategoryName = when {
+                primaryCategoryItem != null && primaryCategoryItem.isHidden -> ""
+                primaryCategoryItem != null -> primaryCategoryItem.name
+                categoryMap.isEmpty() -> img.categoryId ?: ""
+                else -> ""
+            }
+            val additionalCategoryNames = img.additionalCategoryIds.mapNotNull { secId ->
+                val item = categoryMap[secId]
+                when {
+                    item != null && item.isHidden -> null
+                    item != null -> item.name
+                    categoryMap.isEmpty() -> secId
+                    else -> null
+                }
+            }
+            val allCategoryNamesLower = (listOf(primaryCategoryName) + additionalCategoryNames)
+                .filter { it.isNotBlank() }
+                .map { it.lowercase(Locale.ROOT) }
+
+            val tagsLower = img.tags.map { it.lowercase(Locale.ROOT) }
+            val aiFieldsLower = if (filters.topicEnabled) {
+                listOfNotNull(
+                    img.topic,
+                    img.subtopic,
+                    img.contentType,
+                    img.aiTitle,
+                    img.aiDescription,
+                    img.explanation,
+                    img.purpose,
+                    img.sourcePlatform
+                ).map { it.lowercase(Locale.ROOT) }
+            } else emptyList()
+            val conceptsLower = if (filters.topicEnabled) {
+                (listOfNotNull(img.topic, img.subtopic, img.contentType) + img.relatedConcepts)
+                    .map { it.lowercase(Locale.ROOT) }
+            } else emptyList()
+            val ocrLower = if (filters.ocrEnabled) img.ocrText?.lowercase(Locale.ROOT) ?: "" else ""
+            val filenameLower = img.filename.lowercase(Locale.ROOT)
+
+            // Multi-word query constraint: every content token must match at least one channel (literal, concept, or synonym)
+            if (contentTokens.size > 1) {
+                val allTokensSatisfied = contentTokens.all { tok ->
+                    val syns = perTokenSynonyms[tok].orEmpty()
+                    val termsForTok = listOf(tok) + syns
+                    allCategoryNamesLower.any { c -> termsForTok.any { t -> c.contains(t) } } ||
+                        tagsLower.any { tag -> termsForTok.any { t -> tag.contains(t) } } ||
+                        aiFieldsLower.any { field -> termsForTok.any { t -> field.contains(t) } } ||
+                        conceptsLower.any { c -> termsForTok.any { t -> c.contains(t) } } ||
+                        (ocrLower.isNotEmpty() && termsForTok.any { t -> ocrLower.contains(t) }) ||
+                        termsForTok.any { t -> filenameLower.contains(t) }
+                }
+                if (!allTokensSatisfied) continue
+            }
+
+            // 3. Tiered Relevance Scoring (Tier 1 Category/Tag > Tier 2 AI/Subtopic > Tier 3 OCR > Tier 4 Filename)
             val reasons = mutableListOf<String>()
             var primaryMatchedField = "General"
 
-            // A. OCR Text Matching
-            if (filters.ocrEnabled && !img.ocrText.isNullOrBlank()) {
-                val ocrLower = img.ocrText.lowercase(Locale.ROOT)
-                if (ocrLower.contains(lowerQuery)) {
-                    score += 10.0f
-                    reasons.add("Exact OCR phrase match")
-                    primaryMatchedField = "OCR Text"
-                } else {
-                    val matchingTokens = parsedQuery.tokens.filter { it.length > 2 && ocrLower.contains(it) }
-                    if (matchingTokens.isNotEmpty()) {
-                        val tokenScore = (matchingTokens.size * 2.5f).coerceAtMost(7.5f)
-                        score += tokenScore
-                        reasons.add("OCR keywords: ${matchingTokens.joinToString(", ")}")
-                        if (primaryMatchedField == "General") primaryMatchedField = "OCR Text"
+            var tier1Matched = false
+            var tier1Bonus = 0.0f
+            var tier2Matched = false
+            var tier2Bonus = 0.0f
+            var tier3Matched = false
+            var tier3Bonus = 0.0f
+            var tier4Matched = false
+            var tier4Bonus = 0.0f
+
+            // Tier 1A: Category / Folder Name Matching
+            if (primaryCategoryName.isNotBlank()) {
+                val primLower = primaryCategoryName.lowercase(Locale.ROOT)
+                val primMatched = lowerQuery.contains(primLower) ||
+                    primLower.contains(lowerQuery) ||
+                    contentTokens.any { primLower.contains(it) } ||
+                    parsedQuery.detectedCategoryNames.any { it.equals(primaryCategoryName, ignoreCase = true) }
+                if (primMatched) {
+                    tier1Matched = true
+                    tier1Bonus += if (primLower == lowerQuery) 20.0f else 15.0f
+                    reasons.add("Category: $primaryCategoryName")
+                    primaryMatchedField = "Category"
+                }
+            }
+            for (secName in additionalCategoryNames) {
+                val secLower = secName.lowercase(Locale.ROOT)
+                val secMatched = lowerQuery.contains(secLower) ||
+                    secLower.contains(lowerQuery) ||
+                    contentTokens.any { secLower.contains(it) } ||
+                    parsedQuery.detectedCategoryNames.any { it.equals(secName, ignoreCase = true) }
+                if (secMatched) {
+                    tier1Matched = true
+                    tier1Bonus += 10.0f
+                    reasons.add("Additional category: $secName")
+                    if (primaryMatchedField == "General") primaryMatchedField = "Category"
+                }
+            }
+
+            // Tier 1B: User / Extracted Tags Matching
+            val matchedTags = img.tags.filter { tag ->
+                val tagLower = tag.lowercase(Locale.ROOT)
+                tagLower.contains(lowerQuery) ||
+                    lowerQuery.contains(tagLower) ||
+                    contentTokens.any { tagLower.contains(it) } ||
+                    querySynonymExpansions.any { syn -> tagLower.contains(syn) }
+            }
+            if (matchedTags.isNotEmpty()) {
+                tier1Matched = true
+                val hasExactTag = matchedTags.any { t ->
+                    val tl = t.lowercase(Locale.ROOT)
+                    tl == lowerQuery || tl in contentTokens
+                }
+                tier1Bonus += if (hasExactTag) 15.0f else 9.0f
+                reasons.add("Tags: ${matchedTags.joinToString(", ")}")
+                if (primaryMatchedField == "General") primaryMatchedField = "Tag"
+            }
+
+            // Tier 2: Subtopic, AI Concepts, and AI Insights Matching
+            if (filters.topicEnabled) {
+                val subtopicLower = img.subtopic?.lowercase(Locale.ROOT) ?: ""
+                val topicLower = img.topic?.lowercase(Locale.ROOT) ?: ""
+                val contentTypeLower = img.contentType?.lowercase(Locale.ROOT) ?: ""
+
+                val directSubtopicOrTopic = listOf(subtopicLower, topicLower, contentTypeLower).any { field ->
+                    field.isNotEmpty() && (
+                        field.contains(lowerQuery) ||
+                            contentTokens.any { field.contains(it) }
+                        )
+                }
+                if (directSubtopicOrTopic) {
+                    tier2Matched = true
+                    tier2Bonus += 15.0f
+                    reasons.add("Topic/Subtopic: ${img.subtopic ?: img.topic ?: img.contentType}")
+                    if (primaryMatchedField == "General") primaryMatchedField = "Subtopic"
+                }
+
+                val titleLower = img.aiTitle?.lowercase(Locale.ROOT) ?: ""
+                val descLower = img.aiDescription?.lowercase(Locale.ROOT) ?: ""
+                val explanationLower = img.explanation?.lowercase(Locale.ROOT) ?: ""
+                val aiTextCombined = "$titleLower $descLower $explanationLower"
+                if (aiTextCombined.isNotBlank()) {
+                    val matchedAi = aiTextCombined.contains(lowerQuery) ||
+                        contentTokens.any { aiTextCombined.contains(it) }
+                    if (matchedAi) {
+                        tier2Matched = true
+                        tier2Bonus += if (titleLower.contains(lowerQuery)) 12.0f else 7.0f
+                        reasons.add("AI Insights match")
+                        if (primaryMatchedField == "General") primaryMatchedField = "AI Insights"
                     }
                 }
-            }
 
-            // B. AI Title & Summary Matching
-            val titleLower = img.aiTitle?.lowercase(Locale.ROOT) ?: ""
-            if (titleLower.contains(lowerQuery)) {
-                score += 8.0f
-                reasons.add("AI Title match")
-                primaryMatchedField = "AI Title"
-            }
-            val descLower = img.aiDescription?.lowercase(Locale.ROOT) ?: ""
-            if (descLower.contains(lowerQuery)) {
-                score += 4.5f
-                reasons.add("AI Summary match")
-                if (primaryMatchedField == "General") primaryMatchedField = "AI Summary"
-            }
-
-            // C. Semantic Concept Matching
-            if (filters.topicEnabled) {
-                val imgConcepts = (listOfNotNull(img.topic, img.subtopic) + img.relatedConcepts)
-                    .map { it.lowercase(Locale.ROOT) }
-
-                // Direct detected concept match
                 val matchedDetected = parsedQuery.detectedConcepts.filter { dc ->
                     val dcLower = dc.lowercase(Locale.ROOT)
-                    imgConcepts.any { it.contains(dcLower) || dcLower.contains(it) }
+                    conceptsLower.any { it.contains(dcLower) || dcLower.contains(it) }
                 }
                 if (matchedDetected.isNotEmpty()) {
-                    score += 8.0f
+                    tier2Matched = true
+                    tier2Bonus += 12.0f
                     reasons.add("Semantic concept: ${matchedDetected.joinToString(", ")}")
                     if (primaryMatchedField == "General") primaryMatchedField = "Semantic Concept"
                 }
 
-                // Related concept match
                 val matchedRelated = parsedQuery.relatedConcepts.filter { rc ->
                     val rcLower = rc.lowercase(Locale.ROOT)
-                    imgConcepts.any { it.contains(rcLower) || rcLower.contains(it) }
+                    conceptsLower.any { it.contains(rcLower) || rcLower.contains(it) }
                 }
                 if (matchedRelated.isNotEmpty()) {
-                    score += 4.5f
+                    tier2Matched = true
+                    tier2Bonus += 6.0f
                     reasons.add("Related concept: ${matchedRelated.joinToString(", ")}")
                     if (primaryMatchedField == "General") primaryMatchedField = "Related Concept"
                 }
             }
 
-            // D. Category Matching
-            val primaryCategoryName = categoryMap[img.categoryId]?.name ?: img.categoryId ?: ""
-            if (primaryCategoryName.isNotBlank()) {
-                val primLower = primaryCategoryName.lowercase(Locale.ROOT)
-                if (lowerQuery.contains(primLower) || primLower.contains(lowerQuery) ||
-                    parsedQuery.detectedCategoryNames.any { it.equals(primaryCategoryName, ignoreCase = true) }) {
-                    score += 6.0f
-                    reasons.add("Category: $primaryCategoryName")
-                    if (primaryMatchedField == "General") primaryMatchedField = "Category"
-                }
-            }
-            for (secId in img.additionalCategoryIds) {
-                val secName = categoryMap[secId]?.name ?: secId
-                val secLower = secName.lowercase(Locale.ROOT)
-                if (lowerQuery.contains(secLower) || secLower.contains(lowerQuery) ||
-                    parsedQuery.detectedCategoryNames.any { it.equals(secName, ignoreCase = true) }) {
-                    score += 3.5f
-                    reasons.add("Additional category: $secName")
+            // Tier 3: OCR Text Content Matching (exact phrase, tokens, and offline domain synonyms)
+            if (filters.ocrEnabled && ocrLower.isNotEmpty()) {
+                if (ocrLower.contains(lowerQuery)) {
+                    tier3Matched = true
+                    tier3Bonus += 20.0f
+                    reasons.add("Exact OCR phrase match")
+                    if (primaryMatchedField == "General") primaryMatchedField = "OCR Text"
+                } else {
+                    val matchingTokens = contentTokens.filter { ocrLower.contains(it) }
+                    if (matchingTokens.isNotEmpty()) {
+                        tier3Matched = true
+                        val allTokensBonus = if (matchingTokens.size == contentTokens.size) 6.0f else 0.0f
+                        tier3Bonus += (matchingTokens.size * 4.0f + allTokensBonus).coerceAtMost(16.0f)
+                        reasons.add("OCR keywords: ${matchingTokens.joinToString(", ")}")
+                        if (primaryMatchedField == "General") primaryMatchedField = "OCR Text"
+                    }
+                    val matchingSynonyms = querySynonymExpansions.filter { syn -> ocrLower.contains(syn) }
+                    if (matchingSynonyms.isNotEmpty()) {
+                        tier3Matched = true
+                        tier3Bonus += (matchingSynonyms.size * 2.5f).coerceAtMost(8.0f)
+                        reasons.add("OCR domain signals: ${matchingSynonyms.take(3).joinToString(", ")}")
+                        if (primaryMatchedField == "General") primaryMatchedField = "OCR Text"
+                    }
                 }
             }
 
-            // E. Tags and Filename Matching
-            val matchedTags = img.tags.filter { tag ->
-                val tagLower = tag.lowercase(Locale.ROOT)
-                lowerQuery.contains(tagLower) || parsedQuery.tokens.any { tagLower.contains(it) }
-            }
-            if (matchedTags.isNotEmpty()) {
-                score += (matchedTags.size * 2.0f).coerceAtMost(5.0f)
-                reasons.add("Tags: ${matchedTags.joinToString(", ")}")
-            }
-
-            if (img.filename.lowercase(Locale.ROOT).contains(lowerQuery)) {
-                score += 3.0f
+            // Tier 4: Filename Match (Lowest tier)
+            if (filenameLower.contains(lowerQuery)) {
+                tier4Matched = true
+                tier4Bonus += 12.0f
                 reasons.add("Filename match")
                 if (primaryMatchedField == "General") primaryMatchedField = "Filename"
+            } else {
+                val fnTokens = contentTokens.filter { filenameLower.contains(it) }
+                if (fnTokens.isNotEmpty()) {
+                    tier4Matched = true
+                    tier4Bonus += 6.0f
+                    reasons.add("Filename tokens: ${fnTokens.joinToString(", ")}")
+                    if (primaryMatchedField == "General") primaryMatchedField = "Filename"
+                }
             }
 
-            // F. Contextual Disambiguation & Demotion (Section 7)
-            // Demote code screenshots when query is strictly financial
-            val isFinancialQuery = parsedQuery.tokens.any { it in setOf("payment", "upi", "bank", "banking", "transaction", "invoice", "receipt") }
+            val highestTierBase = when {
+                tier1Matched -> 400.0f
+                tier2Matched -> 300.0f
+                tier3Matched -> 200.0f
+                tier4Matched -> 100.0f
+                else -> 0.0f
+            }
+            if (highestTierBase <= 0.0f) continue
+
+            val withinTierBonus = (tier1Bonus + tier2Bonus + tier3Bonus + tier4Bonus).coerceAtMost(45.0f)
+            var finalScore = highestTierBase + withinTierBonus
+
+            // Contextual Disambiguation & Demotion: demote incidental code hits for financial queries
+            val isFinancialQuery = parsedQuery.tokens.any {
+                it in setOf("payment", "upi", "bank", "banking", "transaction", "invoice", "receipt")
+            }
             val isCodeImage = img.contentType?.contains("Code", ignoreCase = true) == true ||
-                    img.topic?.contains("Development", ignoreCase = true) == true
-            if (isFinancialQuery && isCodeImage) {
-                score -= 4.0f
+                img.topic?.contains("Development", ignoreCase = true) == true
+            if (isFinancialQuery && isCodeImage && !tier1Matched) {
+                finalScore = (withinTierBonus * 0.25f).coerceIn(1.0f, 30.0f)
                 reasons.add("Demoted: Code context for financial query")
             }
 
-            // G. Recency & Confidence Weighting
-            val daysAgo = (System.currentTimeMillis() - img.dateAdded) / (1000 * 60 * 60 * 24).toFloat()
-            if (daysAgo < 14) {
-                score += 0.8f * (1.0f - (daysAgo / 14f))
-            }
             if (parsedQuery.inferredDateRange != null) {
-                score += 2.0f
+                reasons.add("Date context")
             }
 
-            val confidenceMultiplier = 0.6f + 0.4f * (img.confidence ?: 0.8f)
-            val finalScore = (score * confidenceMultiplier).coerceAtLeast(0.1f)
-
-            if (reasons.isNotEmpty() || finalScore > 1.0f) {
-                matches.add(
-                    SearchMatch(
-                        image = img,
-                        relevanceScore = finalScore,
-                        matchedField = primaryMatchedField,
-                        matchReasons = reasons,
-                        confidence = img.confidence ?: 0.8f
-                    )
+            matches.add(
+                SearchMatch(
+                    image = img,
+                    relevanceScore = finalScore,
+                    matchedField = primaryMatchedField,
+                    matchReasons = reasons,
+                    confidence = img.confidence ?: 0.8f
                 )
-            }
+            )
         }
 
-        // Return sorted according to specified sortOrder
-        return matches.sortedWith(comparator)
+        // Return sorted strictly by tier/relevance DESC, then dateAdded DESC tie-breaker, capped at limit
+        val sorted = matches.sortedWith(comparator).take(limit)
+        val scoreMs = System.currentTimeMillis() - tScoreStart
+        try {
+            android.util.Log.i(
+                "SearchPerf",
+                "search('$cleanQuery') -> ${sorted.size} results from ${candidateIds.size} candidates in ${System.currentTimeMillis() - startMs}ms (dao=${daoMs}ms, fetch=${fetchMs}ms, score=${scoreMs}ms)"
+            )
+        } catch (_: Throwable) {}
+        onProgress(100)
+        return sorted
     }
 
     /**

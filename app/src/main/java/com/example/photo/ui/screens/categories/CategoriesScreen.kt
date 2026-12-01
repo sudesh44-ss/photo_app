@@ -45,10 +45,13 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -56,6 +59,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
@@ -99,20 +103,38 @@ fun CategoriesScreen(
     onHideCategory: (String, Boolean) -> Unit,
     onHideCategories: ((Set<String>, Boolean) -> Unit)? = null,
     onMergeCategories: ((Set<String>, String) -> Unit)? = null,
+    onMergeCategoriesToNew: ((Set<String>, String) -> Unit)? = null,
+    onSelectionModeChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var isGridView by remember { mutableStateOf(false) }
-    var sortOrder by remember { mutableStateOf(FolderSortOrder.DEFAULT) }
+    var isGridView by rememberSaveable { mutableStateOf(false) }
+    var sortOrder by rememberSaveable { mutableStateOf(FolderSortOrder.DEFAULT) }
+    var lastAppliedSort by rememberSaveable { mutableStateOf(sortOrder) }
     var showSortSheet by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
 
+    LaunchedEffect(sortOrder) {
+        if (sortOrder != lastAppliedSort) {
+            lastAppliedSort = sortOrder
+            listState.scrollToItem(index = 0, scrollOffset = 0)
+            gridState.scrollToItem(index = 0, scrollOffset = 0)
+        }
+    }
+
     // Multi-Select Folder State
     var selectedFolderIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val isSelectionMode = selectedFolderIds.isNotEmpty()
     val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(isSelectionMode) {
+        onSelectionModeChange(isSelectionMode)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onSelectionModeChange(false) }
+    }
 
     BackHandler(enabled = isSelectionMode) {
         selectedFolderIds = emptySet()
@@ -244,7 +266,7 @@ fun CategoriesScreen(
                                 start = AppSpacing.lg,
                                 end = AppSpacing.lg,
                                 top = AppSpacing.xs,
-                                bottom = if (isSelectionMode) 120.dp else 156.dp
+                                bottom = if (selectedFolderIds.isNotEmpty()) 164.dp else 156.dp
                             ),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -326,7 +348,7 @@ fun CategoriesScreen(
                                     if (firstChar != null && firstChar in 'A'..'Z') firstChar.toString() else "#"
                                 },
                                 topPadding = 4.dp,
-                                bottomPadding = if (isSelectionMode) 100.dp else 160.dp,
+                                bottomPadding = if (isSelectionMode) 164.dp else 160.dp,
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
                                     .navigationBarsPadding()
@@ -339,7 +361,7 @@ fun CategoriesScreen(
                                 start = AppSpacing.lg,
                                 end = AppSpacing.lg,
                                 top = AppSpacing.xs,
-                                bottom = if (isSelectionMode) 120.dp else 156.dp
+                                bottom = if (selectedFolderIds.isNotEmpty()) 164.dp else 156.dp
                             ),
                             verticalArrangement = Arrangement.spacedBy(AppSpacing.cardGap),
                             modifier = Modifier.fillMaxSize()
@@ -492,7 +514,11 @@ fun CategoriesScreen(
                 }
             },
             onDeleteClick = { showDeleteBatchConfirm = true },
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .zIndex(20f)
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = 92.dp)
         )
 
         SnackbarHost(
@@ -500,7 +526,7 @@ fun CategoriesScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (isSelectionMode) 84.dp else 96.dp)
+                .padding(bottom = if (isSelectionMode) 156.dp else 96.dp)
         )
     }
 
@@ -629,7 +655,14 @@ fun CategoriesScreen(
         FolderSortSheet(
             title = "Sort Categories",
             currentSort = sortOrder,
-            onSelectSort = { sortOrder = it },
+            onSelectSort = { selected ->
+                sortOrder = selected
+                lastAppliedSort = selected
+                scope.launch {
+                    listState.scrollToItem(index = 0, scrollOffset = 0)
+                    gridState.scrollToItem(index = 0, scrollOffset = 0)
+                }
+            },
             onDismiss = { showSortSheet = false }
         )
     }
@@ -647,15 +680,19 @@ fun CategoriesScreen(
                 val sourceIds = selectedFolderIds
                 selectedFolderIds = emptySet()
 
-                val resolvedTargetId = if (!newFolderName.isNullOrBlank()) {
-                    onCreateCategory(newFolderName.trim())
-                    categories.find { it.name.equals(newFolderName.trim(), ignoreCase = true) }?.id ?: targetId
-                } else {
-                    targetId
-                }
-
-                if (resolvedTargetId != null) {
-                    onMergeCategories?.invoke(sourceIds, resolvedTargetId)
+                if (!newFolderName.isNullOrBlank()) {
+                    val trimmedName = newFolderName.trim()
+                    if (onMergeCategoriesToNew != null) {
+                        onMergeCategoriesToNew(sourceIds, trimmedName)
+                    } else {
+                        onCreateCategory(trimmedName)
+                        val resolvedTargetId = categories.find { it.name.equals(trimmedName, ignoreCase = true) }?.id ?: targetId
+                        if (resolvedTargetId != null) {
+                            onMergeCategories?.invoke(sourceIds, resolvedTargetId)
+                        }
+                    }
+                } else if (targetId != null) {
+                    onMergeCategories?.invoke(sourceIds, targetId)
                 }
                 scope.launch {
                     snackbarHostState.showSnackbar(

@@ -42,10 +42,13 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -54,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,12 +101,21 @@ fun CollectionsScreen(
     onHideCollection: (String, Boolean) -> Unit = { _, _ -> },
     onHideCollections: ((Set<String>, Boolean) -> Unit)? = null,
     onMergeCollections: ((Set<String>, String) -> Unit)? = null,
+    onMergeCollectionsToNew: ((Set<String>, String) -> Unit)? = null,
+    onSelectionModeChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // Multi-Select Folder State
     var selectedFolderIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val isSelectionMode = selectedFolderIds.isNotEmpty()
     val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(isSelectionMode) {
+        onSelectionModeChange(isSelectionMode)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onSelectionModeChange(false) }
+    }
 
     BackHandler(enabled = isSelectionMode) {
         selectedFolderIds = emptySet()
@@ -114,11 +127,19 @@ fun CollectionsScreen(
     var collectionToRename by remember { mutableStateOf<CollectionItem?>(null) }
     var collectionToDelete by remember { mutableStateOf<CollectionItem?>(null) }
     var activeMenuCollectionId by remember { mutableStateOf<String?>(null) }
-    var sortOrder by remember { mutableStateOf(FolderSortOrder.DEFAULT) }
+    var sortOrder by rememberSaveable { mutableStateOf(FolderSortOrder.DEFAULT) }
+    var lastAppliedSort by rememberSaveable { mutableStateOf(sortOrder) }
     var showSortSheet by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(sortOrder) {
+        if (sortOrder != lastAppliedSort) {
+            lastAppliedSort = sortOrder
+            gridState.scrollToItem(index = 0, scrollOffset = 0)
+        }
+    }
 
     val autoCollections = collections.filter { it.isAuto && !it.isHidden }
     val userCollections = remember(collections, sortOrder) {
@@ -195,7 +216,7 @@ fun CollectionsScreen(
                         start = AppSpacing.lg,
                         end = AppSpacing.lg,
                         top = AppSpacing.xs,
-                        bottom = 156.dp
+                        bottom = if (selectedFolderIds.isNotEmpty()) 164.dp else 156.dp
                     ),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -331,7 +352,7 @@ fun CollectionsScreen(
                         itemCount = totalCollections,
                         showAlphabetBubble = false,
                         topPadding = 4.dp,
-                        bottomPadding = if (isSelectionMode) 100.dp else 160.dp,
+                        bottomPadding = if (isSelectionMode) 164.dp else 160.dp,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .navigationBarsPadding()
@@ -379,7 +400,11 @@ fun CollectionsScreen(
                 }
             },
             onDeleteClick = { showDeleteBatchConfirm = true },
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .zIndex(20f)
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = 92.dp)
         )
 
         SnackbarHost(
@@ -387,7 +412,7 @@ fun CollectionsScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (isSelectionMode) 84.dp else 96.dp)
+                .padding(bottom = if (isSelectionMode) 156.dp else 96.dp)
         )
 
         // Circular Primary Action FAB (hidden in multi-select mode)
@@ -580,7 +605,13 @@ fun CollectionsScreen(
         FolderSortSheet(
             title = "Sort Collections",
             currentSort = sortOrder,
-            onSelectSort = { sortOrder = it },
+            onSelectSort = { selected ->
+                sortOrder = selected
+                lastAppliedSort = selected
+                scope.launch {
+                    gridState.scrollToItem(index = 0, scrollOffset = 0)
+                }
+            },
             onDismiss = { showSortSheet = false }
         )
     }
@@ -598,15 +629,19 @@ fun CollectionsScreen(
                 val sourceIds = selectedFolderIds
                 selectedFolderIds = emptySet()
 
-                val resolvedTargetId = if (!newFolderName.isNullOrBlank()) {
-                    onCreateCollection(newFolderName.trim(), "")
-                    userCollections.find { it.name.equals(newFolderName.trim(), ignoreCase = true) }?.id ?: targetId
-                } else {
-                    targetId
-                }
-
-                if (resolvedTargetId != null) {
-                    onMergeCollections?.invoke(sourceIds, resolvedTargetId)
+                if (!newFolderName.isNullOrBlank()) {
+                    val trimmedName = newFolderName.trim()
+                    if (onMergeCollectionsToNew != null) {
+                        onMergeCollectionsToNew(sourceIds, trimmedName)
+                    } else {
+                        onCreateCollection(trimmedName, "")
+                        val resolvedTargetId = userCollections.find { it.name.equals(trimmedName, ignoreCase = true) }?.id ?: targetId
+                        if (resolvedTargetId != null) {
+                            onMergeCollections?.invoke(sourceIds, resolvedTargetId)
+                        }
+                    }
+                } else if (targetId != null) {
+                    onMergeCollections?.invoke(sourceIds, targetId)
                 }
                 scope.launch {
                     snackbarHostState.showSnackbar(

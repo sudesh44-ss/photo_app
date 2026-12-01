@@ -49,11 +49,14 @@ fun ExpandableSection(
     icon: ImageVector? = null,
     trailingIcon: ImageVector = AppIcons.ArrowToDownLeft,
     initialExpanded: Boolean = false,
+    expanded: Boolean? = null,
+    onExpandedChange: ((Boolean) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = LocalAppColors.current
-    var expanded by remember { mutableStateOf(initialExpanded) }
-    val arrowRotation by animateFloatAsState(targetValue = if (expanded) 180f else 0f, label = "arrowRotation")
+    var internalExpanded by remember { mutableStateOf(initialExpanded) }
+    val isExpanded = expanded ?: internalExpanded
+    val arrowRotation by animateFloatAsState(targetValue = if (isExpanded) 180f else 0f, label = "arrowRotation")
 
     Box(
         modifier = modifier
@@ -66,7 +69,14 @@ fun ExpandableSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded }
+                    .clickable {
+                        val next = !isExpanded
+                        if (onExpandedChange != null) {
+                            onExpandedChange(next)
+                        } else {
+                            internalExpanded = next
+                        }
+                    }
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -101,14 +111,14 @@ fun ExpandableSection(
                 ) {
                     Icon(
                         imageVector = trailingIcon,
-                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        contentDescription = if (isExpanded) "Collapse" else "Expand",
                         tint = colors.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(visible = isExpanded) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

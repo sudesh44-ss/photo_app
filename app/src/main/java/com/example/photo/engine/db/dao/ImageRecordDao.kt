@@ -33,7 +33,10 @@ data class ImageEntity(
     val originalDisplayName: String? = null,
     val originalMimeType: String? = null,
     val originalDateTaken: Long? = null,
-    val hiddenByFolderId: String? = null
+    val hiddenByFolderId: String? = null,
+    val thumbnailPath: String? = null,
+    val cachedSourceModified: Long = 0L,
+    val cachedSourceSize: Long = 0L
 )
 
 data class ExistingImageMeta(
@@ -45,7 +48,10 @@ data class ExistingImageMeta(
     val isHidden: Boolean = false,
     val isRecycled: Boolean,
     val status: String,
-    val analysisTimestamp: Long?
+    val analysisTimestamp: Long?,
+    val thumbnailPath: String? = null,
+    val cachedSourceModified: Long = 0L,
+    val cachedSourceSize: Long = 0L
 )
 
 open class ImageRecordDao(private val db: SQLiteDatabase) {
@@ -79,6 +85,9 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
             put("original_mime_type", entity.originalMimeType)
             put("original_date_taken", entity.originalDateTaken)
             put("hidden_by_folder_id", entity.hiddenByFolderId)
+            put("thumbnail_path", entity.thumbnailPath)
+            put("cached_source_modified", entity.cachedSourceModified)
+            put("cached_source_size", entity.cachedSourceSize)
         }
         db.insertWithOnConflict("images", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -116,6 +125,136 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
 
         val cursor = db.rawQuery(query, null)
         return cursor.use { parseCursorToScreenshots(it) }
+    }
+
+    data class ThumbnailCacheUpdate(
+        val id: Long,
+        val thumbnailPath: String,
+        val cachedSourceModified: Long,
+        val cachedSourceSize: Long
+    )
+
+    private val hasLiveDatabase: Boolean
+        get() = try {
+            db.isOpen
+        } catch (_: Throwable) {
+            false
+        }
+
+    open fun getImagesByIds(ids: Collection<Long>): List<ScreenshotItem> {
+        if (ids.isEmpty()) return emptyList()
+        if (!hasLiveDatabase) {
+            val idSet = ids.toSet()
+            return getAllActiveImages().filter { it.id in idSet }
+        }
+        val idList = ids.distinct()
+        val results = mutableListOf<ScreenshotItem>()
+        for (chunk in idList.chunked(450)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            val query = """
+                SELECT i.*, 
+                       ic.category_id,
+                       ic.provenance AS category_provenance,
+                       (SELECT GROUP_CONCAT(category_id, ',') FROM image_categories WHERE image_id = i.id AND is_primary = 0) AS additional_cat_ids,
+                       (SELECT GROUP_CONCAT(collection_id, ',') FROM image_collections WHERE image_id = i.id) AS collection_ids,
+                       a.ai_title, a.ai_description, a.topic, a.subtopic,
+                       a.content_type, a.purpose, a.source_platform,
+                       a.tags_csv, a.concepts_csv, a.confidence,
+                       a.confidence_level, a.uncertainty_reasons_csv, a.explanation,
+                       a.model_version,
+                       o.raw_text AS ocr_text, o.ocr_quality
+                FROM images i
+                LEFT JOIN image_categories ic ON i.id = ic.image_id AND ic.is_primary = 1
+                LEFT JOIN analysis_metadata a ON i.id = a.image_id
+                LEFT JOIN ocr_data o ON i.id = o.image_id
+                WHERE i.is_recycled = 0 AND i.is_hidden = 0
+                  AND i.id IN ($placeholders);
+            """.trimIndent()
+            val args = chunk.map { it.toString() }.toTypedArray()
+            val cursor = db.rawQuery(query, args)
+            results.addAll(cursor.use { parseCursorToScreenshots(it) })
+        }
+        return results
+    }
+
+    open fun getActiveImageIdsForCategories(categoryIds: Set<String>, limit: Int = 200): List<Long> {
+        if (categoryIds.isEmpty()) return emptyList()
+        if (!hasLiveDatabase) {
+            return getAllActiveImages()
+                .filter { it.categoryId in categoryIds || it.additionalCategoryIds.any { sec -> sec in categoryIds } }
+                .take(limit)
+                .map { it.id }
+        }
+        val catList = categoryIds.toList()
+        val placeholders = catList.joinToString(",") { "?" }
+        val sql = """
+            SELECT DISTINCT i.id
+            FROM images i
+            JOIN image_categories ic ON i.id = ic.image_id
+            WHERE i.is_recycled = 0 AND i.is_hidden = 0
+              AND ic.category_id IN ($placeholders)
+            ORDER BY i.date_added DESC
+            LIMIT ?;
+        """.trimIndent()
+        val args = (catList + limit.toString()).toTypedArray()
+        val ids = mutableListOf<Long>()
+        val cursor = db.rawQuery(sql, args)
+        cursor.use { c ->
+            val col = c.getColumnIndexOrThrow("id")
+            while (c.moveToNext()) {
+                ids.add(c.getLong(col))
+            }
+        }
+        return ids
+    }
+
+    open fun getImagesMissingThumbnails(limit: Int = 10000): List<ScreenshotItem> {
+        if (!hasLiveDatabase) return emptyList()
+        val query = """
+            SELECT i.*, 
+                   ic.category_id,
+                   ic.provenance AS category_provenance,
+                   NULL AS additional_cat_ids,
+                   NULL AS collection_ids,
+                   NULL AS ai_title, NULL AS ai_description, NULL AS topic, NULL AS subtopic,
+                   NULL AS content_type, NULL AS purpose, NULL AS source_platform,
+                   NULL AS tags_csv, NULL AS concepts_csv, NULL AS confidence,
+                   NULL AS confidence_level, NULL AS uncertainty_reasons_csv, NULL AS explanation,
+                   NULL AS model_version,
+                   NULL AS ocr_text, NULL AS ocr_quality
+            FROM images i
+            LEFT JOIN image_categories ic ON i.id = ic.image_id AND ic.is_primary = 1
+            WHERE i.is_recycled = 0
+              AND (
+                  i.thumbnail_path IS NULL OR i.thumbnail_path = '' OR
+                  (i.is_hidden = 0 AND i.thumbnail_path NOT LIKE '%persistent_thumbs%') OR
+                  (i.is_hidden = 1 AND i.thumbnail_path NOT LIKE '%hidden_vault/thumbs%') OR
+                  i.cached_source_modified != i.date_modified OR
+                  i.cached_source_size != i.size_bytes
+              )
+            ORDER BY i.date_added DESC
+            LIMIT ?;
+        """.trimIndent()
+        val cursor = db.rawQuery(query, arrayOf(limit.toString()))
+        return cursor.use { parseCursorToScreenshots(it) }
+    }
+
+    open fun batchUpdateThumbnailCacheInfo(updates: List<ThumbnailCacheUpdate>) {
+        if (updates.isEmpty() || !hasLiveDatabase) return
+        db.beginTransaction()
+        try {
+            val cv = ContentValues()
+            for (u in updates) {
+                cv.clear()
+                cv.put("thumbnail_path", u.thumbnailPath)
+                cv.put("cached_source_modified", u.cachedSourceModified)
+                cv.put("cached_source_size", u.cachedSourceSize)
+                db.update("images", cv, "id = ?", arrayOf(u.id.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     open fun getTaggedImages(): List<ScreenshotItem> {
@@ -318,6 +457,9 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
                 val origMimeCol = c.getColumnIndex("original_mime_type")
                 val origDateCol = c.getColumnIndex("original_date_taken")
                 val folderCol = c.getColumnIndex("hidden_by_folder_id")
+                val thumbPathCol = c.getColumnIndex("thumbnail_path")
+                val cachedModCol = c.getColumnIndex("cached_source_modified")
+                val cachedSizeCol = c.getColumnIndex("cached_source_size")
 
                 ImageEntity(
                     id = c.getLong(idCol),
@@ -346,7 +488,10 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
                     originalDisplayName = if (origDispCol != -1 && !c.isNull(origDispCol)) c.getString(origDispCol) else null,
                     originalMimeType = if (origMimeCol != -1 && !c.isNull(origMimeCol)) c.getString(origMimeCol) else null,
                     originalDateTaken = if (origDateCol != -1 && !c.isNull(origDateCol)) c.getLong(origDateCol) else null,
-                    hiddenByFolderId = if (folderCol != -1 && !c.isNull(folderCol)) c.getString(folderCol) else null
+                    hiddenByFolderId = if (folderCol != -1 && !c.isNull(folderCol)) c.getString(folderCol) else null,
+                    thumbnailPath = if (thumbPathCol != -1 && !c.isNull(thumbPathCol)) c.getString(thumbPathCol) else null,
+                    cachedSourceModified = if (cachedModCol != -1 && !c.isNull(cachedModCol)) c.getLong(cachedModCol) else 0L,
+                    cachedSourceSize = if (cachedSizeCol != -1 && !c.isNull(cachedSizeCol)) c.getLong(cachedSizeCol) else 0L
                 )
             } else null
         }
@@ -386,7 +531,7 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         return list
     }
 
-    fun moveToRecycleBin(ids: Set<Long>) {
+    open fun moveToRecycleBin(ids: Set<Long>) {
         if (ids.isEmpty()) return
         val now = System.currentTimeMillis()
         val cv = ContentValues().apply {
@@ -404,7 +549,7 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         }
     }
 
-    fun restoreFromRecycleBin(ids: Set<Long>) {
+    open fun restoreFromRecycleBin(ids: Set<Long>) {
         if (ids.isEmpty()) return
         val cv = ContentValues().apply {
             put("is_recycled", 0)
@@ -421,7 +566,7 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         }
     }
 
-    fun permanentlyDelete(ids: Set<Long>) {
+    open fun permanentlyDelete(ids: Set<Long>) {
         if (ids.isEmpty()) return
         db.beginTransaction()
         try {
@@ -437,7 +582,7 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         }
     }
 
-    fun emptyRecycleBin() {
+    open fun emptyRecycleBin() {
         try {
             db.execSQL("DELETE FROM search_fts WHERE image_id IN (SELECT id FROM images WHERE is_recycled = 1);")
         } catch (_: Exception) {}
@@ -468,7 +613,7 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         return ids
     }
 
-    fun getRecycledExistingIds(): Set<Long> {
+    open fun getRecycledExistingIds(): Set<Long> {
         val ids = mutableSetOf<Long>()
         val cursor = db.rawQuery("SELECT id FROM images WHERE is_recycled = 1", null)
         cursor.use { c ->
@@ -506,10 +651,14 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         return list
     }
 
-    fun getExistingMetadataMap(): Map<Long, ExistingImageMeta> {
+    open fun getExistingMetadataMap(): Map<Long, ExistingImageMeta> {
         val map = mutableMapOf<Long, ExistingImageMeta>()
         val cursor = db.rawQuery(
-            "SELECT id, uri, date_modified, size_bytes, dhash, is_recycled, status, analysis_timestamp FROM images",
+            """
+            SELECT id, uri, date_modified, size_bytes, dhash, is_hidden, is_recycled, status,
+                   analysis_timestamp, thumbnail_path, cached_source_modified, cached_source_size
+            FROM images
+            """.trimIndent(),
             null
         )
         cursor.use { c ->
@@ -518,9 +667,13 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
             val modCol = c.getColumnIndexOrThrow("date_modified")
             val sizeCol = c.getColumnIndexOrThrow("size_bytes")
             val dhashCol = c.getColumnIndexOrThrow("dhash")
+            val hidCol = c.getColumnIndex("is_hidden")
             val recCol = c.getColumnIndexOrThrow("is_recycled")
             val statusCol = c.getColumnIndexOrThrow("status")
             val tsCol = c.getColumnIndexOrThrow("analysis_timestamp")
+            val thumbPathCol = c.getColumnIndex("thumbnail_path")
+            val cachedModCol = c.getColumnIndex("cached_source_modified")
+            val cachedSizeCol = c.getColumnIndex("cached_source_size")
             while (c.moveToNext()) {
                 val id = c.getLong(idCol)
                 map[id] = ExistingImageMeta(
@@ -529,13 +682,31 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
                     dateModified = c.getLong(modCol),
                     sizeBytes = c.getLong(sizeCol),
                     dhash = if (!c.isNull(dhashCol)) c.getString(dhashCol) else null,
+                    isHidden = if (hidCol != -1 && !c.isNull(hidCol)) c.getInt(hidCol) == 1 else false,
                     isRecycled = c.getInt(recCol) == 1,
                     status = c.getString(statusCol),
-                    analysisTimestamp = if (!c.isNull(tsCol)) c.getLong(tsCol) else null
+                    analysisTimestamp = if (!c.isNull(tsCol)) c.getLong(tsCol) else null,
+                    thumbnailPath = if (thumbPathCol != -1 && !c.isNull(thumbPathCol)) c.getString(thumbPathCol) else null,
+                    cachedSourceModified = if (cachedModCol != -1 && !c.isNull(cachedModCol)) c.getLong(cachedModCol) else 0L,
+                    cachedSourceSize = if (cachedSizeCol != -1 && !c.isNull(cachedSizeCol)) c.getLong(cachedSizeCol) else 0L
                 )
             }
         }
         return map
+    }
+
+    open fun updateThumbnailCacheInfo(
+        id: Long,
+        thumbnailPath: String?,
+        cachedSourceModified: Long,
+        cachedSourceSize: Long
+    ) {
+        val cv = ContentValues().apply {
+            put("thumbnail_path", thumbnailPath)
+            put("cached_source_modified", cachedSourceModified)
+            put("cached_source_size", cachedSourceSize)
+        }
+        db.update("images", cv, "id = ?", arrayOf(id.toString()))
     }
 
     fun invalidateAnalysis(id: Long) {
@@ -617,6 +788,9 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         val origMimeCol = cursor.getColumnIndex("original_mime_type")
         val origDateCol = cursor.getColumnIndex("original_date_taken")
         val folderCol = cursor.getColumnIndex("hidden_by_folder_id")
+        val thumbPathCol = cursor.getColumnIndex("thumbnail_path")
+        val cachedModCol = cursor.getColumnIndex("cached_source_modified")
+        val cachedSizeCol = cursor.getColumnIndex("cached_source_size")
 
         while (cursor.moveToNext()) {
             val id = cursor.getLong(idCol)
@@ -682,7 +856,10 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
                     originalDisplayName = if (origDispCol != -1 && !cursor.isNull(origDispCol)) cursor.getString(origDispCol) else null,
                     originalMimeType = if (origMimeCol != -1 && !cursor.isNull(origMimeCol)) cursor.getString(origMimeCol) else null,
                     originalDateTaken = if (origDateCol != -1 && !cursor.isNull(origDateCol)) cursor.getLong(origDateCol) else null,
-                    hiddenByFolderId = if (folderCol != -1 && !cursor.isNull(folderCol)) cursor.getString(folderCol) else null
+                    hiddenByFolderId = if (folderCol != -1 && !cursor.isNull(folderCol)) cursor.getString(folderCol) else null,
+                    thumbnailPath = if (thumbPathCol != -1 && !cursor.isNull(thumbPathCol)) cursor.getString(thumbPathCol) else null,
+                    cachedSourceModified = if (cachedModCol != -1 && !cursor.isNull(cachedModCol)) cursor.getLong(cachedModCol) else 0L,
+                    cachedSourceSize = if (cachedSizeCol != -1 && !cursor.isNull(cachedSizeCol)) cursor.getLong(cachedSizeCol) else 0L
                 )
             )
         }

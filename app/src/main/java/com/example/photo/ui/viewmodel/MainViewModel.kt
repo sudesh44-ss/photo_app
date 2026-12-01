@@ -6,15 +6,25 @@ import androidx.lifecycle.viewModelScope
 import com.example.photo.data.AppPreferences
 import com.example.photo.data.BackupMetadata
 import com.example.photo.data.MediaRepository
+import com.example.photo.data.SmartActivityBanner
 import com.example.photo.data.StorageMetrics
 import com.example.photo.data.VaultLockTarget
 import com.example.photo.data.VaultSecurityManager
 import com.example.photo.engine.learning.AccuracyMetrics
+import com.example.photo.engine.performance.AutoIndexWorker
 import com.example.photo.engine.search.DuplicateGroup
 import com.example.photo.engine.search.QueryRefinement
 import com.example.photo.engine.search.SearchMatch
 import com.example.photo.engine.search.SimilarImageResult
 import com.example.photo.engine.search.SimilarityType
+import com.example.photo.engine.update.GitHubReleaseInfo
+import com.example.photo.engine.update.GitHubUpdateManager
+import com.example.photo.engine.update.UpdateCheckWorker
+import com.example.photo.engine.update.UpdateConfig
+import com.example.photo.engine.update.UpdatePopupDataStore
+import com.example.photo.engine.update.UpdateSessionTracker
+import com.example.photo.engine.update.UpdateUiState
+import java.io.File
 import com.example.photo.model.CategoryItem
 import com.example.photo.model.CollectionItem
 import com.example.photo.model.DatePreset
@@ -32,6 +42,7 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,13 +52,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.FlowPreview
+
+data class SearchUiState(
+    val isSearching: Boolean = false,
+    val searchProgress: Int = 0,
+    val searchMatches: List<SearchMatch> = emptyList(),
+    val searchResults: List<ScreenshotItem> = emptyList()
+)
 
 /**
  * Main application ViewModel orchestrating UI state, navigation, repository operations, and user preferences.
@@ -82,6 +104,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _backStack = MutableStateFlow<List<Screen>>(listOf(Screen.TabScreen(MainTab.HOME)))
     val backStack: StateFlow<List<Screen>> = _backStack.asStateFlow()
 
+    // Scoped ordered image IDs per Viewer session so horizontal swiping matches the exact source list
+    private val viewerContexts = mutableMapOf<String, List<Long>>()
+
+    fun openViewer(screenshotId: Long, contextItems: List<ScreenshotItem>) {
+        val key = "viewer_ctx_${System.nanoTime()}"
+        viewerContexts[key] = contextItems.map { it.id }
+        navigateTo(Screen.Viewer(screenshotId, key))
+    }
+
+    fun getViewerContextIds(contextKey: String?): List<Long> {
+        return if (contextKey != null) viewerContexts[contextKey].orEmpty() else emptyList()
+    }
+
     val currentScreen: StateFlow<Screen> = _backStack.map { stack ->
         stack.lastOrNull() ?: Screen.TabScreen(MainTab.HOME)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, Screen.TabScreen(MainTab.HOME))
@@ -97,6 +132,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Scanning & Library Preferences
     val autoDetectScreenshots: StateFlow<Boolean> = preferences.autoDetectScreenshots
     val includeNonScreenshots: StateFlow<Boolean> = preferences.includeNonScreenshots
+
+    // Smart Notifications & In-App Activity Banner
+    val autoIndexNotifications: StateFlow<Boolean> = preferences.autoIndexNotifications
+    val notifyOnNewCategories: StateFlow<Boolean> = preferences.notifyOnNewCategories
+    val notifyOnNewScreenshots: StateFlow<Boolean> = preferences.notifyOnNewScreenshots
+    val latestActivityBanner: StateFlow<SmartActivityBanner?> = repository.latestActivityBanner
+
+    fun dismissActivityBanner() = repository.dismissActivityBanner()
 
     // Search Preferences
     val searchHistory: StateFlow<List<String>> = preferences.searchHistory
@@ -196,64 +239,112 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SortOrder.RELEVANCE -> result
                 SortOrder.RECENTLY_ANALYZED -> result.sortedByDescending { it.analysisTimestamp ?: 0L }
             }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // Recycled Items
     val recycledItems: StateFlow<List<ScreenshotItem>> = repository.recycledItems
 
-    // Search Results (Connecting search query, filters, sort order, and preferences via SmartSearchEngine)
-    @OptIn(FlowPreview::class)
-    val searchResultMatches: StateFlow<List<SearchMatch>> =
+    private data class SearchRequestParams(
+        val query: String,
+        val ocrEnabled: Boolean,
+        val topicEnabled: Boolean,
+        val filter: FilterCriteria,
+        val sort: SortOrder
+    )
+
+    // Search UI State (300ms debounce + staged progress milestones + flatMapLatest cancellation on Dispatchers.IO)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val searchUiState: StateFlow<SearchUiState> =
         combine(
-            _searchQuery.debounce(300L),
+            _searchQuery,
             ocrSearchEnabled,
             topicSearchEnabled,
             _filterCriteria,
             _sortOrder
         ) { query, ocr, topic, filter, sort ->
-            if (query.isBlank() && !filter.isActive) {
-                emptyList()
-            } else {
-                val isScreenshotOnly = when (filter.imageType) {
-                    ImageTypeFilter.SCREENSHOTS -> true
-                    ImageTypeFilter.PHOTOS -> false
-                    else -> null
-                }
-                val contentType = when (filter.imageType) {
-                    ImageTypeFilter.CODE -> "Code"
-                    ImageTypeFilter.DOCUMENTS -> "Document"
-                    else -> filter.contentType
-                }
-                repository.searchImageMatches(
-                    query = query,
-                    ocrEnabled = ocr,
-                    topicEnabled = topic,
-                    categoryId = filter.categoryId,
-                    collectionId = filter.collectionId,
-                    contentType = contentType,
-                    tag = filter.tag,
-                    isScreenshotOnly = isScreenshotOnly,
-                    onlyFavorites = filter.onlyFavorites,
-                    startDate = filter.startDate,
-                    endDate = filter.endDate,
-                    sortOrder = sort
-                )
-            }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+            SearchRequestParams(query.trim(), ocr, topic, filter, sort)
+        }
+            .distinctUntilChanged()
+            .flatMapLatest { params ->
+                channelFlow {
+                    if (params.query.isBlank() && !params.filter.isActive) {
+                        send(SearchUiState(isSearching = false, searchProgress = 0))
+                        return@channelFlow
+                    }
 
-    val searchResults: StateFlow<List<ScreenshotItem>> =
-        searchResultMatches.map { matches -> matches.map { it.image } }
+                    // Show initial 12% loading state immediately during debounce so empty-state never flickers
+                    send(SearchUiState(isSearching = true, searchProgress = 12))
+                    kotlinx.coroutines.delay(300L)
+
+                    val matches = withContext(Dispatchers.IO) {
+                        val isScreenshotOnly = when (params.filter.imageType) {
+                            ImageTypeFilter.SCREENSHOTS -> true
+                            ImageTypeFilter.PHOTOS -> false
+                            else -> null
+                        }
+                        val contentType = when (params.filter.imageType) {
+                            ImageTypeFilter.CODE -> "Code"
+                            ImageTypeFilter.DOCUMENTS -> "Document"
+                            else -> params.filter.contentType
+                        }
+                        repository.searchImageMatches(
+                            query = params.query,
+                            ocrEnabled = params.ocrEnabled,
+                            topicEnabled = params.topicEnabled,
+                            categoryId = params.filter.categoryId,
+                            collectionId = params.filter.collectionId,
+                            contentType = contentType,
+                            tag = params.filter.tag,
+                            isScreenshotOnly = isScreenshotOnly,
+                            onlyFavorites = params.filter.onlyFavorites,
+                            startDate = params.filter.startDate,
+                            endDate = params.filter.endDate,
+                            sortOrder = params.sort,
+                            onProgress = { pct ->
+                                if (pct in 1..99) {
+                                    trySend(SearchUiState(isSearching = true, searchProgress = pct))
+                                }
+                            }
+                        )
+                    }
+
+                    send(
+                        SearchUiState(
+                            isSearching = false,
+                            searchProgress = 100,
+                            searchMatches = matches,
+                            searchResults = matches.map { it.image }
+                        )
+                    )
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, SearchUiState())
+
+    val searchResultMatches: StateFlow<List<SearchMatch>> =
+        searchUiState.map { it.searchMatches }
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    // Grounded query refinement suggestions for active search results
+    val searchResults: StateFlow<List<ScreenshotItem>> =
+        searchUiState.map { it.searchResults }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // Grounded query refinement suggestions computed strictly off Main thread
+    @OptIn(ExperimentalCoroutinesApi::class)
     val queryRefinements: StateFlow<List<QueryRefinement>> =
-        combine(_searchQuery, searchResultMatches) { query, matches ->
-            if (query.isNotBlank() && matches.isNotEmpty()) {
-                repository.getQueryRefinements(query, matches)
-            } else {
-                emptyList()
+        combine(_searchQuery, searchResultMatches) { query, matches -> query to matches }
+            .flatMapLatest { (query, matches) ->
+                flow {
+                    val refinements = if (query.isNotBlank() && matches.isNotEmpty()) {
+                        repository.getQueryRefinements(query, matches)
+                    } else {
+                        emptyList()
+                    }
+                    emit(refinements)
+                }.flowOn(Dispatchers.IO)
             }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // Navigation Methods
     fun navigateTo(screen: Screen) {
@@ -287,14 +378,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openCategoryFromNotification(categoryId: String) {
+        if (categoryId.isBlank()) return
+        clearSelection()
+        dismissActivityBanner()
+        _backStack.value = listOf(
+            Screen.TabScreen(MainTab.HOME),
+            Screen.TabScreen(MainTab.CATEGORIES),
+            Screen.CategoryDetail(categoryId)
+        )
+    }
+
+    fun openRecentlyAddedFromNotification() {
+        clearSelection()
+        dismissActivityBanner()
+        _filterCriteria.value = FilterCriteria()
+        _sortOrder.value = SortOrder.RECENTLY_ADDED
+        _backStack.value = listOf(
+            Screen.TabScreen(MainTab.HOME),
+            Screen.Library
+        )
+    }
+
     fun navigateBack(): Boolean {
         val current = _backStack.value
         return if (current.size > 1) {
             clearSelection()
-            _backStack.value = current.dropLast(1)
+            val popped = current.lastOrNull()
+            val remaining = current.dropLast(1)
+            if (popped is Screen.Viewer && popped.contextKey != null && remaining.none { it is Screen.Viewer && it.contextKey == popped.contextKey }) {
+                viewerContexts.remove(popped.contextKey)
+            }
+            _backStack.value = remaining
             true
         } else if (current.firstOrNull() != Screen.TabScreen(MainTab.HOME)) {
             clearSelection()
+            viewerContexts.clear()
             _backStack.value = listOf(Screen.TabScreen(MainTab.HOME))
             true
         } else {
@@ -451,6 +570,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return repository.createAndAssignCategory(ids, categoryName)
     }
 
+    fun mergeCategories(sourceIds: Set<String>, targetId: String?, newFolderName: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val resolvedTargetId = if (!newFolderName.isNullOrBlank()) {
+                val trimmed = newFolderName.trim()
+                val existing = repository.categories.value.find { it.name.equals(trimmed, ignoreCase = true) }
+                existing?.id ?: repository.createCategory(trimmed).id
+            } else {
+                targetId
+            }
+            if (resolvedTargetId != null) {
+                sourceIds.filter { it != resolvedTargetId }.forEach { sourceId ->
+                    repository.mergeCategories(sourceId, resolvedTargetId)
+                }
+            }
+        }
+    }
+
     fun updateItemTags(id: Long, tags: List<String>) {
         viewModelScope.launch(Dispatchers.IO) {
             repository.updateItemTags(id, tags)
@@ -489,6 +625,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun removeFromCollection(ids: Set<Long>, collectionId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             repository.removeFromCollection(ids, collectionId)
+        }
+    }
+
+    fun mergeCollections(sourceIds: Set<String>, targetId: String?, newFolderName: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val resolvedTargetId = if (!newFolderName.isNullOrBlank()) {
+                val trimmed = newFolderName.trim()
+                val existing = repository.collections.value.find { !it.isAuto && it.name.equals(trimmed, ignoreCase = true) }
+                existing?.id ?: repository.createCollection(trimmed).id
+            } else {
+                targetId
+            }
+            if (resolvedTargetId != null) {
+                sourceIds.filter { it != resolvedTargetId }.forEach { sourceId ->
+                    repository.mergeCollections(sourceId, resolvedTargetId)
+                }
+            }
         }
     }
 
@@ -666,8 +819,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Setting Mutators
     fun setThemeMode(mode: ThemeMode) = preferences.setThemeMode(mode)
     fun setGridColumns(cols: Int) = preferences.setGridColumns(cols)
-    fun setAutoDetectScreenshots(enabled: Boolean) = preferences.setAutoDetectScreenshots(enabled)
+    fun setAutoDetectScreenshots(enabled: Boolean) {
+        preferences.setAutoDetectScreenshots(enabled)
+        if (enabled) {
+            AutoIndexWorker.scheduleContentTrigger(getApplication())
+        } else {
+            AutoIndexWorker.cancelContentTrigger(getApplication())
+        }
+    }
     fun setIncludeNonScreenshots(enabled: Boolean) = preferences.setIncludeNonScreenshots(enabled)
+    fun setAutoIndexNotifications(enabled: Boolean) = preferences.setAutoIndexNotifications(enabled)
+    fun setNotifyOnNewCategories(enabled: Boolean) = preferences.setNotifyOnNewCategories(enabled)
+    fun setNotifyOnNewScreenshots(enabled: Boolean) = preferences.setNotifyOnNewScreenshots(enabled)
     fun setOcrSearchEnabled(enabled: Boolean) = preferences.setOcrSearchEnabled(enabled)
     fun setTopicSearchEnabled(enabled: Boolean) = preferences.setTopicSearchEnabled(enabled)
     fun setAnalysisDepth(depth: String) = preferences.setAnalysisDepth(depth)
@@ -733,14 +896,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
+    @Volatile
+    private var startupDeltaSyncTriggered = false
+
+    fun runStartupDeltaSync() {
+        if (startupDeltaSyncTriggered || scanCoordinator.isScanActive) return
+        startupDeltaSyncTriggered = true
+        // Immediately backfill missing persistent_thumbs + search_fts before waiting on MediaStore scan
+        repository.prewarmMissingThumbnails()
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (preferences.autoDetectScreenshots.value) {
+                    repository.runIncrementalAutoIndex(
+                        includeNonScreenshots = preferences.includeNonScreenshots.value,
+                        analysisMode = preferences.analysisDepth.value
+                    )
+                } else {
+                    repository.syncLibraryDelta(
+                        includeNonScreenshots = preferences.includeNonScreenshots.value
+                    )
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
     fun refreshLibrary() {
         if (scanCoordinator.isScanActive) return
         viewModelScope.launch {
             _isRefreshing.value = true
             try {
-                repository.scanDeviceImages(includeNonScreenshots = preferences.includeNonScreenshots.value)
                 if (preferences.autoDetectScreenshots.value) {
-                    repository.analyzePendingScreenshots(analysisMode = preferences.analysisDepth.value)
+                    repository.runIncrementalAutoIndex(
+                        includeNonScreenshots = preferences.includeNonScreenshots.value,
+                        analysisMode = preferences.analysisDepth.value
+                    )
+                } else {
+                    repository.syncLibraryDelta(
+                        includeNonScreenshots = preferences.includeNonScreenshots.value
+                    )
                 }
             } finally {
                 _isRefreshing.value = false
@@ -776,4 +969,215 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun pauseScan() = scanCoordinator.pauseScan()
     fun resumeScan() = scanCoordinator.resumeScan()
     fun cancelScan() = scanCoordinator.cancelScan()
+
+    // GitHub Releases In-App Auto-Update State & Controls
+    private val _updateUiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateUiState: StateFlow<UpdateUiState> = _updateUiState.asStateFlow()
+
+    private val _availableUpdateRelease = MutableStateFlow<GitHubReleaseInfo?>(null)
+    val availableUpdateRelease: StateFlow<GitHubReleaseInfo?> = _availableUpdateRelease.asStateFlow()
+
+    private val _isUpdateDialogVisible = MutableStateFlow(false)
+    val isUpdateDialogVisible: StateFlow<Boolean> = _isUpdateDialogVisible.asStateFlow()
+
+    private val _launchApkInstallEvent = MutableSharedFlow<android.content.Intent>(extraBufferCapacity = 1)
+    val launchApkInstallEvent: SharedFlow<android.content.Intent> = _launchApkInstallEvent.asSharedFlow()
+
+    private val _requestInstallPermissionEvent = MutableSharedFlow<android.content.Intent>(extraBufferCapacity = 1)
+    val requestInstallPermissionEvent: SharedFlow<android.content.Intent> = _requestInstallPermissionEvent.asSharedFlow()
+
+    @Volatile
+    private var startupUpdateCheckTriggered = false
+    private val updatePopupStore = UpdatePopupDataStore(application)
+    private var updateCheckJob: Job? = null
+    private var apkDownloadJob: Job? = null
+    private var pendingApkFile: File? = null
+
+    fun checkForAppUpdate(userInitiated: Boolean = false) {
+        if (!userInitiated && startupUpdateCheckTriggered) return
+        startupUpdateCheckTriggered = true
+
+        if (apkDownloadJob?.isActive == true) {
+            if (userInitiated) _isUpdateDialogVisible.value = true
+            return
+        }
+
+        updateCheckJob?.cancel()
+        if (userInitiated) {
+            _isUpdateDialogVisible.value = true
+            _updateUiState.value = UpdateUiState.Checking(UpdateConfig.currentVersionName)
+        }
+
+        updateCheckJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = GitHubUpdateManager.checkLatestRelease(UpdateConfig.currentVersionName)
+            preferences.setLastUpdateCheckAt(System.currentTimeMillis())
+
+            val release = result.release
+            if (result.hasUpdate && release != null) {
+                _availableUpdateRelease.value = release
+                _updateUiState.value = UpdateUiState.UpdateAvailable(result.currentVersion, release)
+
+                val lastNotified = preferences.getLastNotifiedUpdateVersion()
+                if (!release.versionName.equals(lastNotified, ignoreCase = true)) {
+                    UpdateCheckWorker.postUpdateNotification(getApplication(), release)
+                    preferences.setLastNotifiedUpdateVersion(release.versionName)
+                }
+
+                if (userInitiated) {
+                    _isUpdateDialogVisible.value = true
+                } else {
+                    val allowPopup = updatePopupStore.evaluateAndConsumeAutoPopupIfAllowed(
+                        latestVersion = release.versionName
+                    )
+                    if (allowPopup) {
+                        _isUpdateDialogVisible.value = true
+                    }
+                }
+            } else if (result.errorMessage != null) {
+                if (userInitiated) {
+                    _updateUiState.value = UpdateUiState.Error(
+                        currentVersion = result.currentVersion,
+                        message = result.errorMessage,
+                        release = release
+                    )
+                }
+            } else {
+                _availableUpdateRelease.value = null
+                if (userInitiated) {
+                    _updateUiState.value = UpdateUiState.UpToDate(result.currentVersion, release)
+                }
+            }
+        }
+    }
+
+    fun openUpdateDialogAndCheck() {
+        _isUpdateDialogVisible.value = true
+        when (_updateUiState.value) {
+            is UpdateUiState.Downloading,
+            is UpdateUiState.ReadyToInstall -> Unit
+            else -> checkForAppUpdate(userInitiated = true)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        UpdateSessionTracker.dismissedInCurrentProcess = true
+        _isUpdateDialogVisible.value = false
+    }
+
+    fun startUpdateDownloadAndInstall() {
+        val release = _availableUpdateRelease.value ?: return
+        if (apkDownloadJob?.isActive == true) return
+        val currentVer = UpdateConfig.currentVersionName
+
+        apkDownloadJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                _updateUiState.value = UpdateUiState.Downloading(
+                    currentVersion = currentVer,
+                    release = release,
+                    progressPercent = 0,
+                    downloadedBytes = 0L,
+                    totalBytes = release.apkSizeBytes
+                )
+
+                val apkFile = GitHubUpdateManager.downloadApk(
+                    context = getApplication(),
+                    release = release
+                ) { percent, downloaded, total ->
+                    _updateUiState.value = UpdateUiState.Downloading(
+                        currentVersion = currentVer,
+                        release = release,
+                        progressPercent = percent,
+                        downloadedBytes = downloaded,
+                        totalBytes = total
+                    )
+                }
+
+                pendingApkFile = apkFile
+                val canInstall = GitHubUpdateManager.canInstallPackages(getApplication())
+                _updateUiState.value = UpdateUiState.ReadyToInstall(
+                    currentVersion = currentVer,
+                    release = release,
+                    apkFile = apkFile,
+                    needsInstallPermission = !canInstall
+                )
+
+                if (canInstall) {
+                    _launchApkInstallEvent.tryEmit(
+                        GitHubUpdateManager.createInstallApkIntent(getApplication(), apkFile)
+                    )
+                } else {
+                    _requestInstallPermissionEvent.tryEmit(
+                        GitHubUpdateManager.createUnknownSourcesSettingsIntent(getApplication())
+                    )
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                _updateUiState.value = UpdateUiState.UpdateAvailable(currentVer, release)
+            } catch (e: Exception) {
+                _updateUiState.value = UpdateUiState.Error(
+                    currentVersion = currentVer,
+                    message = e.localizedMessage ?: "Failed to download APK update.",
+                    release = release
+                )
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        apkDownloadJob?.cancel()
+        val release = _availableUpdateRelease.value
+        if (release != null) {
+            _updateUiState.value = UpdateUiState.UpdateAvailable(UpdateConfig.currentVersionName, release)
+        } else {
+            _updateUiState.value = UpdateUiState.Idle
+        }
+    }
+
+    fun triggerPendingApkInstallOrPermission() {
+        val apkFile = pendingApkFile
+        val release = _availableUpdateRelease.value ?: return
+        val currentVer = UpdateConfig.currentVersionName
+        if (apkFile == null || !apkFile.exists()) {
+            startUpdateDownloadAndInstall()
+            return
+        }
+        val app = getApplication<Application>()
+        if (GitHubUpdateManager.canInstallPackages(app)) {
+            _updateUiState.value = UpdateUiState.ReadyToInstall(
+                currentVersion = currentVer,
+                release = release,
+                apkFile = apkFile,
+                needsInstallPermission = false
+            )
+            _launchApkInstallEvent.tryEmit(GitHubUpdateManager.createInstallApkIntent(app, apkFile))
+        } else {
+            _updateUiState.value = UpdateUiState.ReadyToInstall(
+                currentVersion = currentVer,
+                release = release,
+                apkFile = apkFile,
+                needsInstallPermission = true
+            )
+            _requestInstallPermissionEvent.tryEmit(GitHubUpdateManager.createUnknownSourcesSettingsIntent(app))
+        }
+    }
+
+    fun requestInstallUnknownAppsPermission() {
+        _requestInstallPermissionEvent.tryEmit(
+            GitHubUpdateManager.createUnknownSourcesSettingsIntent(getApplication())
+        )
+    }
+
+    fun onInstallPermissionSettingsReturned() {
+        val apkFile = pendingApkFile ?: return
+        val release = _availableUpdateRelease.value ?: return
+        val app = getApplication<Application>()
+        if (apkFile.exists() && GitHubUpdateManager.canInstallPackages(app)) {
+            _updateUiState.value = UpdateUiState.ReadyToInstall(
+                currentVersion = UpdateConfig.currentVersionName,
+                release = release,
+                apkFile = apkFile,
+                needsInstallPermission = false
+            )
+            _launchApkInstallEvent.tryEmit(GitHubUpdateManager.createInstallApkIntent(app, apkFile))
+        }
+    }
 }

@@ -42,7 +42,10 @@ sealed class Screen : Serializable {
     object Library : Screen()
     data class CategoryDetail(val categoryId: String) : Screen()
     data class CollectionDetail(val collectionId: String) : Screen()
-    data class Viewer(val screenshotId: Long) : Screen()
+    data class Viewer(
+        val screenshotId: Long,
+        val contextKey: String? = null
+    ) : Screen()
     data class SimilarImages(val targetImageId: Long) : Screen()
     object Scan : Screen()
     object RecycleBin : Screen()

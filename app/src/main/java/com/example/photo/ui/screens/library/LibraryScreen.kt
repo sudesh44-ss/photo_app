@@ -117,6 +117,7 @@ fun LibraryScreen(
     onUnhideSelected: (Set<Long>) -> Unit = {},
     onDeleteSelected: () -> Unit,
     onScreenshotClick: (ScreenshotItem) -> Unit,
+    onScreenshotWithContextClick: ((ScreenshotItem, List<ScreenshotItem>) -> Unit)? = null,
     onBackClick: () -> Unit,
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
@@ -223,6 +224,8 @@ fun LibraryScreen(
                     onItemClick = { item ->
                         if (isSelectionMode) {
                             onToggleSelect(item.id)
+                        } else if (onScreenshotWithContextClick != null) {
+                            onScreenshotWithContextClick(item, items)
                         } else {
                             onScreenshotClick(item)
                         }

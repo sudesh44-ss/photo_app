@@ -1,5 +1,16 @@
 package com.example.photo.ui.screens.search
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +23,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,12 +32,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,7 +52,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,8 +122,11 @@ fun SearchScreen(
     onRemoveTagFilter: () -> Unit = { onApplyFilter(filterCriteria.copy(tag = null)) },
     sortOrder: SortOrder,
     onSelectSort: (SortOrder) -> Unit,
+    isSearching: Boolean = false,
+    searchProgress: Int = 0,
     columns: Int = 3,
     onScreenshotClick: (ScreenshotItem) -> Unit,
+    onScreenshotWithContextClick: ((ScreenshotItem, List<ScreenshotItem>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
@@ -383,69 +404,123 @@ fun SearchScreen(
                 }
             }
         } else {
-            // Search Results State
-            if (results.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EmptyState(
-                        icon = AppIcons.Search,
-                        title = "No results found",
-                        description = if (query.isNotBlank()) "No screenshots matched \"$query\" with the active filters." else "No screenshots matched the active filters.",
-                        actionLabel = if (filterCriteria.isActive) "Reset Filters" else null,
-                        onActionClick = {
-                            if (filterCriteria.isActive) onClearAllFilters()
-                        }
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AppSpacing.lg, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${results.size} matches found",
-                        style = MaterialTheme.typography.bodySmall.copy(color = colors.textSecondary)
-                    )
-                    Text(
-                        text = "Sorted by: ${sortOrder.displayName}",
-                        style = MaterialTheme.typography.labelSmall.copy(color = colors.textPrimary)
-                    )
-                }
+            val contentState = when {
+                isSearching && query.isNotBlank() -> SearchContentDisplayState.LOADING
+                results.isEmpty() -> SearchContentDisplayState.EMPTY
+                else -> SearchContentDisplayState.RESULTS
+            }
 
-                if (isGridView) {
-                    ScreenshotGrid(
-                        items = results,
-                        columns = columns,
-                        onItemClick = onScreenshotClick,
-                        contentPadding = PaddingValues(
-                            start = AppSpacing.sm,
-                            end = AppSpacing.sm,
-                            top = AppSpacing.xs,
-                            bottom = AppSpacing.bottomScrollPadding
+            AnimatedContent(
+                targetState = contentState,
+                transitionSpec = {
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                },
+                label = "SearchContentTransition",
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) { state ->
+                when (state) {
+                    SearchContentDisplayState.LOADING -> {
+                        SearchSkeletonLoadingContent(
+                            query = query.trim(),
+                            searchProgress = searchProgress,
+                            columns = columns
                         )
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = AppSpacing.lg,
-                            end = AppSpacing.lg,
-                            top = AppSpacing.xs,
-                            bottom = AppSpacing.bottomScrollPadding
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(AppSpacing.cardGap)
-                    ) {
-                        items(results, key = { it.id }) { item ->
-                            SearchResultListItem(
-                                item = item,
-                                query = query,
-                                matchExplanation = matchExplanationMap[item.id],
-                                onClick = { onScreenshotClick(item) }
+                    }
+
+                    SearchContentDisplayState.EMPTY -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            EmptyState(
+                                icon = AppIcons.Search,
+                                title = "No results found",
+                                description = if (query.isNotBlank()) "No screenshots matched \"$query\" with the active filters." else "No screenshots matched the active filters.",
+                                actionLabel = if (filterCriteria.isActive) "Reset Filters" else null,
+                                onActionClick = {
+                                    if (filterCriteria.isActive) onClearAllFilters()
+                                }
                             )
+                        }
+                    }
+
+                    SearchContentDisplayState.RESULTS -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = AppSpacing.lg, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (query.isNotBlank()) {
+                                        val trimmed = query.trim()
+                                        val unit = if (results.size == 1) "result" else "results"
+                                        "${results.size} $unit for \"$trimmed\""
+                                    } else {
+                                        val unit = if (results.size == 1) "result" else "results"
+                                        "${results.size} $unit"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = colors.textSecondary,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Sorted by: ${sortOrder.displayName}",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = colors.textPrimary)
+                                )
+                            }
+
+                            if (isGridView) {
+                                ScreenshotGrid(
+                                    items = results,
+                                    columns = columns,
+                                    onItemClick = { item ->
+                                        if (onScreenshotWithContextClick != null) {
+                                            onScreenshotWithContextClick(item, results)
+                                        } else {
+                                            onScreenshotClick(item)
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(
+                                        start = AppSpacing.sm,
+                                        end = AppSpacing.sm,
+                                        top = AppSpacing.xs,
+                                        bottom = AppSpacing.bottomScrollPadding
+                                    )
+                                )
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(
+                                        start = AppSpacing.lg,
+                                        end = AppSpacing.lg,
+                                        top = AppSpacing.xs,
+                                        bottom = AppSpacing.bottomScrollPadding
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(AppSpacing.cardGap)
+                                ) {
+                                    items(results, key = { it.id }) { item ->
+                                        SearchResultListItem(
+                                            item = item,
+                                            query = query,
+                                            matchExplanation = matchExplanationMap[item.id],
+                                            onClick = {
+                                                if (onScreenshotWithContextClick != null) {
+                                                    onScreenshotWithContextClick(item, results)
+                                                } else {
+                                                    onScreenshotClick(item)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -816,6 +891,131 @@ private fun SearchResultListItem(
                         )
                     )
                 }
+            }
+        }
+    }
+}
+
+private enum class SearchContentDisplayState {
+    LOADING,
+    EMPTY,
+    RESULTS
+}
+
+@Composable
+private fun SearchSkeletonLoadingContent(
+    query: String,
+    searchProgress: Int,
+    columns: Int
+) {
+    val colors = LocalAppColors.current
+    val clampedProgress = searchProgress.coerceIn(0, 100)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clampedProgress / 100f,
+        animationSpec = tween(durationMillis = 160),
+        label = "searchProgressAnim"
+    )
+
+    val shimmerTransition = rememberInfiniteTransition(label = "searchSkeletonShimmer")
+    val shimmerPhase by shimmerTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmerSweep"
+    )
+
+    val baseTileColor = if (colors.isDark) Color(0x14FFFFFF) else Color(0x12000000)
+    val highlightColor = if (colors.isDark) Color(0x28FFFFFF) else Color(0x22000000)
+    val borderTopColor = if (colors.isDark) Color(0x2EFFFFFF) else Color(0x1F000000)
+    val borderBottomColor = if (colors.isDark) Color(0x0DFFFFFF) else Color(0x0A000000)
+
+    val sweepOffset = -300f + shimmerPhase * 900f
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(baseTileColor, highlightColor, baseTileColor),
+        start = Offset(sweepOffset, sweepOffset * 0.5f),
+        end = Offset(sweepOffset + 320f, (sweepOffset + 320f) * 0.5f)
+    )
+    val specularBorderBrush = Brush.verticalGradient(
+        colors = listOf(borderTopColor, borderBottomColor)
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = AppSpacing.lg, vertical = 6.dp)
+    ) {
+        // Frosted Liquid Glass Live Percentage Status Pill
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(AppRadii.card))
+                .background(colors.cardFillBrush)
+                .border(1.dp, colors.cardBorderBrush, RoundedCornerShape(AppRadii.card))
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Searching \"$query\"...",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 13.sp,
+                        color = colors.textSecondary
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "$clampedProgress%",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                        color = colors.textPrimary
+                    )
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(CircleShape),
+                color = colors.textPrimary.copy(alpha = 0.85f),
+                trackColor = if (colors.isDark) Color(0x1FFFFFFF) else Color(0x14000000),
+                strokeCap = StrokeCap.Round
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Neutral Frosted Liquid Glass 3-Column Skeleton Grid (12 tiles)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns.coerceIn(2, 4)),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            userScrollEnabled = false,
+            contentPadding = PaddingValues(bottom = AppSpacing.bottomScrollPadding),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(12) {
+                val tileShape = RoundedCornerShape(14.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(tileShape)
+                        .background(shimmerBrush)
+                        .border(1.dp, specularBorderBrush, tileShape)
+                )
             }
         }
     }

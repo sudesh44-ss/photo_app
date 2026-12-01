@@ -73,12 +73,18 @@ class ScreenshotScanWorker(
                 queueDao = repository.queueDao
             )
 
-            ingestionEngine.scanLibrary(
-                incremental = true,
-                includeNonScreenshots = preferences.includeNonScreenshots.value
+            val delta = ingestionEngine.syncDelta(
+                includeNonScreenshots = preferences.includeNonScreenshots.value,
+                emitProgress = false
             )
 
-            if (preferences.autoDetectScreenshots.value) {
+            if (delta.hasChanges) {
+                repository.reloadItemsAndRecycleBin()
+            }
+
+            if (preferences.autoDetectScreenshots.value &&
+                (delta.newImages.isNotEmpty() || delta.modifiedCount > 0 || repository.queueDao.getQueueCounts().activeCount > 0)
+            ) {
                 repository.analyzePendingScreenshots(
                     analysisMode = preferences.analysisDepth.value
                 )

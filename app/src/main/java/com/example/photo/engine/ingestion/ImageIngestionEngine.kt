@@ -23,6 +23,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+data class DeltaSyncResult(
+    val newImages: List<ImageEntity> = emptyList(),
+    val modifiedCount: Int = 0,
+    val removedCount: Int = 0,
+    val trashSyncedCount: Int = 0,
+    val thumbnailRefreshedCount: Int = 0
+) {
+    val hasChanges: Boolean
+        get() = newImages.isNotEmpty() || modifiedCount > 0 || removedCount > 0 || trashSyncedCount > 0 || thumbnailRefreshedCount > 0
+}
+
 /**
  * Screenshot Ingestion Engine performing incremental discovery, metadata extraction,
  * change detection, content fingerprinting, and queue orchestration.
@@ -42,17 +53,31 @@ class ImageIngestionEngine(
         incremental: Boolean = true,
         includeNonScreenshots: Boolean = false,
         onProgress: (ScanProgressInfo) -> Unit
-    ): List<ImageEntity> = withContext(Dispatchers.IO) {
+    ): List<ImageEntity> = syncDelta(
+        includeNonScreenshots = includeNonScreenshots,
+        emitProgress = true,
+        onProgress = onProgress
+    ).newImages
+
+    suspend fun syncDelta(
+        includeNonScreenshots: Boolean = false,
+        emitProgress: Boolean = false,
+        onProgress: (ScanProgressInfo) -> Unit = {}
+    ): DeltaSyncResult = withContext(Dispatchers.IO) {
         val discovered = mutableListOf<ImageEntity>()
         val queueItemsToEnqueue = mutableListOf<QueueItem>()
         var duplicatesCount = 0
         var modifiedCount = 0
+        var trashSyncedCount = 0
+        var thumbnailRefreshedCount = 0
+        val thumbManager = ThumbnailCacheManager.getInstance(context)
 
-        val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            arrayOf(
+        val projection = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> arrayOf(
                 MediaStore.Images.Media._ID,
                 MediaStore.Images.Media.DISPLAY_NAME,
                 MediaStore.Images.Media.DATA,
+                MediaStore.Images.Media.RELATIVE_PATH,
                 MediaStore.Images.Media.MIME_TYPE,
                 MediaStore.Images.Media.DATE_ADDED,
                 MediaStore.Images.Media.DATE_MODIFIED,
@@ -61,8 +86,19 @@ class ImageIngestionEngine(
                 MediaStore.Images.Media.SIZE,
                 MediaStore.MediaColumns.IS_TRASHED
             )
-        } else {
-            arrayOf(
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> arrayOf(
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.DISPLAY_NAME,
+                MediaStore.Images.Media.DATA,
+                MediaStore.Images.Media.RELATIVE_PATH,
+                MediaStore.Images.Media.MIME_TYPE,
+                MediaStore.Images.Media.DATE_ADDED,
+                MediaStore.Images.Media.DATE_MODIFIED,
+                MediaStore.Images.Media.WIDTH,
+                MediaStore.Images.Media.HEIGHT,
+                MediaStore.Images.Media.SIZE
+            )
+            else -> arrayOf(
                 MediaStore.Images.Media._ID,
                 MediaStore.Images.Media.DISPLAY_NAME,
                 MediaStore.Images.Media.DATA,
@@ -106,12 +142,13 @@ class ImageIngestionEngine(
                 null,
                 sortOrder
             )
-        } ?: return@withContext emptyList()
+        } ?: return@withContext DeltaSyncResult()
 
         val existingMetadataMap = imageRecordDao.getExistingMetadataMap()
-        val allExistingIds = existingMetadataMap.keys
-        val activeExistingIds = existingMetadataMap.values.filterNot { it.isRecycled }.map { it.id }.toSet()
-        val recycledExistingIds = existingMetadataMap.values.filter { it.isRecycled }.map { it.id }.toSet()
+        val activeExistingIds = existingMetadataMap.values
+            .filterNot { it.isRecycled || it.isHidden }
+            .map { it.id }
+            .toSet()
         val mediaStoreIds = mutableSetOf<Long>()
 
         var latestMaxMod = 0L
@@ -121,6 +158,9 @@ class ImageIngestionEngine(
             val idCol = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
             val nameCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
             val pathCol = c.getColumnIndex(MediaStore.Images.Media.DATA)
+            val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                c.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+            } else -1
             val mimeCol = c.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
             val addedCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
             val modCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
@@ -134,8 +174,8 @@ class ImageIngestionEngine(
             val total = c.count
             var processed = 0
 
-            // Cache of existing fingerprints for fast in-memory candidate duplicate checking
-            val existingFingerprints = imageRecordDao.getExistingFingerprints().toMutableList()
+            // Lazily load existing fingerprints only if we actually encounter a new image
+            var existingFingerprints: MutableList<Triple<Long, String?, String?>>? = null
 
             while (c.moveToNext()) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -154,6 +194,7 @@ class ImageIngestionEngine(
 
                 val name = c.getString(nameCol) ?: "IMG_$id"
                 val path = if (pathCol != -1) c.getString(pathCol) ?: "" else ""
+                val relPath = if (relPathCol != -1 && !c.isNull(relPathCol)) c.getString(relPathCol) ?: "" else ""
                 val mime = if (mimeCol != -1) c.getString(mimeCol) else "image/png"
                 val added = c.getLong(addedCol) * 1000L
                 val mod = c.getLong(modCol) * 1000L
@@ -167,7 +208,7 @@ class ImageIngestionEngine(
 
                 val isScreenshot = name.contains("screenshot", ignoreCase = true) ||
                         path.contains("screenshot", ignoreCase = true) ||
-                        path.contains("Screenshots", ignoreCase = true)
+                        relPath.contains("screenshot", ignoreCase = true)
 
                 if (isScreenshot || includeNonScreenshots) {
                     val existing = existingMetadataMap[id]
@@ -177,8 +218,10 @@ class ImageIngestionEngine(
                         if (isTrashedInMediaStore && !existing.isRecycled) {
                             imageRecordDao.moveToRecycleBin(setOf(id))
                             queueDao?.markSkipped(id, "Moved to Recycle Bin")
+                            trashSyncedCount++
                         } else if (!isTrashedInMediaStore && existing.isRecycled) {
                             imageRecordDao.restoreFromRecycleBin(setOf(id))
+                            trashSyncedCount++
                             // When restored, if analysis is stale/missing, re-enqueue
                             if (existing.analysisTimestamp == null) {
                                 queueItemsToEnqueue.add(
@@ -192,8 +235,45 @@ class ImageIngestionEngine(
                             }
                         }
 
-                        // 2. Change Detection: Check if file was modified on disk
-                        if (mod != existing.dateModified || size != existing.sizeBytes) {
+                        val isFileModified = mod != existing.dateModified || size != existing.sizeBytes
+                        val isThumbSignatureMismatch = existing.cachedSourceModified != mod || existing.cachedSourceSize != size
+                        val existingThumbFile = thumbManager.getThumbnailFile(id, existing.isHidden)
+                        val isThumbValid = ThumbnailCacheManager.isThumbnailValidForSignature(
+                            thumbFile = existingThumbFile,
+                            cachedSourceModified = existing.cachedSourceModified,
+                            cachedSourceSize = existing.cachedSourceSize,
+                            currentModified = mod,
+                            currentSize = size
+                        )
+
+                        // 2. Fast-skip completely unchanged images with valid persistent thumbnails
+                        if (!isFileModified && !isThumbSignatureMismatch && isThumbValid) {
+                            processed++
+                            continue
+                        }
+
+                        // 3. Ensure persistent .webp thumbnail exists / refresh if source file was modified
+                        val thumbPath = try {
+                            thumbManager.ensureThumbnail(
+                                id = id,
+                                uri = uri,
+                                filePath = path,
+                                isHidden = existing.isHidden,
+                                cachedSourceModified = existing.cachedSourceModified,
+                                cachedSourceSize = existing.cachedSourceSize,
+                                currentModified = mod,
+                                currentSize = size
+                            )
+                        } catch (_: Exception) {
+                            existing.thumbnailPath
+                        }
+                        if (thumbPath != null && (thumbPath != existing.thumbnailPath || isThumbSignatureMismatch)) {
+                            imageRecordDao.updateThumbnailCacheInfo(id, thumbPath, mod, size)
+                            thumbnailRefreshedCount++
+                        }
+
+                        // 4. Change Detection: Only re-hash & invalidate analysis when file metadata actually changed
+                        if (isFileModified) {
                             var newDhash: String? = null
                             try {
                                 context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -248,13 +328,32 @@ class ImageIngestionEngine(
 
                     // Check for duplicate among existing items
                     if (dhash != null) {
-                        val duplicateMatch = existingFingerprints.firstOrNull { (_, _, existingDHash) ->
+                        val fpCache = existingFingerprints ?: imageRecordDao.getExistingFingerprints().toMutableList().also {
+                            existingFingerprints = it
+                        }
+                        val duplicateMatch = fpCache.firstOrNull { (_, _, existingDHash) ->
                             FingerprintEngine.hammingDistance(dhash, existingDHash) <= 4
                         }
                         if (duplicateMatch != null) {
                             duplicatesCount++
                         }
-                        existingFingerprints.add(Triple(id, sha256, dhash))
+                        fpCache.add(Triple(id, sha256, dhash))
+                    }
+
+                    // Generate 360px persistent WebP thumbnail once on background IO
+                    val thumbPath = try {
+                        thumbManager.ensureThumbnail(
+                            id = id,
+                            uri = uri,
+                            filePath = path,
+                            isHidden = false,
+                            cachedSourceModified = 0L,
+                            cachedSourceSize = 0L,
+                            currentModified = mod,
+                            currentSize = size
+                        )
+                    } catch (_: Exception) {
+                        null
                     }
 
                     val entity = ImageEntity(
@@ -274,19 +373,12 @@ class ImageIngestionEngine(
                         isFavorite = false,
                         isRecycled = isTrashedInMediaStore,
                         recycledAt = if (isTrashedInMediaStore) System.currentTimeMillis() else null,
-                        status = "PENDING"
+                        status = "PENDING",
+                        thumbnailPath = thumbPath,
+                        cachedSourceModified = if (thumbPath != null) mod else 0L,
+                        cachedSourceSize = if (thumbPath != null) size else 0L
                     )
                     discovered.add(entity)
-
-                    // Pre-generate 360px WebP thumbnail on background IO
-                    try {
-                        ThumbnailCacheManager.getInstance(context).getOrCreateThumbnail(
-                            id = id,
-                            uri = uri,
-                            filePath = path,
-                            isHidden = false
-                        )
-                    } catch (_: Exception) {}
 
                     if (!isTrashedInMediaStore) {
                         queueItemsToEnqueue.add(
@@ -301,7 +393,7 @@ class ImageIngestionEngine(
                 }
 
                 processed++
-                if (processed % 15 == 0 || processed == total) {
+                if (emitProgress && (processed % 15 == 0 || processed == total)) {
                     onProgress(
                         ScanProgressInfo(
                             state = ScanState.RUNNING,
@@ -328,12 +420,13 @@ class ImageIngestionEngine(
             queueDao?.enqueueBatch(queueItemsToEnqueue)
         }
 
-        // Clean up only active images that were deleted from MediaStore outside this app.
-        // Items in the app's Recycle Bin (is_recycled = 1) must NEVER be pruned here.
+        // Clean up only active non-hidden images that were deleted from MediaStore outside this app.
+        // Items in the app's Recycle Bin (is_recycled = 1) or Hidden Vault (is_hidden = 1) must NEVER be pruned here.
         val removedIds = activeExistingIds - mediaStoreIds
         if (removedIds.isNotEmpty()) {
             imageRecordDao.permanentlyDelete(removedIds)
             removedIds.forEach { queueDao?.deleteItem(it) }
+            thumbManager.onImagesDeleted(removedIds)
         }
 
         // Persist scan checkpoint
@@ -352,26 +445,34 @@ class ImageIngestionEngine(
             lastGeneration = currentGen
         )
 
-        val totalActiveCount = imageRecordDao.getActiveExistingIds().size
-        val finalState = if (totalActiveCount == 0) {
-            ScanProgressInfo(
-                state = ScanState.NO_IMAGES_FOUND,
-                totalDiscovered = 0,
-                statusMessage = "No screenshots found in device storage"
-            )
-        } else {
-            ScanProgressInfo(
-                state = ScanState.COMPLETED,
-                totalDiscovered = totalActiveCount,
-                imagesProcessed = totalActiveCount,
-                pendingAnalysis = queueItemsToEnqueue.size,
-                duplicateImages = duplicatesCount,
-                statusMessage = "Ingestion complete (${discovered.size} new, $modifiedCount modified, $duplicatesCount duplicates)"
-            )
+        if (emitProgress) {
+            val totalActiveCount = imageRecordDao.getActiveExistingIds().size
+            val finalState = if (totalActiveCount == 0) {
+                ScanProgressInfo(
+                    state = ScanState.NO_IMAGES_FOUND,
+                    totalDiscovered = 0,
+                    statusMessage = "No screenshots found in device storage"
+                )
+            } else {
+                ScanProgressInfo(
+                    state = ScanState.COMPLETED,
+                    totalDiscovered = totalActiveCount,
+                    imagesProcessed = totalActiveCount,
+                    pendingAnalysis = queueItemsToEnqueue.size,
+                    duplicateImages = duplicatesCount,
+                    statusMessage = "Ingestion complete (${discovered.size} new, $modifiedCount modified, $duplicatesCount duplicates)"
+                )
+            }
+            onProgress(finalState)
         }
-        onProgress(finalState)
 
-        return@withContext discovered
+        return@withContext DeltaSyncResult(
+            newImages = discovered,
+            modifiedCount = modifiedCount,
+            removedCount = removedIds.size,
+            trashSyncedCount = trashSyncedCount,
+            thumbnailRefreshedCount = thumbnailRefreshedCount
+        )
     }
 
     suspend fun scanLibrary(

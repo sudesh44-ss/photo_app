@@ -48,6 +48,7 @@ fun HiddenPhotosScreen(
     columns: Int = 3,
     onBackClick: () -> Unit,
     onScreenshotClick: (ScreenshotItem) -> Unit,
+    onScreenshotWithContextClick: ((ScreenshotItem, List<ScreenshotItem>) -> Unit)? = null,
     onUnhideSelected: (Set<Long>) -> Unit,
     onDeleteSelected: (Set<Long>) -> Unit,
     modifier: Modifier = Modifier
@@ -186,6 +187,8 @@ fun HiddenPhotosScreen(
                             } else {
                                 selectedIds + item.id
                             }
+                        } else if (onScreenshotWithContextClick != null) {
+                            onScreenshotWithContextClick(item, displayedItems)
                         } else {
                             onScreenshotClick(item)
                         }

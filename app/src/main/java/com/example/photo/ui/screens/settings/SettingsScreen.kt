@@ -2,19 +2,30 @@ package com.example.photo.ui.screens.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.photo.BuildConfig
+import com.example.photo.engine.update.GitHubReleaseInfo
+import com.example.photo.engine.update.UpdateUiState
 import com.example.photo.model.ThemeMode
 import com.example.photo.ui.components.GlassSettingsCard
 import com.example.photo.ui.components.GlassTopBar
-import com.example.photo.ui.theme.AmoledBackground
 import com.example.photo.ui.theme.AppIcons
 import com.example.photo.ui.theme.AppSpacing
 import com.example.photo.ui.theme.LocalAppColors
@@ -100,7 +111,10 @@ val settingsSections = listOf(
 @Composable
 fun SettingsScreen(
     currentThemeMode: ThemeMode,
+    availableUpdate: GitHubReleaseInfo? = null,
+    updateUiState: UpdateUiState = UpdateUiState.Idle,
     onSectionClick: (String) -> Unit,
+    onAppUpdateClick: () -> Unit = {},
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -136,6 +150,42 @@ fun SettingsScreen(
                     subtitle = subtitle,
                     icon = section.icon,
                     onClick = { onSectionClick(section.key) }
+                )
+            }
+
+            item(key = "app_update") {
+                val updateSubtitle = when {
+                    updateUiState is UpdateUiState.Checking -> "Checking GitHub Releases..."
+                    updateUiState is UpdateUiState.Downloading ->
+                        "Downloading v${updateUiState.release.versionName} (${updateUiState.progressPercent}%)"
+                    availableUpdate != null -> "New version v${availableUpdate.versionName} available"
+                    else -> "Current v${BuildConfig.VERSION_NAME} • Up to date"
+                }
+
+                GlassSettingsCard(
+                    title = "App Update",
+                    subtitle = updateSubtitle,
+                    icon = AppIcons.Download,
+                    onClick = onAppUpdateClick,
+                    trailingContent = if (availableUpdate != null) {
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF16A34A))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "Update",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                )
+                            }
+                        }
+                    } else null
                 )
             }
         }

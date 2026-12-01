@@ -70,6 +70,7 @@ fun CategoryDetailScreen(
     columns: Int = 3,
     onBackClick: () -> Unit,
     onScreenshotClick: (ScreenshotItem) -> Unit,
+    onScreenshotWithContextClick: ((ScreenshotItem, List<ScreenshotItem>) -> Unit)? = null,
     onDeleteCategory: (String) -> Unit,
     onFavoriteSelected: (Set<Long>) -> Unit = {},
     onAddToCollectionSelected: (Set<Long>, String) -> Unit = { _, _ -> },
@@ -212,6 +213,8 @@ fun CategoryDetailScreen(
                             } else {
                                 selectedIds + item.id
                             }
+                        } else if (onScreenshotWithContextClick != null) {
+                            onScreenshotWithContextClick(item, sortedItems)
                         } else {
                             onScreenshotClick(item)
                         }

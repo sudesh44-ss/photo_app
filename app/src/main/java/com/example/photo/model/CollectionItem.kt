@@ -17,5 +17,5 @@ data class CollectionItem(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val isUserCreated: Boolean = !isAuto && !isFavoriteCollection && !isSavedCollection && !isTaggedCollection,
-    val isNew: Boolean = isUserCreated && (System.currentTimeMillis() - createdAt < 24 * 60 * 60 * 1000L || imageCount == 0)
+    val isNew: Boolean = false
 )

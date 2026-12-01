@@ -33,6 +33,7 @@ import com.example.photo.engine.discovery.DynamicCategoryDiscoveryEngine
 import com.example.photo.engine.discovery.ClusteringEngine
 import com.example.photo.engine.features.FeatureExtractionEngine
 import com.example.photo.engine.intelligence.UnifiedImageIntelligenceEngine
+import com.example.photo.engine.ingestion.DeltaSyncResult
 import com.example.photo.engine.ingestion.FingerprintEngine
 import com.example.photo.engine.ingestion.ImageIngestionEngine
 import com.example.photo.engine.learning.AccuracyMetrics
@@ -64,6 +65,9 @@ import com.example.photo.ui.components.ThumbnailCache
 import com.example.photo.util.ThumbnailCacheManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -72,7 +76,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -107,6 +114,23 @@ data class BackupMetadata(
     val formattedDate: String
 )
 
+data class AutoIndexSummary(
+    val newlyIndexedImages: List<ImageEntity> = emptyList(),
+    val newlyCreatedCategories: List<CategoryItem> = emptyList(),
+    val updatedCategoryCounts: Map<String, Int> = emptyMap()
+) {
+    val hasChanges: Boolean
+        get() = newlyIndexedImages.isNotEmpty() || newlyCreatedCategories.isNotEmpty()
+}
+
+data class SmartActivityBanner(
+    val title: String,
+    val subtitle: String,
+    val categoryId: String? = null,
+    val openLibrary: Boolean = false,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 /**
  * Central repository providing offline screenshot intelligence, persistence via SQLite FTS5,
  * category discovery, search ranking, and settings integration.
@@ -114,6 +138,8 @@ data class BackupMetadata(
 class MediaRepository(private val context: Context) {
 
     companion object {
+        const val NEW_BADGE_DISMISS_THRESHOLD = 5
+
         @Volatile
         private var instance: MediaRepository? = null
 
@@ -141,9 +167,16 @@ class MediaRepository(private val context: Context) {
     // Lazy engine & DAO initializations
     val dbHelper: PhotoDatabaseHelper by lazy { PhotoDatabaseHelper.getInstance(context) }
     val db: SQLiteDatabase by lazy { dbHelper.writableDatabase }
-    val imageRecordDao: ImageRecordDao by lazy { ImageRecordDao(db) }
-    val categoryDao: CategoryDao by lazy { CategoryDao(db) }
-    val collectionDao: CollectionDao by lazy { CollectionDao(db) }
+    internal var testImageRecordDao: ImageRecordDao? = null
+    internal var testCategoryDao: CategoryDao? = null
+    internal var testCollectionDao: CollectionDao? = null
+    private val defaultImageRecordDao: ImageRecordDao by lazy { ImageRecordDao(db) }
+    private val defaultCategoryDao: CategoryDao by lazy { CategoryDao(db) }
+    private val defaultCollectionDao: CollectionDao by lazy { CollectionDao(db) }
+
+    val imageRecordDao: ImageRecordDao get() = testImageRecordDao ?: defaultImageRecordDao
+    val categoryDao: CategoryDao get() = testCategoryDao ?: defaultCategoryDao
+    val collectionDao: CollectionDao get() = testCollectionDao ?: defaultCollectionDao
     val ocrDao: OcrDao by lazy { OcrDao(db) }
     val queueDao: QueueAndCheckpointDao by lazy { QueueAndCheckpointDao(db) }
     val analysisDao: AnalysisDao by lazy { AnalysisDao(db) }
@@ -245,6 +278,15 @@ class MediaRepository(private val context: Context) {
     private val _isPaused = MutableStateFlow(false)
     val isPaused: StateFlow<Boolean> = _isPaused.asStateFlow()
 
+    private val _latestActivityBanner = MutableStateFlow<SmartActivityBanner?>(null)
+    val latestActivityBanner: StateFlow<SmartActivityBanner?> = _latestActivityBanner.asStateFlow()
+
+    private val autoIndexMutex = Mutex()
+
+    fun dismissActivityBanner() {
+        _latestActivityBanner.value = null
+    }
+
     fun setScanProgress(progress: ScanProgressInfo) {
         _scanProgress.value = progress
     }
@@ -258,72 +300,156 @@ class MediaRepository(private val context: Context) {
         _hiddenItems.value = hidden
         recalculateCollectionCounts()
         updateAllExistingTags()
-        pregenerateMissingThumbnails()
+        prewarmMissingThumbnails()
     }
 
-    fun pregenerateMissingThumbnails() {
-        CoroutineScope(Dispatchers.IO).launch {
+    @Volatile
+    private var prewarmJob: Job? = null
+
+    fun pregenerateMissingThumbnails() = prewarmMissingThumbnails()
+
+    @Volatile
+    private var ftsSyncJob: Job? = null
+
+    fun ensureFtsIndexedAsync() {
+        if (ftsSyncJob?.isActive == true) return
+        ftsSyncJob = CoroutineScope(Dispatchers.IO).launch {
             try {
-                val thumbManager = ThumbnailCacheManager.getInstance(context)
-                val currentItems = _items.value
-                for (item in currentItems) {
-                    if (!thumbManager.hasThumbnail(item.id, item.isHidden)) {
-                        thumbManager.getOrCreateThumbnail(
-                            id = item.id,
-                            uri = item.uri,
-                            filePath = item.filePath,
-                            isHidden = item.isHidden,
-                            vaultFilePath = item.vaultFilePath
-                        )
-                    }
-                }
+                searchDao.ensureFtsIndexed()
             } catch (_: Exception) {}
         }
     }
 
-    init {
-        // Load persisted categories & collections safely
-        try {
-            val persistedCategories = categoryDao.getAllCategories()
-            _categories.value = persistedCategories
-            val persistedHiddenCategories = categoryDao.getHiddenCategories()
-            _hiddenCategories.value = persistedHiddenCategories
+    /**
+     * Background thumbnail backfill using bounded 4-thread I/O parallelism.
+     * Prioritizes newest images first (`ORDER BY date_added DESC`) and commits in batches of 50.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun prewarmMissingThumbnails() {
+        if (prewarmJob?.isActive == true) return
+        prewarmJob = CoroutineScope(Dispatchers.IO).launch {
+            try {
+                ensureFtsIndexedAsync()
 
-            val persistedCollections = collectionDao.getAllCollections()
-            if (persistedCollections.isNotEmpty()) {
-                val hasTagged = persistedCollections.any { it.id == "col_tagged" }
-                _collections.value = if (!hasTagged) {
-                    val defaultTagged = CollectionItem(
-                        id = "col_tagged",
-                        name = "Tagged",
-                        description = "Photos with custom tags",
-                        isAuto = true,
-                        isTaggedCollection = true
-                    )
-                    persistedCollections + defaultTagged
-                } else {
-                    persistedCollections
+                val thumbManager = ThumbnailCacheManager.getInstance(context)
+                val missing = imageRecordDao.getImagesMissingThumbnails(limit = 10_000)
+                android.util.Log.i("ThumbnailBackfill", "Missing persistent thumbnails query returned ${missing.size} items")
+                if (missing.isEmpty()) return@launch
+                val workerDispatcher = Dispatchers.IO.limitedParallelism(4)
+                val startMs = System.currentTimeMillis()
+                var generatedTotal = 0
+                val allUpdatedMap = mutableMapOf<Long, ImageRecordDao.ThumbnailCacheUpdate>()
+
+                for (batch in missing.chunked(50)) {
+                    val batchUpdates = kotlinx.coroutines.coroutineScope {
+                        batch.map { item ->
+                            async(workerDispatcher) {
+                                val generatedPath = thumbManager.ensureThumbnail(
+                                    id = item.id,
+                                    uri = item.uri,
+                                    filePath = item.filePath,
+                                    isHidden = item.isHidden,
+                                    vaultFilePath = item.vaultFilePath,
+                                    cachedSourceModified = item.cachedSourceModified,
+                                    cachedSourceSize = item.cachedSourceSize,
+                                    currentModified = item.dateModified,
+                                    currentSize = item.sizeBytes
+                                )
+                                if (generatedPath != null) {
+                                    ImageRecordDao.ThumbnailCacheUpdate(
+                                        id = item.id,
+                                        thumbnailPath = generatedPath,
+                                        cachedSourceModified = item.dateModified,
+                                        cachedSourceSize = item.sizeBytes
+                                    )
+                                } else {
+                                    null
+                                }
+                            }
+                        }.awaitAll().filterNotNull()
+                    }
+
+                    if (batchUpdates.isNotEmpty()) {
+                        imageRecordDao.batchUpdateThumbnailCacheInfo(batchUpdates)
+                        generatedTotal += batchUpdates.size
+                        for (upd in batchUpdates) {
+                            allUpdatedMap[upd.id] = upd
+                        }
+                    }
                 }
-            }
-            val persistedHiddenCollections = collectionDao.getHiddenCollections()
-            _hiddenCollections.value = persistedHiddenCollections
 
-            val activeImages = imageRecordDao.getAllActiveImages()
-            if (activeImages.isNotEmpty()) {
-                _items.value = activeImages
+                // Single consolidated StateFlow update once backfill finishes (prevents 120+ UI recompositions during scroll)
+                if (allUpdatedMap.isNotEmpty()) {
+                    _items.update { list ->
+                        var changed = false
+                        val mapped = list.map { existing ->
+                            val upd = allUpdatedMap[existing.id]
+                            if (upd != null) {
+                                changed = true
+                                existing.copy(
+                                    thumbnailPath = upd.thumbnailPath,
+                                    cachedSourceModified = upd.cachedSourceModified,
+                                    cachedSourceSize = upd.cachedSourceSize
+                                )
+                            } else existing
+                        }
+                        if (changed) mapped else list
+                    }
+                }
+                android.util.Log.i(
+                    "ThumbnailBackfill",
+                    "Prewarmed $generatedTotal/${missing.size} missing thumbnails in ${System.currentTimeMillis() - startMs}ms"
+                )
+            } catch (e: Exception) {
+                android.util.Log.e("ThumbnailBackfill", "Prewarm failed", e)
             }
-            val recycledImages = imageRecordDao.getAllRecycledImages()
-            if (recycledImages.isNotEmpty()) {
-                _recycledItems.value = recycledImages
-            }
-            val hiddenImages = imageRecordDao.getAllHiddenImages()
-            if (hiddenImages.isNotEmpty()) {
-                _hiddenItems.value = hiddenImages
-            }
+        }
+    }
 
-            recalculateCollectionCounts()
-            updateAllExistingTags()
-            CoroutineScope(Dispatchers.IO).launch {
+    init {
+        // Load persisted library strictly on Dispatchers.IO so Main thread never drops startup frames
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val persistedCategories = categoryDao.getAllCategories()
+                _categories.value = persistedCategories
+                val persistedHiddenCategories = categoryDao.getHiddenCategories()
+                _hiddenCategories.value = persistedHiddenCategories
+
+                val persistedCollections = collectionDao.getAllCollections()
+                if (persistedCollections.isNotEmpty()) {
+                    val hasTagged = persistedCollections.any { it.id == "col_tagged" }
+                    _collections.value = if (!hasTagged) {
+                        val defaultTagged = CollectionItem(
+                            id = "col_tagged",
+                            name = "Tagged",
+                            description = "Photos with custom tags",
+                            isAuto = true,
+                            isTaggedCollection = true
+                        )
+                        persistedCollections + defaultTagged
+                    } else {
+                        persistedCollections
+                    }
+                }
+                val persistedHiddenCollections = collectionDao.getHiddenCollections()
+                _hiddenCollections.value = persistedHiddenCollections
+
+                val activeImages = imageRecordDao.getAllActiveImages()
+                if (activeImages.isNotEmpty()) {
+                    _items.value = activeImages
+                }
+                val recycledImages = imageRecordDao.getAllRecycledImages()
+                if (recycledImages.isNotEmpty()) {
+                    _recycledItems.value = recycledImages
+                }
+                val hiddenImages = imageRecordDao.getAllHiddenImages()
+                if (hiddenImages.isNotEmpty()) {
+                    _hiddenItems.value = hiddenImages
+                }
+
+                recalculateCollectionCounts()
+                updateAllExistingTags()
+
                 try {
                     val dbTags = analysisDao.getAllUniqueTags()
                     synchronized(_allTagsCache) {
@@ -331,9 +457,120 @@ class MediaRepository(private val context: Context) {
                     }
                     updateAllExistingTags()
                 } catch (_: Exception) {}
+
+                prewarmMissingThumbnails()
+            } catch (e: Exception) {
+                android.util.Log.e("MediaRepository", "Background init failed", e)
             }
+        }
+    }
+
+    /**
+     * Lightweight background MediaStore delta sync: skips unchanged images completely,
+     * indexes new images, refreshes modified thumbnails, and cleans up deleted items.
+     */
+    suspend fun syncLibraryDelta(
+        includeNonScreenshots: Boolean = false
+    ): DeltaSyncResult = withContext(Dispatchers.IO) {
+        try {
+            val ingestionEngine = ImageIngestionEngine(
+                context = context,
+                imageRecordDao = imageRecordDao,
+                queueDao = queueDao,
+                isPausedProvider = { _isPaused.value }
+            )
+            val delta = ingestionEngine.syncDelta(
+                includeNonScreenshots = includeNonScreenshots,
+                emitProgress = false
+            )
+            if (delta.hasChanges) {
+                reloadItemsAndRecycleBin()
+                recalculateCategoryCounts()
+                checkAndClearEligibleNewBadges()
+            } else {
+                prewarmMissingThumbnails()
+            }
+            delta
         } catch (_: Exception) {
-            // In unit testing environment without full android context, fallback silently
+            DeltaSyncResult()
+        }
+    }
+
+    /**
+     * Runs incremental delta scan + thumbnail warm + intelligence classification + category discovery diff,
+     * updating [latestActivityBanner] and returning an [AutoIndexSummary] for system notification dispatch.
+     */
+    suspend fun runIncrementalAutoIndex(
+        includeNonScreenshots: Boolean = false,
+        analysisMode: String = "Balanced"
+    ): AutoIndexSummary = withContext(Dispatchers.IO) {
+        autoIndexMutex.withLock {
+            try {
+                val beforeCategoryIds = try {
+                    categoryDao.getAllCategories().map { it.id }.toSet()
+                } catch (_: Exception) {
+                    _categories.value.map { it.id }.toSet()
+                }
+
+                val delta = syncLibraryDelta(includeNonScreenshots = includeNonScreenshots)
+                if (delta.newImages.isNotEmpty() || delta.modifiedCount > 0 || queueDao.getQueueCounts().activeCount > 0) {
+                    analyzePendingScreenshots(analysisMode = analysisMode)
+                    if (delta.newImages.isNotEmpty()) {
+                        prewarmMissingThumbnails()
+                    }
+                }
+
+                val afterCategories = try {
+                    categoryDao.getAllCategories()
+                } catch (_: Exception) {
+                    _categories.value
+                }
+                val categoryById = afterCategories.associateBy { it.id }
+                val newlyCreatedCategories = afterCategories.filter {
+                    !it.isHidden && it.id !in beforeCategoryIds && it.imageCount > 0
+                }
+
+                val newIds = delta.newImages.map { it.id }.toSet()
+                val updatedCategoryCounts = linkedMapOf<String, Int>()
+                if (newIds.isNotEmpty()) {
+                    val newItems = _items.value.filter { it.id in newIds && !it.isHidden && !it.isRecycled }
+                    for (item in newItems) {
+                        val cat = item.categoryId?.let { categoryById[it] }
+                        if (cat != null && !cat.isHidden) {
+                            updatedCategoryCounts[cat.name] = (updatedCategoryCounts[cat.name] ?: 0) + 1
+                        }
+                    }
+                }
+
+                if (newlyCreatedCategories.isNotEmpty()) {
+                    val topCat = newlyCreatedCategories.maxByOrNull { it.imageCount } ?: newlyCreatedCategories.first()
+                    val plural = if (topCat.imageCount == 1) "" else "s"
+                    _latestActivityBanner.value = SmartActivityBanner(
+                        title = "New Category Discovered",
+                        subtitle = "Created \"${topCat.name}\" with ${topCat.imageCount} screenshot$plural",
+                        categoryId = topCat.id
+                    )
+                } else if (delta.newImages.isNotEmpty()) {
+                    val (title, body) = com.example.photo.engine.service.NotificationHelper.formatOrganizedSummary(
+                        newlyIndexedCount = delta.newImages.size,
+                        updatedCategoryCounts = updatedCategoryCounts
+                    )
+                    _latestActivityBanner.value = SmartActivityBanner(
+                        title = title,
+                        subtitle = body,
+                        openLibrary = true
+                    )
+                }
+
+                AutoIndexSummary(
+                    newlyIndexedImages = delta.newImages,
+                    newlyCreatedCategories = newlyCreatedCategories,
+                    updatedCategoryCounts = updatedCategoryCounts
+                )
+            } catch (e: Exception) {
+                android.util.Log.e("MediaRepository", "runIncrementalAutoIndex failed", e)
+                AutoIndexSummary()
+            }
         }
     }
 
@@ -357,17 +594,21 @@ class MediaRepository(private val context: Context) {
                 queueDao = queueDao,
                 isPausedProvider = { _isPaused.value }
             )
-            val discoveredEntities = ingestionEngine.scanLibrary(
-                incremental = true,
+            val delta = ingestionEngine.syncDelta(
                 includeNonScreenshots = includeNonScreenshots,
+                emitProgress = true,
                 onProgress = { progress ->
                     _scanProgress.value = progress
                     onProgressUpdate?.invoke(progress)
                 }
             )
 
-            // Reload active and recycled items from SQLite
-            reloadItemsAndRecycleBin()
+            // Reload only when delta sync found changes or memory list is empty
+            if (delta.hasChanges || _items.value.isEmpty()) {
+                reloadItemsAndRecycleBin()
+                recalculateCategoryCounts()
+                checkAndClearEligibleNewBadges()
+            }
             val active = _items.value
 
             val finalState = if (active.isEmpty()) {
@@ -686,6 +927,10 @@ class MediaRepository(private val context: Context) {
         _categories.value = categoryDao.getAllCategories()
         reloadItemsAndRecycleBin()
         recalculateCategoryCounts()
+        checkAndClearEligibleNewBadges()
+        try {
+            searchDao.ensureFtsIndexed(forceRebuild = true)
+        } catch (_: Exception) {}
 
         val finalCounts = queueDao.getQueueCounts()
         _scanProgress.value = ScanProgressInfo(
@@ -793,6 +1038,8 @@ class MediaRepository(private val context: Context) {
         } catch (_: Exception) {}
 
         reloadItemsAndRecycleBin()
+        recalculateCategoryCounts()
+        checkAndClearEligibleNewBadges()
     }
 
     fun permanentlyDelete(ids: Set<Long>) {
@@ -806,7 +1053,11 @@ class MediaRepository(private val context: Context) {
 
     fun emptyRecycleBin() {
         try {
-            val recycledIds = _recycledItems.value.map { it.id }.toSet()
+            val recycledIds = try {
+                imageRecordDao.getRecycledExistingIds()
+            } catch (_: Exception) {
+                _recycledItems.value.map { it.id }.toSet()
+            }
             imageRecordDao.emptyRecycleBin()
             ThumbnailCacheManager.getInstance(context).onImagesDeleted(recycledIds)
         } catch (_: Exception) {}
@@ -837,6 +1088,12 @@ class MediaRepository(private val context: Context) {
             ) else item
         }
         recalculateCategoryCounts()
+        if (categoryId != null) {
+            checkAndClearNewCategoryBadge(categoryId)
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            ids.forEach { searchDao.syncImageToFts(it) }
+        }
     }
 
     fun removeCategoryFromImages(ids: Set<Long>, categoryId: String) {
@@ -860,6 +1117,9 @@ class MediaRepository(private val context: Context) {
             } else item
         }
         recalculateCategoryCounts()
+        CoroutineScope(Dispatchers.IO).launch {
+            ids.forEach { searchDao.syncImageToFts(it) }
+        }
     }
 
     fun addCategoryToImages(
@@ -898,6 +1158,7 @@ class MediaRepository(private val context: Context) {
             } else item
         }
         recalculateCategoryCounts()
+        checkAndClearNewCategoryBadge(categoryId)
     }
 
     fun addToCollection(ids: Set<Long>, collectionId: String) {
@@ -913,6 +1174,7 @@ class MediaRepository(private val context: Context) {
             } else item
         }
         recalculateCollectionCounts()
+        checkAndClearNewCollectionBadge(collectionId)
     }
 
     fun moveImagesToCollection(ids: Set<Long>, sourceCollectionId: String?, targetCollectionId: String) {
@@ -941,6 +1203,7 @@ class MediaRepository(private val context: Context) {
             } else item
         }
         recalculateCollectionCounts()
+        checkAndClearNewCollectionBadge(targetCollectionId)
     }
 
     fun removeFromCollection(ids: Set<Long>, collectionId: String) {
@@ -959,22 +1222,35 @@ class MediaRepository(private val context: Context) {
     }
 
     // Category Management
+    private fun nextUniqueFolderId(prefix: String, existingIds: Set<String>): String {
+        val now = System.currentTimeMillis()
+        var candidate = "${prefix}$now"
+        var suffix = 1
+        while (candidate in existingIds) {
+            candidate = "${prefix}${now}_$suffix"
+            suffix++
+        }
+        return candidate
+    }
+
     fun createCategory(name: String, iconName: String = "folder", colorHex: String? = null): CategoryItem {
         val now = System.currentTimeMillis()
+        val existingIds = (_categories.value + _hiddenCategories.value).map { it.id }.toSet()
         val newCategory = CategoryItem(
-            id = "cat_user_$now",
+            id = nextUniqueFolderId("cat_user_", existingIds),
             name = name.trim(),
             iconName = iconName,
             colorHex = colorHex,
             isUserCreated = true,
             createdAt = now,
-            updatedAt = now
+            updatedAt = now,
+            isNew = true
         )
         try {
             categoryDao.insertOrUpdate(newCategory, isUserCreated = true)
         } catch (_: Exception) {}
 
-        _categories.value = listOf(newCategory) + _categories.value.filter { it.id != newCategory.id }
+        _categories.update { list -> listOf(newCategory) + list.filter { it.id != newCategory.id } }
         return newCategory
     }
 
@@ -987,7 +1263,7 @@ class MediaRepository(private val context: Context) {
         val cat = _categories.value.find { it.name.equals(trimmed, ignoreCase = true) }
             ?: createCategory(trimmed)
         assignCategory(ids, cat.id, provenance = CategoryProvenance.USER_ASSIGNED)
-        return cat
+        return _categories.value.find { it.id == cat.id } ?: cat
     }
 
     fun renameCategory(id: String, newName: String) {
@@ -998,18 +1274,33 @@ class MediaRepository(private val context: Context) {
         _categories.value = _categories.value.map {
             if (it.id == id) it.copy(name = newName.trim(), updatedAt = System.currentTimeMillis()) else it
         }
+        ensureFtsIndexedAsync()
     }
 
     fun mergeCategories(sourceId: String, targetId: String) {
+        if (sourceId == targetId) return
         try {
             categoryDao.mergeCategories(sourceId, targetId)
         } catch (_: Exception) {}
 
         _items.value = _items.value.map { item ->
-            if (item.categoryId == sourceId) item.copy(categoryId = targetId) else item
+            val hasPrimary = item.categoryId == sourceId
+            val hasAdditional = sourceId in item.additionalCategoryIds
+            if (!hasPrimary && !hasAdditional) {
+                item
+            } else {
+                val newPrimary = if (hasPrimary) targetId else item.categoryId
+                val newAdditional = item.additionalCategoryIds
+                    .map { if (it == sourceId) targetId else it }
+                    .filter { it != newPrimary }
+                    .distinct()
+                item.copy(categoryId = newPrimary, additionalCategoryIds = newAdditional)
+            }
         }
         deleteCategory(sourceId)
         recalculateCategoryCounts()
+        checkAndClearNewCategoryBadge(targetId)
+        ensureFtsIndexedAsync()
     }
 
     suspend fun hideCategories(categoryIds: List<String>): VaultOperationResult = withContext(Dispatchers.IO) {
@@ -1103,6 +1394,7 @@ class MediaRepository(private val context: Context) {
             _hiddenCategories.value = categoryDao.getHiddenCategories()
             reloadItemsAndRecycleBin()
             recalculateCategoryCounts()
+            checkAndClearEligibleNewBadges()
             allOk
         } finally {
             _pendingUnhiddenCategoryIds.value = _pendingUnhiddenCategoryIds.value - catSet
@@ -1206,6 +1498,7 @@ class MediaRepository(private val context: Context) {
             _hiddenCollections.value = collectionDao.getHiddenCollections()
             reloadItemsAndRecycleBin()
             recalculateCollectionCounts()
+            checkAndClearEligibleNewBadges()
             allOk
         } finally {
             if (containedImageIds.isNotEmpty()) {
@@ -1248,6 +1541,7 @@ class MediaRepository(private val context: Context) {
             val ok = hiddenVaultManager.unhideImages(ids)
             reloadItemsAndRecycleBin()
             recalculateCategoryCounts()
+            checkAndClearEligibleNewBadges()
             ok
         } finally {
             _pendingUnhiddenIds.value = _pendingUnhiddenIds.value - ids
@@ -1278,19 +1572,21 @@ class MediaRepository(private val context: Context) {
     // Collection Management
     fun createCollection(name: String, description: String = ""): CollectionItem {
         val now = System.currentTimeMillis()
+        val existingIds = (_collections.value + _hiddenCollections.value).map { it.id }.toSet()
         val newCollection = CollectionItem(
-            id = "col_$now",
+            id = nextUniqueFolderId("col_", existingIds),
             name = name.trim(),
             description = description.trim(),
             isAuto = false,
             createdAt = now,
-            updatedAt = now
+            updatedAt = now,
+            isNew = true
         )
         try {
             collectionDao.insertOrUpdate(newCollection)
         } catch (_: Exception) {}
 
-        _collections.value = listOf(newCollection) + _collections.value.filter { it.id != newCollection.id }
+        _collections.update { list -> listOf(newCollection) + list.filter { it.id != newCollection.id } }
         return newCollection
     }
 
@@ -1323,17 +1619,19 @@ class MediaRepository(private val context: Context) {
     }
 
     fun mergeCollections(sourceId: String, targetId: String) {
+        if (sourceId == targetId) return
         try {
             collectionDao.mergeCollections(sourceId, targetId)
         } catch (_: Exception) {}
 
         _items.value = _items.value.map { item ->
             if (sourceId in item.collectionIds) {
-                item.copy(collectionIds = (item.collectionIds - sourceId) + targetId)
+                item.copy(collectionIds = (item.collectionIds - sourceId + targetId).distinct())
             } else item
         }
-        _collections.value = _collections.value.filterNot { it.id == sourceId }
+        _collections.update { list -> list.filterNot { it.id == sourceId } }
         recalculateCollectionCounts()
+        checkAndClearNewCollectionBadge(targetId)
     }
 
     fun updateItemTags(id: Long, tags: List<String>) {
@@ -1570,6 +1868,7 @@ class MediaRepository(private val context: Context) {
                 } else it
             }
             recalculateCategoryCounts()
+            checkAndClearNewCategoryBadge(newCategoryId)
         }
         return count
     }
@@ -1587,6 +1886,7 @@ class MediaRepository(private val context: Context) {
 
         if (candidates.isEmpty()) return 0
         var reEvaluated = 0
+        val affectedCategoryIds = mutableSetOf<String>()
 
         for (item in candidates) {
             val analysis = analysisDao.getAnalysisResult(item.id) ?: continue
@@ -1604,6 +1904,7 @@ class MediaRepository(private val context: Context) {
                         confidence = ((item.confidence ?: 0.5f) + bestBoosted.value).coerceAtMost(0.95f),
                         provenance = CategoryProvenance.LEARNED_ASSOCIATION
                     )
+                    affectedCategoryIds.add(matchingCat.id)
                     reEvaluated++
                 }
             }
@@ -1612,6 +1913,7 @@ class MediaRepository(private val context: Context) {
         if (reEvaluated > 0) {
             reloadItemsAndRecycleBin()
             recalculateCategoryCounts()
+            affectedCategoryIds.forEach { checkAndClearNewCategoryBadge(it) }
         }
         return reEvaluated
     }
@@ -1631,7 +1933,8 @@ class MediaRepository(private val context: Context) {
         onlyFavorites: Boolean = false,
         startDate: Long? = null,
         endDate: Long? = null,
-        sortOrder: SortOrder = SortOrder.RELEVANCE
+        sortOrder: SortOrder = SortOrder.RELEVANCE,
+        onProgress: (Int) -> Unit = {}
     ): List<SearchMatch> {
         return try {
             smartSearchEngine.search(
@@ -1649,9 +1952,11 @@ class MediaRepository(private val context: Context) {
                     topicEnabled = topicEnabled
                 ),
                 sortOrder = sortOrder,
-                existingCategories = _categories.value
+                existingCategories = _categories.value,
+                onProgress = onProgress
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.e("MediaRepository", "searchImageMatches failed for '$query'", e)
             emptyList()
         }
     }
@@ -1690,13 +1995,33 @@ class MediaRepository(private val context: Context) {
         if (matches.isNotEmpty()) return matches.map { it.image }
 
         // Fallback in case SQLite is unavailable
-        val q = query.lowercase(Locale.ROOT)
+        val q = query.trim().lowercase(Locale.ROOT)
+        if (q.isBlank()) return emptyList()
+        val catNamesById = _categories.value.filterNot { it.isHidden }.associate { it.id to it.name.lowercase(Locale.ROOT) }
+        val qTokens = q.split(Regex("\\s+")).filter { it.isNotBlank() }
         return _items.value.filter { item ->
-            !item.isRecycled && (
-                item.filename.lowercase().contains(q) ||
-                (ocrEnabled && item.ocrText?.lowercase()?.contains(q) == true) ||
-                (topicEnabled && item.topic?.lowercase()?.contains(q) == true)
-            )
+            if (item.isRecycled || item.isHidden) return@filter false
+            val categoryNames = (listOfNotNull(item.categoryId) + item.additionalCategoryIds).mapNotNull { catNamesById[it] }
+            val combined = buildString {
+                append(item.filename.lowercase(Locale.ROOT)).append(' ')
+                categoryNames.forEach { append(it).append(' ') }
+                item.tags.forEach { append(it.lowercase(Locale.ROOT)).append(' ') }
+                if (ocrEnabled) item.ocrText?.lowercase(Locale.ROOT)?.let { append(it).append(' ') }
+                if (topicEnabled) {
+                    item.topic?.lowercase(Locale.ROOT)?.let { append(it).append(' ') }
+                    item.subtopic?.lowercase(Locale.ROOT)?.let { append(it).append(' ') }
+                    item.aiTitle?.lowercase(Locale.ROOT)?.let { append(it).append(' ') }
+                    item.aiDescription?.lowercase(Locale.ROOT)?.let { append(it).append(' ') }
+                    item.explanation?.lowercase(Locale.ROOT)?.let { append(it).append(' ') }
+                    item.relatedConcepts.forEach { append(it.lowercase(Locale.ROOT)).append(' ') }
+                }
+            }
+            qTokens.all { tok ->
+                combined.contains(tok) ||
+                    com.example.photo.engine.intelligence.ConceptTaxonomy.getQuerySynonymExpansions(tok).any { syn ->
+                        combined.contains(syn)
+                    }
+            }
         }
     }
 
@@ -1838,6 +2163,8 @@ class MediaRepository(private val context: Context) {
                     put("iconName", cat.iconName)
                     put("colorHex", cat.colorHex)
                     put("isHidden", cat.isHidden)
+                    put("isNew", cat.isNew)
+                    put("createdAt", cat.createdAt)
                 })
             }
             put("categories", catArray)
@@ -1848,6 +2175,8 @@ class MediaRepository(private val context: Context) {
                     put("id", col.id)
                     put("name", col.name)
                     put("description", col.description)
+                    put("isNew", col.isNew)
+                    put("createdAt", col.createdAt)
                 })
             }
             put("collections", colArray)
@@ -1904,7 +2233,9 @@ class MediaRepository(private val context: Context) {
                         name = c.getString("name"),
                         iconName = c.optString("iconName", "folder"),
                         colorHex = if (c.has("colorHex") && !c.isNull("colorHex")) c.getString("colorHex") else null,
-                        isHidden = c.optBoolean("isHidden", false)
+                        isHidden = c.optBoolean("isHidden", false),
+                        createdAt = c.optLong("createdAt", System.currentTimeMillis()),
+                        isNew = c.optBoolean("isNew", false)
                     )
                     restoredCats.add(cat)
                     try {
@@ -1924,7 +2255,9 @@ class MediaRepository(private val context: Context) {
                         id = colObj.getString("id"),
                         name = colObj.getString("name"),
                         description = colObj.optString("description", ""),
-                        isAuto = false
+                        isAuto = false,
+                        createdAt = colObj.optLong("createdAt", System.currentTimeMillis()),
+                        isNew = colObj.optBoolean("isNew", false)
                     )
                     restoredCols.add(col)
                     try {
@@ -1969,6 +2302,7 @@ class MediaRepository(private val context: Context) {
 
             recalculateCategoryCounts()
             recalculateCollectionCounts()
+            checkAndClearEligibleNewBadges()
             true
         } catch (_: Exception) {
             false
@@ -2016,37 +2350,127 @@ class MediaRepository(private val context: Context) {
         }
     }
 
+    private val badgeScope = CoroutineScope(Dispatchers.IO)
+
+    private fun isOnMainThread(): Boolean {
+        return try {
+            val mainLooper = android.os.Looper.getMainLooper()
+            mainLooper != null && android.os.Looper.myLooper() == mainLooper
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * One-way latch check for categories: permanently clears `isNew` once the folder
+     * reaches [NEW_BADGE_DISMISS_THRESHOLD] non-hidden, non-recycled images.
+     */
+    fun checkAndClearNewCategoryBadge(categoryId: String) {
+        val cached = _categories.value.find { it.id == categoryId }
+            ?: _hiddenCategories.value.find { it.id == categoryId }
+        if (cached != null && !cached.isNew) return
+
+        val runCheck: () -> Unit = {
+            try {
+                if (categoryDao.isCategoryNew(categoryId)) {
+                    val updatedItemCount = categoryDao.getNonHiddenImageCountForCategory(categoryId)
+                    if (updatedItemCount >= NEW_BADGE_DISMISS_THRESHOLD) {
+                        categoryDao.clearNewBadge(categoryId)
+                        _categories.update { list ->
+                            list.map { if (it.id == categoryId) it.copy(isNew = false) else it }
+                        }
+                        _hiddenCategories.update { list ->
+                            list.map { if (it.id == categoryId) it.copy(isNew = false) else it }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (isOnMainThread()) {
+            badgeScope.launch { runCheck() }
+        } else {
+            runCheck()
+        }
+    }
+
+    /**
+     * One-way latch check for collections: permanently clears `isNew` once the collection
+     * reaches [NEW_BADGE_DISMISS_THRESHOLD] non-hidden, non-recycled images.
+     */
+    fun checkAndClearNewCollectionBadge(collectionId: String) {
+        val cached = _collections.value.find { it.id == collectionId }
+            ?: _hiddenCollections.value.find { it.id == collectionId }
+        if (cached != null && !cached.isNew) return
+
+        val runCheck: () -> Unit = {
+            try {
+                if (collectionDao.isCollectionNew(collectionId)) {
+                    val updatedItemCount = collectionDao.getNonHiddenImageCountForCollection(collectionId)
+                    if (updatedItemCount >= NEW_BADGE_DISMISS_THRESHOLD) {
+                        collectionDao.clearNewBadge(collectionId)
+                        _collections.update { list ->
+                            list.map { if (it.id == collectionId) it.copy(isNew = false) else it }
+                        }
+                        _hiddenCollections.update { list ->
+                            list.map { if (it.id == collectionId) it.copy(isNew = false) else it }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (isOnMainThread()) {
+            badgeScope.launch { runCheck() }
+        } else {
+            runCheck()
+        }
+    }
+
+    private fun checkAndClearEligibleNewBadges() {
+        _categories.value.filter { it.isNew }.forEach { checkAndClearNewCategoryBadge(it.id) }
+        _collections.value.filter { it.isNew }.forEach { checkAndClearNewCollectionBadge(it.id) }
+    }
+
     private fun recalculateCategoryCounts() {
         val currentItems = _items.value.filterNot { it.isRecycled || it.isHidden }
-        _categories.value = _categories.value.map { cat ->
-            val count = currentItems.count { it.categoryId == cat.id || cat.id in it.additionalCategoryIds }
-            cat.copy(imageCount = count)
+        _categories.update { list ->
+            list.map { cat ->
+                val count = currentItems.count { it.categoryId == cat.id || cat.id in it.additionalCategoryIds }
+                cat.copy(imageCount = count)
+            }
         }
         val allHiddenItems = _hiddenItems.value
-        _hiddenCategories.value = _hiddenCategories.value.map { cat ->
-            val count = allHiddenItems.count { it.categoryId == cat.id || cat.id in it.additionalCategoryIds }
-            cat.copy(imageCount = count)
+        _hiddenCategories.update { list ->
+            list.map { cat ->
+                val count = allHiddenItems.count { it.categoryId == cat.id || cat.id in it.additionalCategoryIds }
+                cat.copy(imageCount = count)
+            }
         }
     }
 
     private fun recalculateCollectionCounts() {
         val currentItems = _items.value.filterNot { it.isRecycled || it.isHidden }
-        _collections.value = _collections.value.map { col ->
-            val count = when {
-                col.isFavoriteCollection -> currentItems.count { it.isFavorite }
-                col.isTaggedCollection || col.id == "col_tagged" -> currentItems.count { it.tags.isNotEmpty() }
-                else -> currentItems.count { col.id in it.collectionIds }
+        _collections.update { list ->
+            list.map { col ->
+                val count = when {
+                    col.isFavoriteCollection -> currentItems.count { it.isFavorite }
+                    col.isTaggedCollection || col.id == "col_tagged" -> currentItems.count { it.tags.isNotEmpty() }
+                    else -> currentItems.count { col.id in it.collectionIds }
+                }
+                col.copy(imageCount = count)
             }
-            col.copy(imageCount = count)
         }
         val allHiddenItems = _hiddenItems.value
-        _hiddenCollections.value = _hiddenCollections.value.map { col ->
-            val count = when {
-                col.isFavoriteCollection -> allHiddenItems.count { it.isFavorite }
-                col.isTaggedCollection || col.id == "col_tagged" -> allHiddenItems.count { it.tags.isNotEmpty() }
-                else -> allHiddenItems.count { col.id in it.collectionIds }
+        _hiddenCollections.update { list ->
+            list.map { col ->
+                val count = when {
+                    col.isFavoriteCollection -> allHiddenItems.count { it.isFavorite }
+                    col.isTaggedCollection || col.id == "col_tagged" -> allHiddenItems.count { it.tags.isNotEmpty() }
+                    else -> allHiddenItems.count { col.id in it.collectionIds }
+                }
+                col.copy(imageCount = count)
             }
-            col.copy(imageCount = count)
         }
     }
 }

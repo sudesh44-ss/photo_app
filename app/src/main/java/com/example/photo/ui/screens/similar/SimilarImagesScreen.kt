@@ -66,6 +66,7 @@ fun SimilarImagesScreen(
     allSimilarResults: List<SimilarImageResult>,
     onBackClick: () -> Unit,
     onScreenshotClick: (ScreenshotItem) -> Unit,
+    onScreenshotWithContextClick: ((ScreenshotItem, List<ScreenshotItem>) -> Unit)? = null,
     columns: Int = 3,
     modifier: Modifier = Modifier
 ) {
@@ -155,9 +156,15 @@ fun SimilarImagesScreen(
                                 )
                             )
                         }
+
+
+
                     }
                 }
             }
+
+
+
         }
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -220,7 +227,13 @@ fun SimilarImagesScreen(
                 items(filteredResults, key = { it.image.id }) { result ->
                     SimilarResultGridItem(
                         result = result,
-                        onClick = { onScreenshotClick(result.image) },
+                        onClick = {
+                            if (onScreenshotWithContextClick != null) {
+                                onScreenshotWithContextClick(result.image, filteredResults.map { it.image })
+                            } else {
+                                onScreenshotClick(result.image)
+                            }
+                        },
                         cornerRadius = radius
                     )
                 }

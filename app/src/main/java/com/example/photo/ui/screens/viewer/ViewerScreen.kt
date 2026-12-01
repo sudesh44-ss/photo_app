@@ -12,9 +12,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -30,6 +35,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,10 +74,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -118,6 +127,7 @@ import java.util.Locale
 fun ViewerScreen(
     item: ScreenshotItem?,
     items: List<ScreenshotItem> = emptyList(),
+    initialIndex: Int = 0,
     categories: List<CategoryItem>,
     collections: List<CollectionItem>,
     allExistingTags: List<String> = emptyList(),
@@ -161,20 +171,41 @@ fun ViewerScreen(
 
     val context = LocalContext.current
 
-    val fullResModel = remember(item.id, item.vaultFilePath, item.uri) {
-        item.vaultFilePath?.let { File(it) } ?: item.uri
+    val pagerItems = remember(items, item.id) {
+        if (items.any { it.id == item.id }) items else listOf(item)
     }
-    val viewerImageRequest = remember(fullResModel) {
-        ImageRequest.Builder(context)
-            .data(fullResModel)
-            .crossfade(150)
-            .build()
+    val resolvedInitialIndex = remember(pagerItems, item.id, initialIndex) {
+        val byId = pagerItems.indexOfFirst { it.id == item.id }
+        if (byId >= 0) byId else initialIndex.coerceIn(0, (pagerItems.size - 1).coerceAtLeast(0))
+    }
+    val pagerState = rememberPagerState(initialPage = resolvedInitialIndex) { pagerItems.size }
+
+    LaunchedEffect(item.id) {
+        val targetIdx = pagerItems.indexOfFirst { it.id == item.id }
+        if (targetIdx >= 0 && pagerState.currentPage != targetIdx) {
+            pagerState.scrollToPage(targetIdx)
+        }
     }
 
-    // Zoom & Pan state
+    val currentImage = pagerItems.getOrElse(pagerState.currentPage) { item }
+
+    // Zoom, Pan & Scroll state
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var isFullScreen by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+
+    LaunchedEffect(currentImage.id) {
+        scale = 1f
+        offset = Offset.Zero
+        scrollState.scrollTo(0)
+    }
+
+    // Collapsible metadata panel states: always collapsed by default and reset per image ID
+    var isInsightsExpanded by remember(currentImage.id) { mutableStateOf(false) }
+    var isOcrExpanded by remember(currentImage.id) { mutableStateOf(false) }
+    var isFileInfoExpanded by remember(currentImage.id) { mutableStateOf(false) }
+    var isAdvancedExpanded by remember(currentImage.id) { mutableStateOf(false) }
 
     // Dialog States
     var showMenu by remember { mutableStateOf(false) }
@@ -184,7 +215,7 @@ fun ViewerScreen(
     var showTagsDialog by remember { mutableStateOf(false) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
 
-    val hasOpenOverlay = scale > 1.05f || isFullScreen || showMenu || showDeleteConfirm ||
+    val hasOpenOverlay = scale > 1.01f || isFullScreen || showMenu || showDeleteConfirm ||
         showCategoryDialog || showCollectionDialog || showTagsDialog || showFeedbackDialog
 
     BackHandler(enabled = hasOpenOverlay) {
@@ -195,7 +226,7 @@ fun ViewerScreen(
             showTagsDialog -> showTagsDialog = false
             showFeedbackDialog -> showFeedbackDialog = false
             showMenu -> showMenu = false
-            scale > 1.05f -> {
+            scale > 1.01f -> {
                 scale = 1f
                 offset = Offset.Zero
             }
@@ -203,9 +234,9 @@ fun ViewerScreen(
         }
     }
 
-    val formattedDate = remember(item.dateAdded) {
+    val formattedDate = remember(currentImage.dateAdded) {
         val sdf = SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault())
-        sdf.format(Date(item.dateAdded))
+        sdf.format(Date(currentImage.dateAdded))
     }
 
     Box(
@@ -214,12 +245,20 @@ fun ViewerScreen(
             .background(colors.background)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top App Bar
+            // Top App Bar with subtle scrim gradient for crisp contrast
             if (!isFullScreen) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = colors.background,
-                    contentColor = colors.textPrimary
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    colors.background,
+                                    colors.background.copy(alpha = 0.94f),
+                                    colors.background.copy(alpha = 0.86f)
+                                )
+                            )
+                        )
                 ) {
                     Row(
                         modifier = Modifier
@@ -245,7 +284,7 @@ fun ViewerScreen(
                                 .padding(horizontal = 8.dp)
                         ) {
                             Text(
-                                text = item.filename,
+                                text = currentImage.filename,
                                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.textPrimary,
@@ -262,7 +301,7 @@ fun ViewerScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (onFindSimilar != null) {
                                 AppTooltipIconButton(
-                                    onClick = { onFindSimilar(item.id) },
+                                    onClick = { onFindSimilar(currentImage.id) },
                                     tooltipText = "Find Similar Images"
                                 ) {
                                     Icon(
@@ -334,7 +373,7 @@ fun ViewerScreen(
                                         ),
                                         onClick = {
                                             showMenu = false
-                                            onFindSimilar(item.id)
+                                            onFindSimilar(currentImage.id)
                                         }
                                     )
                                     HorizontalDivider(color = colors.borderSubtle)
@@ -348,7 +387,7 @@ fun ViewerScreen(
                                     ),
                                     onClick = {
                                         showMenu = false
-                                        ShareHelper.shareImages(context, listOf(item))
+                                        ShareHelper.shareImages(context, listOf(currentImage))
                                     }
                                 )
                                 DropdownMenuItem(
@@ -388,11 +427,11 @@ fun ViewerScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(if (item.isHidden) "Unhide Photo" else "Hide Photo", color = colors.textPrimary) },
+                                    text = { Text(if (currentImage.isHidden) "Unhide Photo" else "Hide Photo", color = colors.textPrimary) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = if (item.isHidden) AppIcons.Visibility else AppIcons.VisibilityOff,
-                                            contentDescription = if (item.isHidden) "Unhide Photo" else "Hide Photo",
+                                            imageVector = if (currentImage.isHidden) AppIcons.Visibility else AppIcons.VisibilityOff,
+                                            contentDescription = if (currentImage.isHidden) "Unhide Photo" else "Hide Photo",
                                             tint = colors.textPrimary,
                                             modifier = Modifier.size(20.dp)
                                         )
@@ -403,8 +442,8 @@ fun ViewerScreen(
                                     ),
                                     onClick = {
                                         showMenu = false
-                                        if (item.isHidden) {
-                                            onToggleHide?.invoke(item.id, false)
+                                        if (currentImage.isHidden) {
+                                            onToggleHide?.invoke(currentImage.id, false)
                                             scope.launch {
                                                 val result = snackbarHostState.showSnackbar(
                                                     message = "Photo restored from Hidden Photos",
@@ -412,20 +451,20 @@ fun ViewerScreen(
                                                     duration = SnackbarDuration.Short
                                                 )
                                                 if (result == SnackbarResult.ActionPerformed) {
-                                                    onToggleHide?.invoke(item.id, true)
+                                                    onToggleHide?.invoke(currentImage.id, true)
                                                 }
                                             }
                                         } else {
-                                            val currentIndex = items.indexOfFirst { it.id == item.id }
-                                            val nextItem = if (currentIndex != -1 && currentIndex + 1 < items.size) {
-                                                items[currentIndex + 1]
+                                            val currentIndex = pagerItems.indexOfFirst { it.id == currentImage.id }
+                                            val nextItem = if (currentIndex != -1 && currentIndex + 1 < pagerItems.size) {
+                                                pagerItems[currentIndex + 1]
                                             } else if (currentIndex > 0) {
-                                                items[currentIndex - 1]
+                                                pagerItems[currentIndex - 1]
                                             } else {
                                                 null
                                             }
 
-                                            onToggleHide?.invoke(item.id, true)
+                                            onToggleHide?.invoke(currentImage.id, true)
 
                                             if (nextItem != null && onNavigateToItem != null) {
                                                 onNavigateToItem(nextItem.id)
@@ -436,8 +475,8 @@ fun ViewerScreen(
                                                         duration = SnackbarDuration.Short
                                                     )
                                                     if (result == SnackbarResult.ActionPerformed) {
-                                                        onToggleHide?.invoke(item.id, false)
-                                                        onNavigateToItem(item.id)
+                                                        onToggleHide?.invoke(currentImage.id, false)
+                                                        onNavigateToItem(currentImage.id)
                                                     }
                                                 }
                                             } else {
@@ -465,510 +504,589 @@ fun ViewerScreen(
                 }
             }
 
-            // Scrollable Content
-            Column(
+            // Immersive First Viewport + Below-the-Fold Scrollable Metadata Panels
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
-                // Image Canvas with Zoom/Pan
-                Box(
+                val viewportHeight = maxHeight
+
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (isFullScreen) 600.dp else 360.dp)
-                        .background(Color.Black)
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 5f)
-                                offset = if (scale > 1f) {
-                                    Offset(offset.x + pan.x, offset.y + pan.y)
-                                } else {
-                                    Offset.Zero
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
                 ) {
-                    AsyncImage(
-                        model = viewerImageRequest,
-                        imageLoader = AppImageLoader.get(context),
-                        contentDescription = item.filename,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offset.x,
-                                translationY = offset.y
-                            )
-                    )
-
-                    if (scale > 1f) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(AppSpacing.md)
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(colors.cardFill)
-                                .border(1.dp, colors.border, CircleShape)
-                                .clickable {
-                                    scale = 1f
-                                    offset = Offset.Zero
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Check,
-                                contentDescription = "Reset Zoom",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    } else if (!isFullScreen) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(AppSpacing.md)
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(colors.cardFill)
-                                .border(1.dp, colors.border, CircleShape)
-                                .clickable { isFullScreen = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.BigImage,
-                                contentDescription = "Expand Full Screen Preview",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    if (isFullScreen) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .statusBarsPadding()
-                                .padding(AppSpacing.md)
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xD90A0A0A))
-                                .border(1.dp, colors.border, CircleShape)
-                                .clickable { isFullScreen = false },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.ArrowBack,
-                                contentDescription = "Exit Full Screen",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (!isFullScreen) {
-                    // Quick Action Row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceAround,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Favorite
-                        AppTooltipIconButton(
-                            onClick = { onToggleFavorite(item.id) },
-                            tooltipText = if (item.isFavorite) "Remove from Favorites" else "Add to Favorites"
-                        ) {
-                            GlassIconRing(
-                                icon = AppIcons.Star,
-                                iconSize = 20.dp,
-                                tint = if (item.isFavorite) Color(0xFFEF4444) else colors.textPrimary
-                            )
-                        }
-
-                        // Collection
-                        AppTooltipIconButton(
-                            onClick = { showCollectionDialog = true },
-                            tooltipText = "Collections (Add or Move)"
-                        ) {
-                            GlassIconRing(
-                                icon = AppIcons.Collections,
-                                iconSize = 20.dp,
-                                tint = colors.textPrimary
-                            )
-                        }
-
-                        // Tags
-                        AppTooltipIconButton(
-                            onClick = { showTagsDialog = true },
-                            tooltipText = "Manage Tags"
-                        ) {
-                            GlassIconRing(
-                                icon = AppIcons.Tag,
-                                iconSize = 20.dp,
-                                tint = colors.textPrimary
-                            )
-                        }
-
-                        // Share
-                        AppTooltipIconButton(
-                            onClick = { ShareHelper.shareImages(context, listOf(item)) },
-                            tooltipText = "Share Screenshot"
-                        ) {
-                            GlassIconRing(
-                                icon = AppIcons.Share,
-                                iconSize = 20.dp,
-                                tint = colors.textPrimary
-                            )
-                        }
-
-                        // Feedback / Improve Analysis
-                        AppTooltipIconButton(
-                            onClick = { showFeedbackDialog = true },
-                            tooltipText = "Improve Analysis"
-                        ) {
-                            GlassIconRing(
-                                icon = AppIcons.ImproveAnalysis,
-                                iconSize = 20.dp,
-                                tint = colors.textPrimary
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(
-                        color = colors.borderSubtle,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-
+                    // Full-Screen Hero Viewport (Image Canvas + Docked Bottom Action Bar)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(AppSpacing.cardGap)
+                            .height(viewportHeight)
                     ) {
-                        // Intelligence Section
-                        if (item.aiTitle != null || item.aiDescription != null || item.topic != null) {
-                            ExpandableSection(
-                                title = "Intelligence & Insights",
-                                icon = AppIcons.IntelligenceClassification,
-                                initialExpanded = true
-                            ) {
-                                // Confidence & Provenance Badges
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val confLevel = item.confidenceLevel ?: "MEDIUM"
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = colors.surfaceElevated,
-                                        border = BorderStroke(1.dp, colors.border)
-                                    ) {
-                                        Text(
-                                            text = confLevel.replace("_", " "),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.textPrimary,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-
-                                    val prov = item.categoryProvenance ?: "AI_GENERATED"
-                                    val displayProv = when (prov) {
-                                        "USER_CONFIRMED" -> "User Confirmed"
-                                        "USER_CORRECTED" -> "User Corrected"
-                                        "USER_ASSIGNED" -> "User Assigned"
-                                        "LEARNED_ASSOCIATION" -> "Learned Association"
-                                        "AUTOMATIC_DISCOVERY" -> "Auto Discovered"
-                                        else -> "AI Generated"
-                                    }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = colors.surfaceElevated,
-                                        border = BorderStroke(1.dp, colors.border)
-                                    ) {
-                                        Text(
-                                            text = displayProv,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.textSecondary,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
+                        // Image Area with Horizontal Pager, Pinch-to-Zoom, Double-Tap Zoom & Pan
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .background(Color.Black),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            HorizontalPager(
+                                state = pagerState,
+                                userScrollEnabled = scale <= 1.01f,
+                                key = { page -> pagerItems[page].id },
+                                modifier = Modifier.fillMaxSize()
+                            ) { page ->
+                                val pageItem = pagerItems[page]
+                                val pageModel = remember(pageItem.id, pageItem.vaultFilePath, pageItem.uri) {
+                                    pageItem.vaultFilePath?.let { File(it) } ?: pageItem.uri
                                 }
+                                val pageRequest = remember(pageModel) {
+                                    ImageRequest.Builder(context)
+                                        .data(pageModel)
+                                        .crossfade(150)
+                                        .build()
+                                }
+                                val isCurrentPage = page == pagerState.currentPage
+                                val pageScale = if (isCurrentPage) scale else 1f
+                                val pageOffset = if (isCurrentPage) offset else Offset.Zero
 
-                                val currentCatName = categories.find { it.id == item.categoryId }?.name ?: item.categoryId
-                                if (currentCatName != null) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column {
-                                            Text(
-                                                text = "Category: $currentCatName",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = colors.textPrimary
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .pointerInput(pageItem.id) {
+                                            detectTapGestures(
+                                                onDoubleTap = {
+                                                    if (scale > 1.01f) {
+                                                        scale = 1f
+                                                        offset = Offset.Zero
+                                                    } else {
+                                                        scale = 2.5f
+                                                    }
+                                                }
                                             )
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            val isUserConfirmed = item.categoryProvenance in setOf("USER_CONFIRMED", "USER_CORRECTED", "USER_ASSIGNED")
-                                            if (!isUserConfirmed) {
+                                        .pointerInput(pageItem.id) {
+                                            awaitEachGesture {
+                                                awaitFirstDown(requireUnconsumed = false)
+                                                do {
+                                                    val event = awaitPointerEvent()
+                                                    val pointerCount = event.changes.count { it.pressed }
+                                                    if (pointerCount >= 2 || scale > 1.01f) {
+                                                        val zoomChange = event.calculateZoom()
+                                                        val panChange = event.calculatePan()
+                                                        if (zoomChange != 1f || panChange != Offset.Zero) {
+                                                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                                                            scale = newScale
+                                                            offset = if (newScale > 1.01f) {
+                                                                Offset(offset.x + panChange.x, offset.y + panChange.y)
+                                                            } else {
+                                                                Offset.Zero
+                                                            }
+                                                            event.changes.forEach { change ->
+                                                                if (change.positionChanged()) {
+                                                                    change.consume()
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                } while (event.changes.any { it.pressed })
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AsyncImage(
+                                        model = pageRequest,
+                                        imageLoader = AppImageLoader.get(context),
+                                        contentDescription = pageItem.filename,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer(
+                                                scaleX = pageScale,
+                                                scaleY = pageScale,
+                                                translationX = pageOffset.x,
+                                                translationY = pageOffset.y
+                                            )
+                                    )
+                                }
+                            }
+
+                            if (scale > 1.01f) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(12.dp)
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x99141416))
+                                        .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                                        .clickable {
+                                            scale = 1f
+                                            offset = Offset.Zero
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Check,
+                                        contentDescription = "Reset Zoom",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else if (!isFullScreen) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(12.dp)
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x99141416))
+                                        .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                                        .clickable { isFullScreen = true },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.BigImage,
+                                        contentDescription = "Expand Full Screen Preview",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            if (isFullScreen) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .statusBarsPadding()
+                                        .padding(AppSpacing.md)
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xD90A0A0A))
+                                        .border(1.dp, colors.border, CircleShape)
+                                        .clickable { isFullScreen = false },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.ArrowBack,
+                                        contentDescription = "Exit Full Screen",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!isFullScreen) {
+                            // Bottom 5 Circular Quick Action Icons Docked to Initial Viewport Bottom
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.background)
+                                    .navigationBarsPadding()
+                                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceAround,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Favorite
+                                AppTooltipIconButton(
+                                    onClick = { onToggleFavorite(currentImage.id) },
+                                    tooltipText = if (currentImage.isFavorite) "Remove from Favorites" else "Add to Favorites"
+                                ) {
+                                    GlassIconRing(
+                                        icon = AppIcons.Star,
+                                        iconSize = 20.dp,
+                                        tint = if (currentImage.isFavorite) Color(0xFFEF4444) else colors.textPrimary
+                                    )
+                                }
+
+                                // Collection
+                                AppTooltipIconButton(
+                                    onClick = { showCollectionDialog = true },
+                                    tooltipText = "Collections (Add or Move)"
+                                ) {
+                                    GlassIconRing(
+                                        icon = AppIcons.Collections,
+                                        iconSize = 20.dp,
+                                        tint = colors.textPrimary
+                                    )
+                                }
+
+                                // Tags
+                                AppTooltipIconButton(
+                                    onClick = { showTagsDialog = true },
+                                    tooltipText = "Manage Tags"
+                                ) {
+                                    GlassIconRing(
+                                        icon = AppIcons.Tag,
+                                        iconSize = 20.dp,
+                                        tint = colors.textPrimary
+                                    )
+                                }
+
+                                // Share
+                                AppTooltipIconButton(
+                                    onClick = { ShareHelper.shareImages(context, listOf(currentImage)) },
+                                    tooltipText = "Share Screenshot"
+                                ) {
+                                    GlassIconRing(
+                                        icon = AppIcons.Share,
+                                        iconSize = 20.dp,
+                                        tint = colors.textPrimary
+                                    )
+                                }
+
+                                // Feedback / Improve Analysis
+                                AppTooltipIconButton(
+                                    onClick = { showFeedbackDialog = true },
+                                    tooltipText = "Improve Analysis"
+                                ) {
+                                    GlassIconRing(
+                                        icon = AppIcons.ImproveAnalysis,
+                                        iconSize = 20.dp,
+                                        tint = colors.textPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Below-the-Fold Collapsible Information Panels (Scroll/Slide Down to Reveal)
+                    if (!isFullScreen) {
+                        HorizontalDivider(
+                            color = colors.borderSubtle,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.cardGap)
+                        ) {
+                            // Intelligence Section
+                            if (currentImage.aiTitle != null || currentImage.aiDescription != null || currentImage.topic != null) {
+                                ExpandableSection(
+                                    title = "Intelligence & Insights",
+                                    icon = AppIcons.IntelligenceClassification,
+                                    expanded = isInsightsExpanded,
+                                    onExpandedChange = { isInsightsExpanded = it }
+                                ) {
+                                    // Confidence & Provenance Badges
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val confLevel = currentImage.confidenceLevel ?: "MEDIUM"
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = colors.surfaceElevated,
+                                            border = BorderStroke(1.dp, colors.border)
+                                        ) {
+                                            Text(
+                                                text = confLevel.replace("_", " "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.textPrimary,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+
+                                        val prov = currentImage.categoryProvenance ?: "AI_GENERATED"
+                                        val displayProv = when (prov) {
+                                            "USER_CONFIRMED" -> "User Confirmed"
+                                            "USER_CORRECTED" -> "User Corrected"
+                                            "USER_ASSIGNED" -> "User Assigned"
+                                            "LEARNED_ASSOCIATION" -> "Learned Association"
+                                            "AUTOMATIC_DISCOVERY" -> "Auto Discovered"
+                                            else -> "AI Generated"
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = colors.surfaceElevated,
+                                            border = BorderStroke(1.dp, colors.border)
+                                        ) {
+                                            Text(
+                                                text = displayProv,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.textSecondary,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+
+                                    val currentCatName = categories.find { it.id == currentImage.categoryId }?.name ?: currentImage.categoryId
+                                    if (currentCatName != null) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column {
+                                                Text(
+                                                    text = "Category: $currentCatName",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.textPrimary
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                val isUserConfirmed = currentImage.categoryProvenance in setOf("USER_CONFIRMED", "USER_CORRECTED", "USER_ASSIGNED")
+                                                if (!isUserConfirmed) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = colors.surfaceElevated,
+                                                        border = BorderStroke(1.dp, colors.border),
+                                                        modifier = Modifier.clickable { onConfirmCategory(currentImage.id) }
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = AppIcons.Check,
+                                                                contentDescription = "Confirm",
+                                                                modifier = Modifier.size(12.dp),
+                                                                tint = colors.textPrimary
+                                                            )
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text(
+                                                                text = "Confirm",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = colors.textPrimary
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                                 Surface(
                                                     shape = CircleShape,
                                                     color = colors.surfaceElevated,
                                                     border = BorderStroke(1.dp, colors.border),
-                                                    modifier = Modifier.clickable { onConfirmCategory(item.id) }
+                                                    modifier = Modifier.clickable { showCategoryDialog = true }
                                                 ) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                                     ) {
                                                         Icon(
-                                                            imageVector = AppIcons.Check,
-                                                            contentDescription = "Confirm",
+                                                            imageVector = AppIcons.Change,
+                                                            contentDescription = "Change",
                                                             modifier = Modifier.size(12.dp),
                                                             tint = colors.textPrimary
                                                         )
                                                         Spacer(modifier = Modifier.width(4.dp))
                                                         Text(
-                                                            text = "Confirm",
+                                                            text = "Change",
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = colors.textPrimary
                                                         )
                                                     }
                                                 }
                                             }
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = colors.surfaceElevated,
-                                                border = BorderStroke(1.dp, colors.border),
-                                                modifier = Modifier.clickable { showCategoryDialog = true }
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = AppIcons.Change,
-                                                        contentDescription = "Change",
-                                                        modifier = Modifier.size(12.dp),
-                                                        tint = colors.textPrimary
-                                                    )
-                                                    Spacer(modifier = Modifier.width(4.dp))
+                                        }
+                                    }
+
+                                    if (!currentImage.explanation.isNullOrBlank()) {
+                                        MetaRow(label = "Reasoning", value = currentImage.explanation)
+                                    }
+
+                                    if (currentImage.uncertaintyReasons.isNotEmpty()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = colors.innerSubCardSurface,
+                                            border = BorderStroke(1.dp, colors.border),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 4.dp)
+                                        ) {
+                                            Column(modifier = Modifier.padding(10.dp)) {
+                                                Text(
+                                                    text = "Uncertainty Indicators:",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = colors.textPrimary
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                currentImage.uncertaintyReasons.forEach { reason ->
                                                     Text(
-                                                        text = "Change",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = colors.textPrimary
+                                                        text = "• $reason",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = colors.textSecondary
                                                     )
                                                 }
                                             }
                                         }
                                     }
-                                }
 
-                                if (!item.explanation.isNullOrBlank()) {
-                                    MetaRow(label = "Reasoning", value = item.explanation)
-                                }
+                                    if (currentImage.aiTitle != null) {
+                                        Text(
+                                            text = currentImage.aiTitle,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                    }
 
-                                if (item.uncertaintyReasons.isNotEmpty()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = colors.innerSubCardSurface,
-                                        border = BorderStroke(1.dp, colors.border),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 4.dp)
-                                    ) {
-                                        Column(modifier = Modifier.padding(10.dp)) {
-                                            Text(
-                                                text = "Uncertainty Indicators:",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = colors.textPrimary
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            item.uncertaintyReasons.forEach { reason ->
-                                                Text(
-                                                    text = "• $reason",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = colors.textSecondary
-                                                )
+                                    if (currentImage.aiDescription != null) {
+                                        Text(
+                                            text = currentImage.aiDescription,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.textSecondary
+                                        )
+                                        Spacer(modifier = Modifier.height(AppSpacing.xs))
+                                    }
+
+                                    if (currentImage.topic != null) {
+                                        MetaRow(label = "Topic", value = currentImage.topic)
+                                    }
+                                    if (currentImage.subtopic != null) {
+                                        MetaRow(label = "Subtopic", value = currentImage.subtopic)
+                                    }
+                                    if (currentImage.contentType != null) {
+                                        MetaRow(label = "Content Type", value = currentImage.contentType)
+                                    }
+                                    if (currentImage.purpose != null) {
+                                        MetaRow(label = "Purpose", value = currentImage.purpose)
+                                    }
+                                    if (currentImage.sourcePlatform != null) {
+                                        MetaRow(label = "Source / Platform", value = currentImage.sourcePlatform)
+                                    }
+
+                                    if (currentImage.relatedConcepts.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Concepts",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.textSecondary
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(top = 4.dp)
+                                        ) {
+                                            currentImage.relatedConcepts.forEach { concept ->
+                                                GlassPill(text = concept, onClick = {})
                                             }
                                         }
                                     }
                                 }
+                            }
 
-                                if (item.aiTitle != null) {
-                                    Text(
-                                        text = item.aiTitle,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.textPrimary
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                }
-
-                                if (item.aiDescription != null) {
-                                    Text(
-                                        text = item.aiDescription,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.textSecondary
-                                    )
-                                    Spacer(modifier = Modifier.height(AppSpacing.xs))
-                                }
-
-                                if (item.topic != null) {
-                                    MetaRow(label = "Topic", value = item.topic)
-                                }
-                                if (item.subtopic != null) {
-                                    MetaRow(label = "Subtopic", value = item.subtopic)
-                                }
-                                if (item.contentType != null) {
-                                    MetaRow(label = "Content Type", value = item.contentType)
-                                }
-                                if (item.purpose != null) {
-                                    MetaRow(label = "Purpose", value = item.purpose)
-                                }
-                                if (item.sourcePlatform != null) {
-                                    MetaRow(label = "Source / Platform", value = item.sourcePlatform)
-                                }
-
-                                if (item.relatedConcepts.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "Concepts",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.textSecondary
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(top = 4.dp)
+                            // OCR Section
+                            ExpandableSection(
+                                title = "Extracted Text (OCR)",
+                                icon = AppIcons.Ocr,
+                                expanded = isOcrExpanded,
+                                onExpandedChange = { isOcrExpanded = it }
+                            ) {
+                                if (currentImage.ocrText != null && currentImage.ocrText.isNotBlank()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
                                     ) {
-                                        item.relatedConcepts.forEach { concept ->
-                                            GlassPill(text = concept, onClick = {})
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = colors.surfaceElevated,
+                                            border = BorderStroke(1.dp, colors.border),
+                                            modifier = Modifier.clickable {
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                val clip = ClipData.newPlainText("Screenshot OCR", currentImage.ocrText)
+                                                clipboard.setPrimaryClip(clip)
+                                                Toast.makeText(context, "Copied OCR text", Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = AppIcons.Copy,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(12.dp),
+                                                    tint = colors.textPrimary
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = "Copy All",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colors.textPrimary
+                                                )
+                                            }
                                         }
                                     }
-                                }
-                            }
-                        }
-
-                        // OCR Section
-                        ExpandableSection(
-                            title = "Extracted Text (OCR)",
-                            icon = AppIcons.Ocr,
-                            initialExpanded = item.ocrText != null
-                        ) {
-                            if (item.ocrText != null && item.ocrText.isNotBlank()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = colors.surfaceElevated,
-                                        border = BorderStroke(1.dp, colors.border),
-                                        modifier = Modifier.clickable {
-                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            val clip = ClipData.newPlainText("Screenshot OCR", item.ocrText)
-                                            clipboard.setPrimaryClip(clip)
-                                            Toast.makeText(context, "Copied OCR text", Toast.LENGTH_SHORT).show()
-                                        }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(colors.innerSubCardSurface, RoundedCornerShape(14.dp))
+                                            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+                                            .padding(12.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = AppIcons.Copy,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(12.dp),
-                                                tint = colors.textPrimary
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
+                                        SelectionContainer {
                                             Text(
-                                                text = "Copy All",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                text = currentImage.ocrText,
+                                                style = MaterialTheme.typography.bodySmall,
                                                 color = colors.textPrimary
                                             )
                                         }
                                     }
+                                } else {
+                                    Text(
+                                        text = "No OCR text extracted yet or text analysis pending.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary
+                                    )
                                 }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(colors.innerSubCardSurface, RoundedCornerShape(14.dp))
-                                        .border(1.dp, colors.border, RoundedCornerShape(14.dp))
-                                        .padding(12.dp)
-                                ) {
-                                    SelectionContainer {
-                                        Text(
-                                            text = item.ocrText,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.textPrimary
-                                        )
-                                    }
-                                }
-                            } else {
-                                Text(
-                                    text = "No OCR text extracted yet or text analysis pending.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textSecondary
+                            }
+
+                            // File & Image Information Section
+                            ExpandableSection(
+                                title = "File & Image Information",
+                                icon = AppIcons.AboutDiagnostics,
+                                expanded = isFileInfoExpanded,
+                                onExpandedChange = { isFileInfoExpanded = it }
+                            ) {
+                                MetaRow(label = "Filename", value = currentImage.filename)
+                                MetaRow(label = "Resolution", value = currentImage.resolutionString)
+                                MetaRow(label = "File Size", value = currentImage.formattedSize)
+                                MetaRow(label = "Date Added", value = formattedDate)
+                                MetaRow(label = "File Path", value = currentImage.filePath)
+                                MetaRow(label = "Type", value = if (currentImage.isScreenshot) "Screenshot" else "Standard Image")
+                            }
+
+                            // Advanced Analysis Section
+                            ExpandableSection(
+                                title = "Advanced Analysis",
+                                icon = AppIcons.AdvancedAnalysis,
+                                expanded = isAdvancedExpanded,
+                                onExpandedChange = { isAdvancedExpanded = it }
+                            ) {
+                                MetaRow(
+                                    label = "Classification Confidence",
+                                    value = currentImage.confidence?.let { String.format("%.1f%%", it * 100) } ?: "Not computed"
+                                )
+                                MetaRow(
+                                    label = "OCR Quality Score",
+                                    value = currentImage.ocrQuality?.let { String.format("%.1f%%", it * 100) } ?: "Not computed"
+                                )
+                                MetaRow(
+                                    label = "Analysis Engine Version",
+                                    value = currentImage.analysisVersion ?: "Local Pipeline 1.0"
+                                )
+                                MetaRow(
+                                    label = "Analysis Timestamp",
+                                    value = if (currentImage.analysisTimestamp != null) SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(currentImage.analysisTimestamp)) else "Pending"
                                 )
                             }
                         }
-
-                        // File & Image Information Section
-                        ExpandableSection(
-                            title = "File & Image Information",
-                            icon = AppIcons.AboutDiagnostics,
-                            initialExpanded = false
-                        ) {
-                            MetaRow(label = "Filename", value = item.filename)
-                            MetaRow(label = "Resolution", value = item.resolutionString)
-                            MetaRow(label = "File Size", value = item.formattedSize)
-                            MetaRow(label = "Date Added", value = formattedDate)
-                            MetaRow(label = "File Path", value = item.filePath)
-                            MetaRow(label = "Type", value = if (item.isScreenshot) "Screenshot" else "Standard Image")
-                        }
-
-                        // Advanced Analysis Section
-                        ExpandableSection(
-                            title = "Advanced Analysis",
-                            icon = AppIcons.AdvancedAnalysis,
-                            initialExpanded = false
-                        ) {
-                            MetaRow(
-                                label = "Classification Confidence",
-                                value = item.confidence?.let { String.format("%.1f%%", it * 100) } ?: "Not computed"
-                            )
-                            MetaRow(
-                                label = "OCR Quality Score",
-                                value = item.ocrQuality?.let { String.format("%.1f%%", it * 100) } ?: "Not computed"
-                            )
-                            MetaRow(
-                                label = "Analysis Engine Version",
-                                value = item.analysisVersion ?: "Local Pipeline 1.0"
-                            )
-                            MetaRow(
-                                label = "Analysis Timestamp",
-                                value = if (item.analysisTimestamp != null) SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(item.analysisTimestamp)) else "Pending"
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(AppSpacing.bottomScrollPadding))
                     }
                 }
             }
@@ -985,7 +1103,7 @@ fun ViewerScreen(
 
     // Assign Category Dialog
     if (showCategoryDialog) {
-        var selectedCategoryId by remember(item.categoryId) { mutableStateOf(item.categoryId) }
+        var selectedCategoryId by remember(currentImage.id, currentImage.categoryId) { mutableStateOf(currentImage.categoryId) }
         var newCategoryName by remember { mutableStateOf("") }
         var isCreatingNew by remember { mutableStateOf(false) }
         var categorySearchQuery by remember { mutableStateOf("") }
@@ -1210,7 +1328,7 @@ fun ViewerScreen(
                         onClick = {
                             val trimmed = newCategoryName.trim()
                             if (trimmed.isNotBlank()) {
-                                onCreateAndAssignCategory(item.id, trimmed)
+                                onCreateAndAssignCategory(currentImage.id, trimmed)
                                 showCategoryDialog = false
                                 isCreatingNew = false
                                 newCategoryName = ""
@@ -1229,7 +1347,7 @@ fun ViewerScreen(
                 } else {
                     Button(
                         onClick = {
-                            onAssignCategory(item.id, selectedCategoryId)
+                            onAssignCategory(currentImage.id, selectedCategoryId)
                             showCategoryDialog = false
                             Toast.makeText(context, "Category updated", Toast.LENGTH_SHORT).show()
                         },
@@ -1259,7 +1377,7 @@ fun ViewerScreen(
 
     // Tag Management Dialog
     if (showTagsDialog) {
-        var currentTags by remember(item.tags) { mutableStateOf(item.tags) }
+        var currentTags by remember(currentImage.id, currentImage.tags) { mutableStateOf(currentImage.tags) }
         var newTagInput by remember { mutableStateOf("") }
 
         AlertDialog(
@@ -1461,7 +1579,7 @@ fun ViewerScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateTags(item.id, currentTags)
+                        onUpdateTags(currentImage.id, currentTags)
                         showTagsDialog = false
                         Toast.makeText(context, "Tags updated", Toast.LENGTH_SHORT).show()
                     },
@@ -1612,9 +1730,9 @@ fun ViewerScreen(
                                     if (trimmed.isNotBlank()) {
                                         val created = onCreateCollection(trimmed)
                                         if (isMoveMode) {
-                                            onMoveToCollection(item.id, created.id)
+                                            onMoveToCollection(currentImage.id, created.id)
                                         } else {
-                                            onAddToCollection(item.id, created.id)
+                                            onAddToCollection(currentImage.id, created.id)
                                         }
                                         showCollectionDialog = false
                                         Toast.makeText(context, "Saved to collection '$trimmed'", Toast.LENGTH_SHORT).show()
@@ -1634,7 +1752,7 @@ fun ViewerScreen(
                         val availableCollections = collections.filterNot { it.isFavoriteCollection || it.isTaggedCollection }
                         if (availableCollections.isNotEmpty()) {
                             availableCollections.forEach { col ->
-                                val isAlreadyIn = col.id in item.collectionIds
+                                val isAlreadyIn = col.id in currentImage.collectionIds
                                 val rowCardBg = if (isAlreadyIn) {
                                     if (!colors.isDark) Color(0x12000000) else colors.surfaceElevated
                                 } else {
@@ -1651,10 +1769,10 @@ fun ViewerScreen(
                                         .fillMaxWidth()
                                         .clickable {
                                             if (isMoveMode) {
-                                                onMoveToCollection(item.id, col.id)
+                                                onMoveToCollection(currentImage.id, col.id)
                                                 Toast.makeText(context, "Moved to ${col.name}", Toast.LENGTH_SHORT).show()
                                             } else {
-                                                onAddToCollection(item.id, col.id)
+                                                onAddToCollection(currentImage.id, col.id)
                                                 Toast.makeText(context, "Added to ${col.name}", Toast.LENGTH_SHORT).show()
                                             }
                                             showCollectionDialog = false
@@ -1732,7 +1850,7 @@ fun ViewerScreen(
 
     // Improve Analysis Dialog
     if (showFeedbackDialog) {
-        var selectedCategoryId by remember(item.categoryId) { mutableStateOf(item.categoryId) }
+        var selectedCategoryId by remember(currentImage.id, currentImage.categoryId) { mutableStateOf(currentImage.categoryId) }
         var newCategoryName by remember { mutableStateOf("") }
         var isCreatingNew by remember { mutableStateOf(false) }
         var categorySearchQuery by remember { mutableStateOf("") }
@@ -1991,12 +2109,12 @@ fun ViewerScreen(
                     onClick = {
                         if (isCreatingNew && newCategoryName.trim().isNotBlank()) {
                             val trimmed = newCategoryName.trim()
-                            onCreateAndAssignCategory(item.id, trimmed)
-                            onRecordFeedback(item.id, trimmed, false, notes.takeIf { it.isNotBlank() })
+                            onCreateAndAssignCategory(currentImage.id, trimmed)
+                            onRecordFeedback(currentImage.id, trimmed, false, notes.takeIf { it.isNotBlank() })
                         } else {
                             val cat = categories.find { it.id == selectedCategoryId }
-                            onAssignCategory(item.id, selectedCategoryId)
-                            onRecordFeedback(item.id, cat?.name ?: "", false, notes.takeIf { it.isNotBlank() })
+                            onAssignCategory(currentImage.id, selectedCategoryId)
+                            onRecordFeedback(currentImage.id, cat?.name ?: "", false, notes.takeIf { it.isNotBlank() })
                         }
                         showFeedbackDialog = false
                         Toast.makeText(context, "Analysis and categorization updated", Toast.LENGTH_SHORT).show()
@@ -2027,7 +2145,7 @@ fun ViewerScreen(
             confirmLabel = "Move to Bin",
             isDestructive = true,
             onConfirm = {
-                onMoveToRecycleBin(item.id)
+                onMoveToRecycleBin(currentImage.id)
                 showDeleteConfirm = false
                 onBackClick()
             },

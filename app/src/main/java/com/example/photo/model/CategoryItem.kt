@@ -16,5 +16,5 @@ data class CategoryItem(
     val updatedAt: Long = System.currentTimeMillis(),
     val subcategories: List<CategoryItem> = emptyList(),
     val description: String? = null,
-    val isNew: Boolean = isUserCreated && (System.currentTimeMillis() - createdAt < 24 * 60 * 60 * 1000L || imageCount == 0)
+    val isNew: Boolean = false
 )

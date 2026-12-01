@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import com.example.photo.engine.learning.CategoryProvenance
 import com.example.photo.model.CategoryItem
 
-class CategoryDao(private val db: SQLiteDatabase) {
+open class CategoryDao(private val db: SQLiteDatabase) {
 
     fun isCategoryUserCreatedInDb(id: String): Boolean {
         return try {
@@ -19,7 +19,7 @@ class CategoryDao(private val db: SQLiteDatabase) {
         }
     }
 
-    fun insertOrUpdate(category: CategoryItem, isUserCreated: Boolean = category.isUserCreated) {
+    open fun insertOrUpdate(category: CategoryItem, isUserCreated: Boolean = category.isUserCreated) {
         val effectiveUserCreated = if (isUserCreated || category.isUserCreated || category.id.startsWith("cat_user_")) {
             true
         } else {
@@ -34,10 +34,48 @@ class CategoryDao(private val db: SQLiteDatabase) {
             put("parent_id", category.parentId)
             put("is_hidden", if (category.isHidden) 1 else 0)
             put("is_user_created", if (effectiveUserCreated) 1 else 0)
+            put("is_new", if (category.isNew) 1 else 0)
             put("created_at", category.createdAt)
             put("updated_at", category.updatedAt)
         }
         db.insertWithOnConflict("categories", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    private fun readCategoryList(cursor: Cursor): List<CategoryItem> {
+        val list = mutableListOf<CategoryItem>()
+        cursor.use { c ->
+            val idCol = c.getColumnIndexOrThrow("id")
+            val nameCol = c.getColumnIndexOrThrow("name")
+            val iconCol = c.getColumnIndexOrThrow("icon_name")
+            val colorCol = c.getColumnIndexOrThrow("color_hex")
+            val parentCol = c.getColumnIndexOrThrow("parent_id")
+            val hiddenCol = c.getColumnIndexOrThrow("is_hidden")
+            val userCreatedCol = c.getColumnIndexOrThrow("is_user_created")
+            val newCol = c.getColumnIndex("is_new")
+            val createdCol = c.getColumnIndexOrThrow("created_at")
+            val updatedCol = c.getColumnIndexOrThrow("updated_at")
+            val countCol = c.getColumnIndexOrThrow("image_count")
+
+            while (c.moveToNext()) {
+                val isNew = if (newCol != -1 && !c.isNull(newCol)) c.getInt(newCol) == 1 else false
+                list.add(
+                    CategoryItem(
+                        id = c.getString(idCol),
+                        name = c.getString(nameCol),
+                        iconName = c.getString(iconCol),
+                        colorHex = if (!c.isNull(colorCol)) c.getString(colorCol) else null,
+                        parentId = if (!c.isNull(parentCol)) c.getString(parentCol) else null,
+                        isHidden = c.getInt(hiddenCol) == 1,
+                        isUserCreated = c.getInt(userCreatedCol) == 1,
+                        createdAt = c.getLong(createdCol),
+                        updatedAt = c.getLong(updatedCol),
+                        imageCount = c.getInt(countCol),
+                        isNew = isNew
+                    )
+                )
+            }
+        }
+        return list
     }
 
     fun getAllCategories(includeHidden: Boolean = false): List<CategoryItem> {
@@ -52,38 +90,7 @@ class CategoryDao(private val db: SQLiteDatabase) {
             ORDER BY c.is_user_created DESC, c.created_at DESC, image_count DESC, c.name ASC;
         """.trimIndent()
 
-        val list = mutableListOf<CategoryItem>()
-        val cursor = db.rawQuery(query, null)
-        cursor.use { c ->
-            val idCol = c.getColumnIndexOrThrow("id")
-            val nameCol = c.getColumnIndexOrThrow("name")
-            val iconCol = c.getColumnIndexOrThrow("icon_name")
-            val colorCol = c.getColumnIndexOrThrow("color_hex")
-            val parentCol = c.getColumnIndexOrThrow("parent_id")
-            val hiddenCol = c.getColumnIndexOrThrow("is_hidden")
-            val userCreatedCol = c.getColumnIndexOrThrow("is_user_created")
-            val createdCol = c.getColumnIndexOrThrow("created_at")
-            val updatedCol = c.getColumnIndexOrThrow("updated_at")
-            val countCol = c.getColumnIndexOrThrow("image_count")
-
-            while (c.moveToNext()) {
-                list.add(
-                    CategoryItem(
-                        id = c.getString(idCol),
-                        name = c.getString(nameCol),
-                        iconName = c.getString(iconCol),
-                        colorHex = if (!c.isNull(colorCol)) c.getString(colorCol) else null,
-                        parentId = if (!c.isNull(parentCol)) c.getString(parentCol) else null,
-                        isHidden = c.getInt(hiddenCol) == 1,
-                        isUserCreated = c.getInt(userCreatedCol) == 1,
-                        createdAt = c.getLong(createdCol),
-                        updatedAt = c.getLong(updatedCol),
-                        imageCount = c.getInt(countCol)
-                    )
-                )
-            }
-        }
-        return list
+        return readCategoryList(db.rawQuery(query, null))
     }
 
     fun getHiddenCategories(): List<CategoryItem> {
@@ -97,38 +104,7 @@ class CategoryDao(private val db: SQLiteDatabase) {
             ORDER BY c.is_user_created DESC, c.created_at DESC, image_count DESC, c.name ASC;
         """.trimIndent()
 
-        val list = mutableListOf<CategoryItem>()
-        val cursor = db.rawQuery(query, null)
-        cursor.use { c ->
-            val idCol = c.getColumnIndexOrThrow("id")
-            val nameCol = c.getColumnIndexOrThrow("name")
-            val iconCol = c.getColumnIndexOrThrow("icon_name")
-            val colorCol = c.getColumnIndexOrThrow("color_hex")
-            val parentCol = c.getColumnIndexOrThrow("parent_id")
-            val hiddenCol = c.getColumnIndexOrThrow("is_hidden")
-            val userCreatedCol = c.getColumnIndexOrThrow("is_user_created")
-            val createdCol = c.getColumnIndexOrThrow("created_at")
-            val updatedCol = c.getColumnIndexOrThrow("updated_at")
-            val countCol = c.getColumnIndexOrThrow("image_count")
-
-            while (c.moveToNext()) {
-                list.add(
-                    CategoryItem(
-                        id = c.getString(idCol),
-                        name = c.getString(nameCol),
-                        iconName = c.getString(iconCol),
-                        colorHex = if (!c.isNull(colorCol)) c.getString(colorCol) else null,
-                        parentId = if (!c.isNull(parentCol)) c.getString(parentCol) else null,
-                        isHidden = c.getInt(hiddenCol) == 1,
-                        isUserCreated = c.getInt(userCreatedCol) == 1,
-                        createdAt = c.getLong(createdCol),
-                        updatedAt = c.getLong(updatedCol),
-                        imageCount = c.getInt(countCol)
-                    )
-                )
-            }
-        }
-        return list
+        return readCategoryList(db.rawQuery(query, null))
     }
 
     fun getCategoryById(id: String): CategoryItem? {
@@ -141,34 +117,7 @@ class CategoryDao(private val db: SQLiteDatabase) {
             WHERE c.id = ?;
         """.trimIndent()
 
-        val cursor = db.rawQuery(query, arrayOf(id))
-        return cursor.use { c ->
-            if (c.moveToNext()) {
-                val idCol = c.getColumnIndexOrThrow("id")
-                val nameCol = c.getColumnIndexOrThrow("name")
-                val iconCol = c.getColumnIndexOrThrow("icon_name")
-                val colorCol = c.getColumnIndexOrThrow("color_hex")
-                val parentCol = c.getColumnIndexOrThrow("parent_id")
-                val hiddenCol = c.getColumnIndexOrThrow("is_hidden")
-                val userCreatedCol = c.getColumnIndexOrThrow("is_user_created")
-                val createdCol = c.getColumnIndexOrThrow("created_at")
-                val updatedCol = c.getColumnIndexOrThrow("updated_at")
-                val countCol = c.getColumnIndexOrThrow("image_count")
-
-                CategoryItem(
-                    id = c.getString(idCol),
-                    name = c.getString(nameCol),
-                    iconName = c.getString(iconCol),
-                    colorHex = if (!c.isNull(colorCol)) c.getString(colorCol) else null,
-                    parentId = if (!c.isNull(parentCol)) c.getString(parentCol) else null,
-                    isHidden = c.getInt(hiddenCol) == 1,
-                    isUserCreated = c.getInt(userCreatedCol) == 1,
-                    createdAt = c.getLong(createdCol),
-                    updatedAt = c.getLong(updatedCol),
-                    imageCount = c.getInt(countCol)
-                )
-            } else null
-        }
+        return readCategoryList(db.rawQuery(query, arrayOf(id))).firstOrNull()
     }
 
     fun getCategoryByName(name: String): CategoryItem? {
@@ -181,34 +130,28 @@ class CategoryDao(private val db: SQLiteDatabase) {
             WHERE LOWER(TRIM(c.name)) = LOWER(TRIM(?));
         """.trimIndent()
 
-        val cursor = db.rawQuery(query, arrayOf(name))
-        return cursor.use { c ->
-            if (c.moveToNext()) {
-                val idCol = c.getColumnIndexOrThrow("id")
-                val nameCol = c.getColumnIndexOrThrow("name")
-                val iconCol = c.getColumnIndexOrThrow("icon_name")
-                val colorCol = c.getColumnIndexOrThrow("color_hex")
-                val parentCol = c.getColumnIndexOrThrow("parent_id")
-                val hiddenCol = c.getColumnIndexOrThrow("is_hidden")
-                val userCreatedCol = c.getColumnIndexOrThrow("is_user_created")
-                val createdCol = c.getColumnIndexOrThrow("created_at")
-                val updatedCol = c.getColumnIndexOrThrow("updated_at")
-                val countCol = c.getColumnIndexOrThrow("image_count")
+        return readCategoryList(db.rawQuery(query, arrayOf(name))).firstOrNull()
+    }
 
-                CategoryItem(
-                    id = c.getString(idCol),
-                    name = c.getString(nameCol),
-                    iconName = c.getString(iconCol),
-                    colorHex = if (!c.isNull(colorCol)) c.getString(colorCol) else null,
-                    parentId = if (!c.isNull(parentCol)) c.getString(parentCol) else null,
-                    isHidden = c.getInt(hiddenCol) == 1,
-                    isUserCreated = c.getInt(userCreatedCol) == 1,
-                    createdAt = c.getLong(createdCol),
-                    updatedAt = c.getLong(updatedCol),
-                    imageCount = c.getInt(countCol)
-                )
-            } else null
-        }
+    open fun isCategoryNew(categoryId: String): Boolean {
+        val cursor = db.rawQuery("SELECT is_new FROM categories WHERE id = ?", arrayOf(categoryId))
+        return cursor.use { c -> if (c.moveToNext()) c.getInt(0) == 1 else false }
+    }
+
+    open fun getNonHiddenImageCountForCategory(categoryId: String): Int {
+        val cursor = db.rawQuery(
+            """
+            SELECT COUNT(*) FROM image_categories ic
+            JOIN images i ON ic.image_id = i.id
+            WHERE ic.category_id = ? AND i.is_recycled = 0 AND i.is_hidden = 0
+            """.trimIndent(),
+            arrayOf(categoryId)
+        )
+        return cursor.use { c -> if (c.moveToNext()) c.getInt(0) else 0 }
+    }
+
+    open fun clearNewBadge(categoryId: String) {
+        db.execSQL("UPDATE categories SET is_new = 0 WHERE id = ?", arrayOf(categoryId))
     }
 
     fun getImagesForCategory(categoryId: String): List<Long> {
@@ -236,6 +179,7 @@ class CategoryDao(private val db: SQLiteDatabase) {
             put("updated_at", System.currentTimeMillis())
         }
         db.update("categories", cv, "id = ?", arrayOf(id))
+        invalidateFtsSyncCheckpoint()
     }
 
     fun hideCategory(id: String, isHidden: Boolean) {
@@ -244,39 +188,49 @@ class CategoryDao(private val db: SQLiteDatabase) {
             put("updated_at", System.currentTimeMillis())
         }
         db.update("categories", cv, "id = ?", arrayOf(id))
+        invalidateFtsSyncCheckpoint()
     }
 
-    fun deleteCategory(id: String) {
+    open fun deleteCategory(id: String) {
         db.beginTransaction()
         try {
             // Delete association mapping first (never deletes original image files!)
             db.delete("image_categories", "category_id = ?", arrayOf(id))
             db.delete("categories", "id = ?", arrayOf(id))
+            invalidateFtsSyncCheckpoint()
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
     }
 
-    fun mergeCategories(sourceId: String, targetId: String) {
+    open fun mergeCategories(sourceId: String, targetId: String) {
         db.beginTransaction()
         try {
             // Reassign items from source category to target category
             db.execSQL(
                 """
                 INSERT OR IGNORE INTO image_categories (image_id, category_id, is_primary, confidence)
-                SELECT image_id, '$targetId', is_primary, confidence FROM image_categories WHERE category_id = '$sourceId';
-                """.trimIndent()
+                SELECT image_id, ?, is_primary, confidence FROM image_categories WHERE category_id = ?;
+                """.trimIndent(),
+                arrayOf(targetId, sourceId)
             )
             db.delete("image_categories", "category_id = ?", arrayOf(sourceId))
             db.delete("categories", "id = ?", arrayOf(sourceId))
+            invalidateFtsSyncCheckpoint()
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
     }
 
-    fun assignCategory(
+    private fun invalidateFtsSyncCheckpoint() {
+        try {
+            db.delete("scan_checkpoints", "checkpoint_key = ?", arrayOf("fts_backfill_generation"))
+        } catch (_: Exception) {}
+    }
+
+    open fun assignCategory(
         imageId: Long,
         categoryId: String?,
         isPrimary: Boolean = true,
@@ -329,7 +283,7 @@ class CategoryDao(private val db: SQLiteDatabase) {
         return cursor.use { it.moveToFirst() }
     }
 
-    fun removeCategory(imageId: Long, categoryId: String) {
+    open fun removeCategory(imageId: Long, categoryId: String) {
         db.delete("image_categories", "image_id = ? AND category_id = ?", arrayOf(imageId.toString(), categoryId))
     }
 

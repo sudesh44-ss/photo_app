@@ -1,9 +1,15 @@
 package com.example.photo.ui.screens.settings
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import com.example.photo.engine.service.NotificationHelper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -94,6 +100,12 @@ fun SettingsSectionDetailScreen(
     val gridColumns by viewModel.gridColumns.collectAsState()
     val autoDetect by viewModel.autoDetectScreenshots.collectAsState()
     val includeNonScreenshots by viewModel.includeNonScreenshots.collectAsState()
+    val autoIndexNotifications by viewModel.autoIndexNotifications.collectAsState()
+    val notifyOnNewCategories by viewModel.notifyOnNewCategories.collectAsState()
+    val notifyOnNewScreenshots by viewModel.notifyOnNewScreenshots.collectAsState()
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* preference already saved gracefully regardless of grant result */ }
     val ocrSearchEnabled by viewModel.ocrSearchEnabled.collectAsState()
     val topicSearchEnabled by viewModel.topicSearchEnabled.collectAsState()
     val analysisDepth by viewModel.analysisDepth.collectAsState()
@@ -246,6 +258,38 @@ fun SettingsSectionDetailScreen(
                                 description = "Also index camera photos and downloaded graphics during scan",
                                 checked = includeNonScreenshots,
                                 onCheckedChange = { viewModel.setIncludeNonScreenshots(it) }
+                            )
+                        }
+                    }
+
+                    item {
+                        SettingsCard(title = "Smart Notifications") {
+                            ToggleRow(
+                                label = "Auto-Index Notifications",
+                                description = "Alert when background indexing organizes screenshots or discovers folders",
+                                checked = autoIndexNotifications,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setAutoIndexNotifications(enabled)
+                                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                }
+                            )
+                            HorizontalDivider(color = colors.border)
+                            ToggleRow(
+                                label = "Notify on New Categories",
+                                description = "Show alerts when a new smart category is auto-discovered",
+                                checked = autoIndexNotifications && notifyOnNewCategories,
+                                onCheckedChange = { if (autoIndexNotifications) viewModel.setNotifyOnNewCategories(it) }
+                            )
+                            HorizontalDivider(color = colors.border)
+                            ToggleRow(
+                                label = "Notify on New Screenshots",
+                                description = "Summarize newly indexed screenshots and affected categories",
+                                checked = autoIndexNotifications && notifyOnNewScreenshots,
+                                onCheckedChange = { if (autoIndexNotifications) viewModel.setNotifyOnNewScreenshots(it) }
                             )
                         }
                     }

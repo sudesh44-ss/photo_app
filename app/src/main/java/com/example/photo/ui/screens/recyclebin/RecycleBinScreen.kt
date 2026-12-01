@@ -66,6 +66,7 @@ fun RecycleBinScreen(
     onPermanentlyDeleteItem: (Long) -> Unit,
     onEmptyRecycleBin: () -> Unit,
     onBackClick: () -> Unit,
+    onScreenshotWithContextClick: ((ScreenshotItem, List<ScreenshotItem>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var itemToDeletePermanently by remember { mutableStateOf<ScreenshotItem?>(null) }
@@ -148,6 +149,7 @@ fun RecycleBinScreen(
                 items(items, key = { it.id }) { item ->
                     RecycleBinItemRow(
                         item = item,
+                        onThumbnailClick = { onScreenshotWithContextClick?.invoke(item, items) },
                         onRestore = { onRestoreItem(item.id) },
                         onPermanentDelete = { itemToDeletePermanently = item }
                     )
@@ -190,6 +192,7 @@ fun RecycleBinScreen(
 @Composable
 private fun RecycleBinItemRow(
     item: ScreenshotItem,
+    onThumbnailClick: () -> Unit = {},
     onRestore: () -> Unit,
     onPermanentDelete: () -> Unit
 ) {
@@ -221,7 +224,7 @@ private fun RecycleBinItemRow(
                     item = item,
                     isSelected = false,
                     isSelectionMode = false,
-                    onClick = {},
+                    onClick = onThumbnailClick,
                     onLongClick = {}
                 )
             }

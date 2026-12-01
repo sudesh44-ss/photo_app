@@ -29,6 +29,16 @@ class AppPreferences(private val prefs: SharedPreferences) {
     private val _includeNonScreenshots = MutableStateFlow(prefs.getBoolean(KEY_INCLUDE_NON_SCREENSHOTS, false))
     val includeNonScreenshots: StateFlow<Boolean> = _includeNonScreenshots.asStateFlow()
 
+    // Auto-Index Notifications
+    private val _autoIndexNotifications = MutableStateFlow(prefs.getBoolean(KEY_AUTO_INDEX_NOTIFICATIONS, true))
+    val autoIndexNotifications: StateFlow<Boolean> = _autoIndexNotifications.asStateFlow()
+
+    private val _notifyOnNewCategories = MutableStateFlow(prefs.getBoolean(KEY_NOTIFY_NEW_CATEGORIES, true))
+    val notifyOnNewCategories: StateFlow<Boolean> = _notifyOnNewCategories.asStateFlow()
+
+    private val _notifyOnNewScreenshots = MutableStateFlow(prefs.getBoolean(KEY_NOTIFY_NEW_SCREENSHOTS, true))
+    val notifyOnNewScreenshots: StateFlow<Boolean> = _notifyOnNewScreenshots.asStateFlow()
+
     // Search & Suggestions
     private val _searchHistoryEnabled = MutableStateFlow(prefs.getBoolean(KEY_SEARCH_HISTORY_ENABLED, true))
     val searchHistoryEnabled: StateFlow<Boolean> = _searchHistoryEnabled.asStateFlow()
@@ -91,6 +101,21 @@ class AppPreferences(private val prefs: SharedPreferences) {
     fun setIncludeNonScreenshots(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_INCLUDE_NON_SCREENSHOTS, enabled).apply()
         _includeNonScreenshots.value = enabled
+    }
+
+    fun setAutoIndexNotifications(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_INDEX_NOTIFICATIONS, enabled).apply()
+        _autoIndexNotifications.value = enabled
+    }
+
+    fun setNotifyOnNewCategories(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIFY_NEW_CATEGORIES, enabled).apply()
+        _notifyOnNewCategories.value = enabled
+    }
+
+    fun setNotifyOnNewScreenshots(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIFY_NEW_SCREENSHOTS, enabled).apply()
+        _notifyOnNewScreenshots.value = enabled
     }
 
     fun setOcrSearchEnabled(enabled: Boolean) {
@@ -247,6 +272,21 @@ class AppPreferences(private val prefs: SharedPreferences) {
             .apply()
     }
 
+    // App Update State
+    fun getLastNotifiedUpdateVersion(): String? =
+        prefs.getString(KEY_LAST_NOTIFIED_UPDATE_VERSION, null)
+
+    fun setLastNotifiedUpdateVersion(version: String) {
+        prefs.edit().putString(KEY_LAST_NOTIFIED_UPDATE_VERSION, version).apply()
+    }
+
+    fun getLastUpdateCheckAt(): Long =
+        prefs.getLong(KEY_LAST_UPDATE_CHECK_AT, 0L)
+
+    fun setLastUpdateCheckAt(timestampMs: Long) {
+        prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_AT, timestampMs).apply()
+    }
+
     private fun loadThemeMode(): ThemeMode {
         val saved = prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name
         return try {
@@ -292,5 +332,14 @@ class AppPreferences(private val prefs: SharedPreferences) {
         const val KEY_LAST_SCAN_MESSAGE = "key_last_scan_message"
         const val KEY_LAST_SCAN_ERROR = "key_last_scan_error"
         const val KEY_LAST_SCAN_TIMESTAMP = "key_last_scan_timestamp"
+
+        // App Update keys
+        const val KEY_LAST_NOTIFIED_UPDATE_VERSION = "key_last_notified_update_version"
+        const val KEY_LAST_UPDATE_CHECK_AT = "key_last_update_check_at"
+
+        // Auto-Index Notification keys
+        const val KEY_AUTO_INDEX_NOTIFICATIONS = "key_auto_index_notifications"
+        const val KEY_NOTIFY_NEW_CATEGORIES = "key_notify_new_categories"
+        const val KEY_NOTIFY_NEW_SCREENSHOTS = "key_notify_new_screenshots"
     }
 }

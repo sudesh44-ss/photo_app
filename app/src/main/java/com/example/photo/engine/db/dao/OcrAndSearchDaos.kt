@@ -55,14 +55,25 @@ class OcrDao(private val db: SQLiteDatabase) {
             }
             db.insertWithOnConflict("ocr_data", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
 
-            // Update FTS virtual table
+            // Update FTS virtual table without erasing existing analysis fields
             try {
-                db.delete("search_fts", "image_id = ?", arrayOf(record.imageId.toString()))
-                val ftsCv = ContentValues().apply {
-                    put("image_id", record.imageId)
-                    put("content", record.rawText)
+                val existingCursor = db.rawQuery(
+                    "SELECT image_id FROM search_fts WHERE image_id = ?",
+                    arrayOf(record.imageId.toString())
+                )
+                val exists = existingCursor.use { it.moveToNext() }
+                if (exists) {
+                    db.execSQL(
+                        "UPDATE search_fts SET content = ? WHERE image_id = ?;",
+                        arrayOf(record.rawText, record.imageId.toString())
+                    )
+                } else {
+                    val ftsCv = ContentValues().apply {
+                        put("image_id", record.imageId)
+                        put("content", record.rawText)
+                    }
+                    db.insert("search_fts", null, ftsCv)
                 }
-                db.insert("search_fts", null, ftsCv)
             } catch (_: Exception) {
             }
 
@@ -316,6 +327,268 @@ open class AnalysisDao(private val db: SQLiteDatabase) {
 
 open class SearchDao(private val db: SQLiteDatabase) {
 
+    private fun appendFilterClauses(
+        sqlBuilder: StringBuilder,
+        args: MutableList<String>,
+        filter: FilterCriteria
+    ) {
+        if (filter.onlyFavorites) {
+            sqlBuilder.append(" AND i.is_favorite = 1")
+        }
+        if (filter.startDate != null) {
+            sqlBuilder.append(" AND i.date_added >= ?")
+            args.add(filter.startDate.toString())
+        }
+        if (filter.endDate != null) {
+            sqlBuilder.append(" AND i.date_added <= ?")
+            args.add(filter.endDate.toString())
+        }
+        if (filter.categoryId != null) {
+            sqlBuilder.append(" AND EXISTS (SELECT 1 FROM image_categories ic WHERE ic.image_id = i.id AND ic.category_id = ?)")
+            args.add(filter.categoryId)
+        }
+        if (filter.collectionId != null) {
+            sqlBuilder.append(" AND EXISTS (SELECT 1 FROM image_collections col WHERE col.image_id = i.id AND col.collection_id = ?)")
+            args.add(filter.collectionId)
+        }
+        if (filter.contentType != null) {
+            sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND LOWER(a.content_type) = LOWER(?))")
+            args.add(filter.contentType)
+        }
+        if (filter.tag != null) {
+            sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND LOWER(a.tags_csv) LIKE ?)")
+            args.add("%${filter.tag.lowercase()}%")
+        }
+        when (filter.imageType) {
+            com.example.photo.model.ImageTypeFilter.SCREENSHOTS -> sqlBuilder.append(" AND i.is_screenshot = 1")
+            com.example.photo.model.ImageTypeFilter.PHOTOS -> sqlBuilder.append(" AND i.is_screenshot = 0")
+            com.example.photo.model.ImageTypeFilter.CODE -> sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND a.content_type = 'Code')")
+            com.example.photo.model.ImageTypeFilter.DOCUMENTS -> sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND (a.content_type = 'Document' OR a.topic LIKE '%document%' OR a.topic LIKE '%bill%' OR a.topic LIKE '%receipt%'))")
+            else -> Unit
+        }
+    }
+
+    private fun appendMultiFieldTermClause(
+        sqlBuilder: StringBuilder,
+        args: MutableList<String>,
+        term: String,
+        ocrEnabled: Boolean,
+        topicEnabled: Boolean
+    ) {
+        val likeArg = "%${term.lowercase()}%"
+        sqlBuilder.append("(LOWER(i.filename) LIKE ?")
+        args.add(likeArg)
+
+        if (ocrEnabled) {
+            sqlBuilder.append(" OR EXISTS (SELECT 1 FROM ocr_data o WHERE o.image_id = i.id AND LOWER(o.raw_text) LIKE ?)")
+            args.add(likeArg)
+        }
+        // Always include user/extracted tags; include full AI analysis fields when topicEnabled
+        if (topicEnabled) {
+            sqlBuilder.append(
+                " OR EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND (" +
+                    "LOWER(a.topic) LIKE ? OR LOWER(a.subtopic) LIKE ? OR LOWER(a.tags_csv) LIKE ? OR " +
+                    "LOWER(a.concepts_csv) LIKE ? OR LOWER(a.ai_title) LIKE ? OR LOWER(a.ai_description) LIKE ? OR " +
+                    "LOWER(a.content_type) LIKE ? OR LOWER(a.explanation) LIKE ? OR " +
+                    "LOWER(a.purpose) LIKE ? OR LOWER(a.source_platform) LIKE ?))"
+            )
+            repeat(10) { args.add(likeArg) }
+        } else {
+            sqlBuilder.append(" OR EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND LOWER(a.tags_csv) LIKE ?)")
+            args.add(likeArg)
+        }
+        // Match image_categories join table (excluding hidden categories)
+        sqlBuilder.append(
+            " OR EXISTS (SELECT 1 FROM image_categories ic JOIN categories c ON ic.category_id = c.id " +
+                "WHERE ic.image_id = i.id AND c.is_hidden = 0 AND LOWER(c.name) LIKE ?)"
+        )
+        args.add(likeArg)
+        sqlBuilder.append(")")
+    }
+
+    companion object {
+        private const val FTS_CHECKPOINT_KEY = "fts_backfill_generation"
+        private const val CURRENT_FTS_GENERATION = 2L
+    }
+
+    /**
+     * Verifies FTS index coverage against active images on startup/migration and performs
+     * a full FTS rebuild/backfill whenever counts mismatch or the FTS sync generation is behind.
+     */
+    fun ensureFtsIndexed(forceRebuild: Boolean = false) {
+        try {
+            val activeCount = db.rawQuery(
+                "SELECT COUNT(*) FROM images WHERE is_recycled = 0 AND is_hidden = 0;",
+                null
+            ).use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
+
+            val ftsCount = try {
+                db.rawQuery("SELECT COUNT(*) FROM search_fts;", null)
+                    .use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
+            } catch (_: Exception) {
+                0L
+            }
+
+            val recordedGen = try {
+                db.rawQuery(
+                    "SELECT last_generation FROM scan_checkpoints WHERE checkpoint_key = ?;",
+                    arrayOf(FTS_CHECKPOINT_KEY)
+                ).use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
+            } catch (_: Exception) {
+                0L
+            }
+
+            val needsFullRebuild = forceRebuild ||
+                recordedGen < CURRENT_FTS_GENERATION ||
+                (activeCount > 0L && ftsCount != activeCount)
+
+            val querySql = if (needsFullRebuild) {
+                """
+                SELECT i.id, i.filename,
+                       COALESCE(o.raw_text, '') AS raw_text,
+                       COALESCE(a.ai_title, '') AS ai_title,
+                       COALESCE(a.ai_description, '') AS ai_description,
+                       COALESCE(a.topic, '') AS topic,
+                       COALESCE(a.subtopic, '') AS subtopic,
+                       COALESCE(a.content_type, '') AS content_type,
+                       COALESCE(a.tags_csv, '') AS tags_csv,
+                       COALESCE(a.concepts_csv, '') AS concepts_csv,
+                       COALESCE((
+                           SELECT GROUP_CONCAT(c.name, ' ')
+                           FROM image_categories ic
+                           JOIN categories c ON ic.category_id = c.id
+                           WHERE ic.image_id = i.id AND c.is_hidden = 0
+                       ), '') AS cat_names
+                FROM images i
+                LEFT JOIN ocr_data o ON i.id = o.image_id
+                LEFT JOIN analysis_metadata a ON i.id = a.image_id
+                WHERE i.is_recycled = 0 AND i.is_hidden = 0;
+                """.trimIndent()
+            } else {
+                """
+                SELECT i.id, i.filename,
+                       COALESCE(o.raw_text, '') AS raw_text,
+                       COALESCE(a.ai_title, '') AS ai_title,
+                       COALESCE(a.ai_description, '') AS ai_description,
+                       COALESCE(a.topic, '') AS topic,
+                       COALESCE(a.subtopic, '') AS subtopic,
+                       COALESCE(a.content_type, '') AS content_type,
+                       COALESCE(a.tags_csv, '') AS tags_csv,
+                       COALESCE(a.concepts_csv, '') AS concepts_csv,
+                       COALESCE((
+                           SELECT GROUP_CONCAT(c.name, ' ')
+                           FROM image_categories ic
+                           JOIN categories c ON ic.category_id = c.id
+                           WHERE ic.image_id = i.id AND c.is_hidden = 0
+                       ), '') AS cat_names
+                FROM images i
+                LEFT JOIN ocr_data o ON i.id = o.image_id
+                LEFT JOIN analysis_metadata a ON i.id = a.image_id
+                WHERE i.is_recycled = 0 AND i.is_hidden = 0
+                  AND NOT EXISTS (SELECT 1 FROM search_fts sf WHERE sf.image_id = i.id);
+                """.trimIndent()
+            }
+
+            val rows = mutableListOf<ContentValues>()
+            db.rawQuery(querySql, null).use { c ->
+                while (c.moveToNext()) {
+                    val cv = ContentValues().apply {
+                        put("image_id", c.getLong(0))
+                        put("title", "${c.getString(1)} ${c.getString(3)}".trim())
+                        put("content", c.getString(2))
+                        put("tags", c.getString(8).replace(',', ' '))
+                        put("topics", "${c.getString(5)} ${c.getString(6)} ${c.getString(7)}".trim())
+                        put("concepts", "${c.getString(10)} ${c.getString(9).replace(',', ' ')} ${c.getString(4)}".trim())
+                    }
+                    rows.add(cv)
+                }
+            }
+
+            if (needsFullRebuild || rows.isNotEmpty()) {
+                db.beginTransaction()
+                try {
+                    if (needsFullRebuild) {
+                        db.delete("search_fts", null, null)
+                    }
+                    for (cv in rows) {
+                        db.insert("search_fts", null, cv)
+                    }
+                    try {
+                        db.execSQL("INSERT INTO search_fts(search_fts) VALUES('rebuild');")
+                    } catch (_: Exception) {}
+
+                    val cpCv = ContentValues().apply {
+                        put("checkpoint_key", FTS_CHECKPOINT_KEY)
+                        put("last_scan_timestamp", System.currentTimeMillis())
+                        put("last_media_id", activeCount)
+                        put("last_generation", CURRENT_FTS_GENERATION)
+                        put("updated_at", System.currentTimeMillis())
+                    }
+                    db.insertWithOnConflict("scan_checkpoints", null, cpCv, SQLiteDatabase.CONFLICT_REPLACE)
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+            try {
+                android.util.Log.i(
+                    "SearchDao",
+                    "ensureFtsIndexed(rebuild=$needsFullRebuild) synced ${rows.size} rows (active=$activeCount, prevFts=$ftsCount)"
+                )
+            } catch (_: Throwable) {}
+        } catch (e: Exception) {
+            try { android.util.Log.e("SearchDao", "ensureFtsIndexed failed", e) } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Syncs a single active image's full metadata + category names into search_fts.
+     */
+    fun syncImageToFts(imageId: Long) {
+        try {
+            val sql = """
+                SELECT i.id, i.filename, i.is_recycled, i.is_hidden,
+                       COALESCE(o.raw_text, '') AS raw_text,
+                       COALESCE(a.ai_title, '') AS ai_title,
+                       COALESCE(a.ai_description, '') AS ai_description,
+                       COALESCE(a.topic, '') AS topic,
+                       COALESCE(a.subtopic, '') AS subtopic,
+                       COALESCE(a.content_type, '') AS content_type,
+                       COALESCE(a.tags_csv, '') AS tags_csv,
+                       COALESCE(a.concepts_csv, '') AS concepts_csv,
+                       COALESCE((
+                           SELECT GROUP_CONCAT(c.name, ' ')
+                           FROM image_categories ic
+                           JOIN categories c ON ic.category_id = c.id
+                           WHERE ic.image_id = i.id AND c.is_hidden = 0
+                       ), '') AS cat_names
+                FROM images i
+                LEFT JOIN ocr_data o ON i.id = o.image_id
+                LEFT JOIN analysis_metadata a ON i.id = a.image_id
+                WHERE i.id = ? LIMIT 1;
+            """.trimIndent()
+
+            db.rawQuery(sql, arrayOf(imageId.toString())).use { c ->
+                db.delete("search_fts", "image_id = ?", arrayOf(imageId.toString()))
+                if (c.moveToFirst()) {
+                    val isRecycled = c.getInt(2) == 1
+                    val isHidden = c.getInt(3) == 1
+                    if (!isRecycled && !isHidden) {
+                        val cv = ContentValues().apply {
+                            put("image_id", c.getLong(0))
+                            put("title", "${c.getString(1)} ${c.getString(5)}".trim())
+                            put("content", c.getString(4))
+                            put("tags", c.getString(10).replace(',', ' '))
+                            put("topics", "${c.getString(7)} ${c.getString(8)} ${c.getString(9)}".trim())
+                            put("concepts", "${c.getString(12)} ${c.getString(11).replace(',', ' ')} ${c.getString(6)}".trim())
+                        }
+                        db.insert("search_fts", null, cv)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     open fun searchImages(
         query: String,
         additionalTerms: List<String> = emptyList(),
@@ -324,70 +597,36 @@ open class SearchDao(private val db: SQLiteDatabase) {
         filter: FilterCriteria = FilterCriteria(),
         sort: SortOrder = SortOrder.RECENTLY_ADDED
     ): List<Long> {
-        val cleanQuery = query.trim().replace("'", "''")
+        return searchImagesLimited(
+            query = query,
+            additionalTerms = additionalTerms,
+            ocrEnabled = ocrEnabled,
+            topicEnabled = topicEnabled,
+            filter = filter,
+            sort = sort,
+            limit = 200
+        )
+    }
+
+    fun searchImagesLimited(
+        query: String,
+        additionalTerms: List<String> = emptyList(),
+        ocrEnabled: Boolean = true,
+        topicEnabled: Boolean = true,
+        filter: FilterCriteria = FilterCriteria(),
+        sort: SortOrder = SortOrder.RECENTLY_ADDED,
+        limit: Int = 200
+    ): List<Long> {
+        val cleanQuery = query.trim()
+        val safeLimit = limit.coerceIn(1, 500)
         if (cleanQuery.isBlank() && additionalTerms.isEmpty()) {
             if (!filter.isActive) return emptyList()
 
             val sqlBuilder = StringBuilder("SELECT DISTINCT i.id FROM images i WHERE i.is_recycled = 0 AND i.is_hidden = 0")
             val args = mutableListOf<String>()
-
-            if (filter.onlyFavorites) {
-                sqlBuilder.append(" AND i.is_favorite = 1")
-            }
-            if (filter.startDate != null) {
-                sqlBuilder.append(" AND i.date_added >= ?")
-                args.add(filter.startDate.toString())
-            }
-            if (filter.endDate != null) {
-                sqlBuilder.append(" AND i.date_added <= ?")
-                args.add(filter.endDate.toString())
-            }
-            if (filter.categoryId != null) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM image_categories ic WHERE ic.image_id = i.id AND ic.category_id = ?)")
-                args.add(filter.categoryId)
-            }
-            if (filter.collectionId != null) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM image_collections col WHERE col.image_id = i.id AND col.collection_id = ?)")
-                args.add(filter.collectionId)
-            }
-            if (filter.contentType != null) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND a.content_type = ?)")
-                args.add(filter.contentType)
-            }
-            if (filter.tag != null) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND a.tags_csv LIKE ?)")
-                args.add("%${filter.tag}%")
-            }
-            if (filter.imageType == com.example.photo.model.ImageTypeFilter.SCREENSHOTS) {
-                sqlBuilder.append(" AND i.is_screenshot = 1")
-            } else if (filter.imageType == com.example.photo.model.ImageTypeFilter.PHOTOS) {
-                sqlBuilder.append(" AND i.is_screenshot = 0")
-            } else if (filter.imageType == com.example.photo.model.ImageTypeFilter.CODE) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND a.content_type = 'Code')")
-            } else if (filter.imageType == com.example.photo.model.ImageTypeFilter.DOCUMENTS) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND (a.content_type = 'Document' OR a.topic LIKE '%document%' OR a.topic LIKE '%bill%' OR a.topic LIKE '%receipt%'))")
-            }
-            if (filter.collectionId != null) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM image_collections col WHERE col.image_id = i.id AND col.collection_id = ?)")
-                args.add(filter.collectionId)
-            }
-            if (filter.contentType != null) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND a.content_type = ?)")
-                args.add(filter.contentType)
-            }
-            if (filter.tag != null) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND a.tags_csv LIKE ?)")
-                args.add("%${filter.tag}%")
-            }
-            if (filter.imageType == com.example.photo.model.ImageTypeFilter.SCREENSHOTS) {
-                sqlBuilder.append(" AND i.is_screenshot = 1")
-            } else if (filter.imageType == com.example.photo.model.ImageTypeFilter.PHOTOS) {
-                sqlBuilder.append(" AND i.is_screenshot = 0")
-            } else if (filter.imageType == com.example.photo.model.ImageTypeFilter.CODE) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND a.content_type = 'Code')")
-            } else if (filter.imageType == com.example.photo.model.ImageTypeFilter.DOCUMENTS) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND (a.content_type = 'Document' OR a.topic LIKE '%document%' OR a.topic LIKE '%bill%' OR a.topic LIKE '%receipt%'))")
-            }
+            appendFilterClauses(sqlBuilder, args, filter)
+            sqlBuilder.append(" ORDER BY i.date_added DESC LIMIT ?")
+            args.add(safeLimit.toString())
 
             val matchingFilterIds = mutableListOf<Long>()
             try {
@@ -402,122 +641,225 @@ open class SearchDao(private val db: SQLiteDatabase) {
             return matchingFilterIds
         }
 
-        val matchingIds = mutableSetOf<Long>()
+        val t0 = System.currentTimeMillis()
+        val matchingIds = linkedSetOf<Long>()
+        val queryTokens = cleanQuery.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val fastTerms = if (queryTokens.size > 1) listOf(cleanQuery) + queryTokens else listOf(cleanQuery)
+        val distinctFastTerms = fastTerms.map { it.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
 
-        // 1. Direct FTS5 Full-Text Match (Strictly filtering active images: is_recycled = 0)
-        val allTerms = (listOf(cleanQuery) + additionalTerms).filter { it.isNotBlank() }
-        for (term in allTerms) {
-            val ftsTokens = term.split("\\s+".toRegex()).filter { it.isNotBlank() && it.length > 1 }
-            if (ftsTokens.isNotEmpty()) {
-                val ftsMatchTerms = ftsTokens.joinToString(" ") { "$it*" }
-                val ftsSql = """
-                    SELECT sf.image_id 
-                    FROM search_fts sf
-                    JOIN images i ON sf.image_id = i.id
-                    WHERE i.is_recycled = 0 AND i.is_hidden = 0
-                      AND search_fts MATCH ?;
-                """.trimIndent()
-                try {
-                    val cursor = db.rawQuery(ftsSql, arrayOf(ftsMatchTerms))
-                    cursor.use { c ->
-                        val idCol = c.getColumnIndexOrThrow("image_id")
+        fun queryFtsStandalone(ftsQuery: String, maxTake: Int): List<Long> {
+            val rawIds = mutableListOf<Long>()
+            db.rawQuery(
+                "SELECT image_id FROM search_fts WHERE search_fts MATCH ?",
+                arrayOf(ftsQuery)
+            ).use { c ->
+                val col = c.getColumnIndexOrThrow("image_id")
+                while (c.moveToNext()) {
+                    rawIds.add(c.getLong(col))
+                }
+            }
+            if (rawIds.isEmpty()) return emptyList()
+
+            val datedIds = ArrayList<Pair<Long, Long>>(minOf(rawIds.size, 2000))
+            for (chunk in rawIds.distinct().chunked(450)) {
+                val placeholders = chunk.joinToString(",") { "?" }
+                val sql = StringBuilder(
+                    "SELECT i.id, i.date_added FROM images i WHERE i.id IN ($placeholders) AND i.is_recycled = 0 AND i.is_hidden = 0"
+                )
+                val args = chunk.map { it.toString() }.toMutableList()
+                appendFilterClauses(sql, args, filter)
+                db.rawQuery(sql.toString(), args.toTypedArray()).use { fc ->
+                    val idCol = fc.getColumnIndexOrThrow("id")
+                    val dateCol = fc.getColumnIndexOrThrow("date_added")
+                    while (fc.moveToNext()) {
+                        datedIds.add(fc.getLong(idCol) to fc.getLong(dateCol))
+                    }
+                }
+            }
+            return datedIds
+                .sortedByDescending { it.second }
+                .take(maxTake)
+                .map { it.first }
+        }
+
+        // Priority 0 & 1: Two-Step Exact & Partial Category Lookup (<3ms, primary + secondary image_categories)
+        val tCatStart = System.currentTimeMillis()
+        if (distinctFastTerms.isNotEmpty()) {
+            try {
+                val exactCatIds = mutableListOf<String>()
+                val partialCatIds = mutableListOf<String>()
+                val lowerClean = cleanQuery.lowercase()
+                db.rawQuery("SELECT id, name FROM categories WHERE is_hidden = 0", null).use { cc ->
+                    while (cc.moveToNext()) {
+                        val cid = cc.getString(0)
+                        val cnameLower = cc.getString(1).trim().lowercase()
+                        if (cnameLower == lowerClean) {
+                            exactCatIds.add(cid)
+                        } else if (distinctFastTerms.any { term ->
+                                val tl = term.lowercase()
+                                cnameLower.contains(tl) || (cnameLower.length >= 2 && lowerClean.contains(cnameLower))
+                            }
+                        ) {
+                            partialCatIds.add(cid)
+                        }
+                    }
+                }
+
+                fun fetchIdsForCategoryBucket(catIds: List<String>, bucketLimit: Int) {
+                    if (catIds.isEmpty()) return
+                    val placeholders = catIds.joinToString(",") { "?" }
+                    val catSql = StringBuilder(
+                        """
+                        SELECT DISTINCT i.id
+                        FROM image_categories ic
+                        JOIN images i ON i.id = ic.image_id
+                        WHERE ic.category_id IN ($placeholders)
+                          AND i.is_recycled = 0 AND i.is_hidden = 0
+                        """.trimIndent()
+                    )
+                    val catArgs = catIds.toMutableList()
+                    appendFilterClauses(catSql, catArgs, filter)
+                    catSql.append(" ORDER BY ic.is_primary DESC, i.date_added DESC LIMIT ?")
+                    catArgs.add(bucketLimit.toString())
+                    db.rawQuery(catSql.toString(), catArgs.toTypedArray()).use { c ->
+                        val idCol = c.getColumnIndexOrThrow("id")
                         while (c.moveToNext()) {
                             matchingIds.add(c.getLong(idCol))
                         }
                     }
-                } catch (_: Exception) {}
+                }
+
+                fetchIdsForCategoryBucket(exactCatIds, safeLimit.coerceAtMost(140))
+                fetchIdsForCategoryBucket(partialCatIds, safeLimit.coerceAtMost(100))
+            } catch (e: Exception) {
+                try { android.util.Log.e("SearchPerf", "catSql failed", e) } catch (_: Throwable) {}
             }
         }
+        val catMs = System.currentTimeMillis() - tCatStart
 
-        // 2. Comprehensive LIKE search across images, ocr_data, analysis_metadata, and categories
-        val searchTermsList = (listOf(cleanQuery) + additionalTerms).filter { it.isNotBlank() }
-        if (searchTermsList.isNotEmpty()) {
-            val sqlBuilder = StringBuilder()
-            val args = mutableListOf<String>()
-
-            sqlBuilder.append("SELECT DISTINCT i.id FROM images i WHERE i.is_recycled = 0 AND i.is_hidden = 0")
-
-            // Additional filters
-            if (filter.onlyFavorites) {
-                sqlBuilder.append(" AND i.is_favorite = 1")
-            }
-            if (filter.startDate != null) {
-                sqlBuilder.append(" AND i.date_added >= ?")
-                args.add(filter.startDate.toString())
-            }
-            if (filter.endDate != null) {
-                sqlBuilder.append(" AND i.date_added <= ?")
-                args.add(filter.endDate.toString())
-            }
-            if (filter.categoryId != null) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM image_categories ic WHERE ic.image_id = i.id AND ic.category_id = ?)")
-                args.add(filter.categoryId)
-            }
-            if (filter.collectionId != null) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM image_collections col WHERE col.image_id = i.id AND col.collection_id = ?)")
-                args.add(filter.collectionId)
-            }
-            if (filter.contentType != null) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND a.content_type = ?)")
-                args.add(filter.contentType)
-            }
-            if (filter.tag != null) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND a.tags_csv LIKE ?)")
-                args.add("%${filter.tag}%")
-            }
-            if (filter.imageType == com.example.photo.model.ImageTypeFilter.SCREENSHOTS) {
-                sqlBuilder.append(" AND i.is_screenshot = 1")
-            } else if (filter.imageType == com.example.photo.model.ImageTypeFilter.PHOTOS) {
-                sqlBuilder.append(" AND i.is_screenshot = 0")
-            } else if (filter.imageType == com.example.photo.model.ImageTypeFilter.CODE) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND a.content_type = 'Code')")
-            } else if (filter.imageType == com.example.photo.model.ImageTypeFilter.DOCUMENTS) {
-                sqlBuilder.append(" AND EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND (a.content_type = 'Document' OR a.topic LIKE '%document%' OR a.topic LIKE '%bill%' OR a.topic LIKE '%receipt%'))")
-            }
-
-            // Keyword clauses
-            sqlBuilder.append(" AND (")
-            var firstTerm = true
-            for (term in searchTermsList) {
-                if (!firstTerm) sqlBuilder.append(" OR ")
-                firstTerm = false
-
-                val likeArg = "%$term%"
-                sqlBuilder.append("(i.filename LIKE ?")
-                args.add(likeArg)
-
-                if (ocrEnabled) {
-                    sqlBuilder.append(" OR EXISTS (SELECT 1 FROM ocr_data o WHERE o.image_id = i.id AND o.raw_text LIKE ?)")
-                    args.add(likeArg)
-                }
+        // Priority 2 & 3: Tags, Subtopic, Topic & Filename LIKE match (always runs, fast without reading OCR blobs)
+        val tFastStart = System.currentTimeMillis()
+        if (distinctFastTerms.isNotEmpty()) {
+            val fastSql = StringBuilder(
+                """
+                SELECT DISTINCT i.id
+                FROM images i
+                LEFT JOIN analysis_metadata a ON a.image_id = i.id
+                WHERE i.is_recycled = 0 AND i.is_hidden = 0
+                """.trimIndent()
+            )
+            val fastArgs = mutableListOf<String>()
+            appendFilterClauses(fastSql, fastArgs, filter)
+            fastSql.append(" AND (")
+            distinctFastTerms.forEachIndexed { idx, term ->
+                if (idx > 0) fastSql.append(" OR ")
+                val lowerLike = "%${term.lowercase()}%"
+                fastSql.append("(LOWER(i.filename) LIKE ? OR LOWER(a.tags_csv) LIKE ?")
+                fastArgs.add(lowerLike)
+                fastArgs.add(lowerLike)
                 if (topicEnabled) {
-                    sqlBuilder.append(" OR EXISTS (SELECT 1 FROM analysis_metadata a WHERE a.image_id = i.id AND (a.topic LIKE ? OR a.subtopic LIKE ? OR a.tags_csv LIKE ? OR a.concepts_csv LIKE ? OR a.ai_title LIKE ?))")
-                    args.add(likeArg)
-                    args.add(likeArg)
-                    args.add(likeArg)
-                    args.add(likeArg)
-                    args.add(likeArg)
+                    fastSql.append(" OR LOWER(a.subtopic) LIKE ? OR LOWER(a.topic) LIKE ?")
+                    fastArgs.add(lowerLike)
+                    fastArgs.add(lowerLike)
                 }
-                // Category match
-                sqlBuilder.append(" OR EXISTS (SELECT 1 FROM image_categories ic JOIN categories c ON ic.category_id = c.id WHERE ic.image_id = i.id AND c.name LIKE ?)")
-                args.add(likeArg)
-
-                sqlBuilder.append(")")
+                fastSql.append(")")
             }
-            sqlBuilder.append(");")
+            fastSql.append(") ORDER BY i.date_added DESC LIMIT ?")
+            fastArgs.add(100.toString())
 
             try {
-                val likeCursor = db.rawQuery(sqlBuilder.toString(), args.toTypedArray())
-                likeCursor.use { c ->
+                db.rawQuery(fastSql.toString(), fastArgs.toTypedArray()).use { c ->
                     val idCol = c.getColumnIndexOrThrow("id")
                     while (c.moveToNext()) {
                         matchingIds.add(c.getLong(idCol))
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                try { android.util.Log.e("SearchPerf", "fastSql failed", e) } catch (_: Throwable) {}
+            }
+        }
+        val fastMs = System.currentTimeMillis() - tFastStart
+
+        // Priority 4A: Standalone Literal FTS Virtual Table Query across ALL rows (no 400-row FTS cutoff!)
+        val tFtsStart = System.currentTimeMillis()
+        var primaryFtsHitCount = 0
+        val primaryFtsClauses = cleanQuery
+            .split(Regex("[^\\p{L}\\p{Nd}]+"))
+            .filter { it.length >= 2 }
+            .distinctBy { it.lowercase() }
+            .map { "$it*" }
+        if (primaryFtsClauses.isNotEmpty()) {
+            val primaryFtsQuery = primaryFtsClauses.joinToString(" OR ")
+            try {
+                val ftsHits = queryFtsStandalone(primaryFtsQuery, 120)
+                primaryFtsHitCount = ftsHits.size
+                matchingIds.addAll(ftsHits)
+            } catch (e: Exception) {
+                try { android.util.Log.e("SearchPerf", "primaryFts failed: $primaryFtsQuery", e) } catch (_: Throwable) {}
+            }
         }
 
-        return matchingIds.toList()
+        // Priority 5: Synonym/concept FTS expansion (>= 3 chars to prevent generic 'ok'/'id' noise)
+        if (matchingIds.size < safeLimit && additionalTerms.isNotEmpty()) {
+            val expClauses = additionalTerms
+                .flatMap { it.split(Regex("[^\\p{L}\\p{Nd}]+")) }
+                .filter { it.length >= 3 }
+                .map { "$it*" }
+                .filter { it !in primaryFtsClauses }
+                .distinctBy { it.lowercase() }
+                .take(12)
+            if (expClauses.isNotEmpty()) {
+                val expFtsQuery = expClauses.joinToString(" OR ")
+                try {
+                    val remaining = (safeLimit - matchingIds.size).coerceAtLeast(20)
+                    matchingIds.addAll(queryFtsStandalone(expFtsQuery, remaining))
+                } catch (e: Exception) {
+                    try { android.util.Log.e("SearchPerf", "expFts failed: $expFtsQuery", e) } catch (_: Throwable) {}
+                }
+            }
+        }
+        val ftsMs = System.currentTimeMillis() - tFtsStart
+
+        // Priority 4B: Bounded OCR & AI Substring LIKE Fallback (catches infixes like 'MySQL' for 'sql', or non-ASCII text)
+        val tLikeStart = System.currentTimeMillis()
+        if ((primaryFtsHitCount < 25 || matchingIds.size < 25) && cleanQuery.length >= 2) {
+            val sqlBuilder = StringBuilder("SELECT DISTINCT i.id FROM images i WHERE i.is_recycled = 0 AND i.is_hidden = 0")
+            val args = mutableListOf<String>()
+            appendFilterClauses(sqlBuilder, args, filter)
+
+            sqlBuilder.append(" AND (")
+            appendMultiFieldTermClause(sqlBuilder, args, cleanQuery, ocrEnabled, topicEnabled)
+            if (queryTokens.size > 1) {
+                sqlBuilder.append(" OR (")
+                queryTokens.forEachIndexed { idx, tok ->
+                    if (idx > 0) sqlBuilder.append(" AND ")
+                    appendMultiFieldTermClause(sqlBuilder, args, tok, ocrEnabled, topicEnabled)
+                }
+                sqlBuilder.append(")")
+            }
+            sqlBuilder.append(") ORDER BY i.date_added DESC LIMIT ?")
+            args.add(80.toString())
+
+            try {
+                db.rawQuery(sqlBuilder.toString(), args.toTypedArray()).use { c ->
+                    val idCol = c.getColumnIndexOrThrow("id")
+                    while (c.moveToNext()) {
+                        matchingIds.add(c.getLong(idCol))
+                    }
+                }
+            } catch (e: Exception) {
+                try { android.util.Log.e("SearchPerf", "likeFallback failed", e) } catch (_: Throwable) {}
+            }
+        }
+        val likeMs = System.currentTimeMillis() - tLikeStart
+
+        try {
+            android.util.Log.i(
+                "SearchPerf",
+                "searchImagesLimited('$cleanQuery') -> ${matchingIds.size} IDs in ${System.currentTimeMillis() - t0}ms (cat=${catMs}ms, fast=${fastMs}ms, fts=${ftsMs}ms, like=${likeMs}ms)"
+            )
+        } catch (_: Throwable) {}
+        return matchingIds.take(safeLimit)
     }
 
     // Overload for backward compatibility

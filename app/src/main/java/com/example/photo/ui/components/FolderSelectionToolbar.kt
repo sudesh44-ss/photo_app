@@ -5,12 +5,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.photo.ui.theme.AppIcons
 import com.example.photo.ui.theme.LocalAppColors
 
@@ -48,31 +49,33 @@ fun FolderSelectionToolbar(
 ) {
     val colors = LocalAppColors.current
     val isAllSelected = selectedCount > 0 && selectedCount == totalCount
+    val pillBackground = if (colors.isDark) Color(0xFF0E1014) else Color(0xFFFFFFFF)
+    val pillBorder = if (colors.isDark) Color(0x33FFFFFF) else Color(0x26000000)
 
     AnimatedVisibility(
         visible = isVisible,
         enter = slideInVertically { it } + fadeIn(),
         exit = slideOutVertically { it } + fadeOut(),
-        modifier = modifier
+        modifier = modifier.zIndex(20f)
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(CircleShape)
+                    .background(pillBackground, CircleShape)
                     .border(
                         width = 1.dp,
-                        color = colors.navBarBorder,
+                        color = pillBorder,
                         shape = CircleShape
                     ),
-                color = colors.navBarBackground,
-                shape = CircleShape
+                color = pillBackground,
+                shape = CircleShape,
+                tonalElevation = 0.dp,
+                shadowElevation = 6.dp
             ) {
                 Row(
                     modifier = Modifier

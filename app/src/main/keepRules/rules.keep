@@ -1,12 +1,39 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# R8 Keep Rules for Intelligence (Photo App) - consumed automatically from src/main/keepRules/
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve Kotlin metadata & annotations for reflection / serialization
+-keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
+
+# WorkManager ListenableWorker / CoroutineWorker reflection constructors
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class com.example.photo.engine.performance.AutoIndexWorker { *; }
+-keep class com.example.photo.engine.performance.ScreenshotScanWorker { *; }
+-keep class com.example.photo.engine.update.UpdateCheckWorker { *; }
+
+# Components declared in AndroidManifest.xml
+-keep class com.example.photo.MainActivity { *; }
+-keep class com.example.photo.engine.service.ScanForegroundService { *; }
+-keep class com.example.photo.engine.service.ScanActionReceiver { *; }
+
+# DataStore Preferences & Protobuf reflection
+-keep class androidx.datastore.** { *; }
+-keepclassmembers class * extends androidx.datastore.preferences.protobuf.GeneratedMessageLite { *; }
+
+# App data models, navigation destinations, search & update metadata models
+-keep class com.example.photo.model.** { *; }
+-keep class com.example.photo.navigation.** { *; }
+-keep class com.example.photo.engine.update.GitHubReleaseInfo { *; }
+-keep class com.example.photo.engine.update.UpdateCheckResult { *; }
+-keep class com.example.photo.engine.update.UpdateUiState { *; }
+-keep class com.example.photo.engine.update.UpdateUiState$* { *; }
+-keep class com.example.photo.engine.search.** { *; }
+
+# Google ML Kit Text Recognition & Google AI Edge LiteRT / TensorFlow Lite JNI
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_text_common.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-keep class org.tensorflow.lite.** { *; }
+-keepclassmembers class * {
+    @org.tensorflow.lite.annotations.UsedByReflection *;
+}

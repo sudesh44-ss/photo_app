@@ -40,7 +40,12 @@ object ConceptTaxonomy {
             parent = "Payment",
             children = emptyList(),
             related = listOf("Banking", "Digital Payment"),
-            triggerKeywords = setOf("upi", "gpay", "phonepe", "paytm", "bhim", "vpa", "okaxis", "okhdfcbank", "oksbi")
+            triggerKeywords = setOf(
+                "upi", "upi id", "upi ref", "utr", "vpa",
+                "gpay", "phonepe", "paytm", "bhim",
+                "@ok", "@ybl", "@paytm", "@ibl",
+                "okaxis", "okhdfcbank", "oksbi", "okicici"
+            )
         ),
         "Banking" to TaxonomyNode(
             canonicalName = "Banking",
@@ -214,6 +219,36 @@ object ConceptTaxonomy {
         "flight ticket" to "Tickets & Bookings",
         "google maps" to "Maps & Navigation"
     )
+
+    /**
+     * Lightweight offline synonym/domain-signal expansions for search tokens
+     * (used to match real-world OCR artifacts alongside canonical categories & concepts).
+     */
+    private val SEARCH_SYNONYM_MAP: Map<String, List<String>> = mapOf(
+        "upi" to listOf("@ok", "@ybl", "@paytm", "@ibl", "upi id", "upi ref", "bhim", "gpay", "phonepe", "paytm", "vpa", "utr"),
+        "payment" to listOf("upi", "utr", "transaction", "debited", "credited", "gpay", "phonepe", "paytm", "paid"),
+        "paid" to listOf("upi", "payment", "transaction", "utr", "gpay", "phonepe", "paytm"),
+        "bank" to listOf("sbi", "hdfc", "icici", "axis", "ifsc", "neft", "rtgs", "imps", "statement", "passbook"),
+        "banking" to listOf("bank", "sbi", "hdfc", "icici", "axis", "ifsc", "neft", "rtgs", "imps", "statement"),
+        "sbi" to listOf("state bank", "oksbi", "@oksbi"),
+        "hdfc" to listOf("okhdfcbank", "hdfc bank"),
+        "icici" to listOf("okicici", "icici bank"),
+        "axis" to listOf("okaxis", "axis bank"),
+        "receipt" to listOf("invoice", "bill", "total", "subtotal", "gst", "tax"),
+        "bill" to listOf("invoice", "receipt", "due", "total", "electricity", "recharge"),
+        "invoice" to listOf("receipt", "bill", "gst", "total"),
+        "ticket" to listOf("pnr", "boarding pass", "irctc", "flight", "train", "seat", "gate", "booking"),
+        "flight" to listOf("airline", "boarding pass", "pnr", "airport", "terminal"),
+        "train" to listOf("irctc", "pnr", "railway", "coach", "berth"),
+        "order" to listOf("amazon", "flipkart", "myntra", "order placed", "shipped", "tracking", "delivery"),
+        "code" to listOf("kotlin", "java", "python", "function", "class", "error", "exception", "git"),
+        "error" to listOf("exception", "stack trace", "fatal", "failed", "crash", "traceback")
+    )
+
+    fun getQuerySynonymExpansions(term: String): List<String> {
+        val key = term.trim().lowercase(Locale.ROOT)
+        return SEARCH_SYNONYM_MAP[key].orEmpty()
+    }
 
     /**
      * Normalizes a raw string or variant into a canonical concept name.
