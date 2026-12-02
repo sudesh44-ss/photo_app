@@ -97,6 +97,10 @@ class ScanCoordinator private constructor(private val context: Context) {
                     return@launch
                 }
 
+                if (current.state == ScanState.COMPLETED || current.state == ScanState.NO_IMAGES_FOUND) {
+                    repository.markInitialScanCompleted()
+                }
+
                 // Step 2: Deep AI Intelligence Analysis Pipeline
                 repository.analyzePendingScreenshots(
                     analysisMode = analysisDepth,
@@ -159,9 +163,11 @@ class ScanCoordinator private constructor(private val context: Context) {
     }
 
     private fun recoverInterruptedScanState() {
-        try {
-            repository.queueDao.resetStaleProcessing(timeoutMs = 30_000L)
-        } catch (_: Exception) {}
+        coordinatorScope.launch {
+            try {
+                repository.queueDao.resetStaleProcessing(timeoutMs = 30_000L)
+            } catch (_: Exception) {}
+        }
 
         val lastProgress = preferences.loadLastScanProgress() ?: return
         // If the process was terminated while actively running, recover gracefully to PAUSED state

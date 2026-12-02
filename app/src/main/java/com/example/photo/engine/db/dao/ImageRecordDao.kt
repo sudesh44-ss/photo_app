@@ -102,13 +102,91 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         }
     }
 
-    open fun getAllActiveImages(): List<ScreenshotItem> {
+    open fun getTotalImageCount(): Int {
+        if (!hasLiveDatabase) return 0
+        val cursor = db.rawQuery("SELECT COUNT(*) FROM images;", null)
+        return cursor.use { if (it.moveToNext()) it.getInt(0) else 0 }
+    }
+
+    /**
+     * Fast startup slice for the Home screen ("Recently Added") avoiding full-table scan
+     * and megabytes of OCR text so initial DB readiness finishes in milliseconds.
+     */
+    open fun getInitialHomeActiveImages(limit: Int = 50): List<ScreenshotItem> {
+        if (!hasLiveDatabase) return getAllActiveImages().take(limit)
+        val safeLimit = limit.coerceAtLeast(1)
         val query = """
             SELECT i.*, 
                    ic.category_id,
                    ic.provenance AS category_provenance,
-                   (SELECT GROUP_CONCAT(category_id, ',') FROM image_categories WHERE image_id = i.id AND is_primary = 0) AS additional_cat_ids,
-                   (SELECT GROUP_CONCAT(collection_id, ',') FROM image_collections WHERE image_id = i.id) AS collection_ids,
+                   NULL AS additional_cat_ids,
+                   NULL AS collection_ids,
+                   a.ai_title, a.ai_description, a.topic, a.subtopic,
+                   a.content_type, a.purpose, a.source_platform,
+                   a.tags_csv, a.concepts_csv, a.confidence,
+                   a.confidence_level, a.uncertainty_reasons_csv, a.explanation,
+                   a.model_version,
+                   NULL AS ocr_text, o.ocr_quality
+            FROM images i
+            LEFT JOIN image_categories ic ON i.id = ic.image_id AND ic.is_primary = 1
+            LEFT JOIN analysis_metadata a ON i.id = a.image_id
+            LEFT JOIN ocr_data o ON i.id = o.image_id
+            WHERE i.is_recycled = 0 AND i.is_hidden = 0
+            ORDER BY i.date_added DESC
+            LIMIT ?;
+        """.trimIndent()
+
+        val cursor = db.rawQuery(query, arrayOf(safeLimit.toString()))
+        return cursor.use { parseCursorToScreenshots(it) }
+    }
+
+    private fun loadAdditionalCategoryMap(): Map<Long, List<String>> {
+        val map = HashMap<Long, MutableList<String>>()
+        val cursor = db.rawQuery(
+            "SELECT image_id, category_id FROM image_categories WHERE is_primary = 0;",
+            null
+        )
+        cursor.use { c ->
+            val imgCol = c.getColumnIndexOrThrow("image_id")
+            val catCol = c.getColumnIndexOrThrow("category_id")
+            while (c.moveToNext()) {
+                val catId = c.getString(catCol)
+                if (!catId.isNullOrBlank()) {
+                    map.getOrPut(c.getLong(imgCol)) { mutableListOf() }.add(catId)
+                }
+            }
+        }
+        return map
+    }
+
+    private fun loadCollectionMap(): Map<Long, List<String>> {
+        val map = HashMap<Long, MutableList<String>>()
+        val cursor = db.rawQuery(
+            "SELECT image_id, collection_id FROM image_collections;",
+            null
+        )
+        cursor.use { c ->
+            val imgCol = c.getColumnIndexOrThrow("image_id")
+            val colCol = c.getColumnIndexOrThrow("collection_id")
+            while (c.moveToNext()) {
+                val colId = c.getString(colCol)
+                if (!colId.isNullOrBlank()) {
+                    map.getOrPut(c.getLong(imgCol)) { mutableListOf() }.add(colId)
+                }
+            }
+        }
+        return map
+    }
+
+    open fun getAllActiveImages(): List<ScreenshotItem> {
+        val additionalCatsByImage = if (hasLiveDatabase) loadAdditionalCategoryMap() else null
+        val collectionsByImage = if (hasLiveDatabase) loadCollectionMap() else null
+        val query = """
+            SELECT i.*, 
+                   ic.category_id,
+                   ic.provenance AS category_provenance,
+                   NULL AS additional_cat_ids,
+                   NULL AS collection_ids,
                    a.ai_title, a.ai_description, a.topic, a.subtopic,
                    a.content_type, a.purpose, a.source_platform,
                    a.tags_csv, a.concepts_csv, a.confidence,
@@ -124,7 +202,13 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         """.trimIndent()
 
         val cursor = db.rawQuery(query, null)
-        return cursor.use { parseCursorToScreenshots(it) }
+        return cursor.use {
+            parseCursorToScreenshots(
+                cursor = it,
+                additionalCatsByImage = additionalCatsByImage,
+                collectionsByImage = collectionsByImage
+            )
+        }
     }
 
     data class ThumbnailCacheUpdate(
@@ -742,7 +826,11 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         db.update("images", cv, "id = ?", arrayOf(id.toString()))
     }
 
-    private fun parseCursorToScreenshots(cursor: Cursor): List<ScreenshotItem> {
+    private fun parseCursorToScreenshots(
+        cursor: Cursor,
+        additionalCatsByImage: Map<Long, List<String>>? = null,
+        collectionsByImage: Map<Long, List<String>>? = null
+    ): List<ScreenshotItem> {
         val list = mutableListOf<ScreenshotItem>()
         val idCol = cursor.getColumnIndexOrThrow("id")
         val uriCol = cursor.getColumnIndexOrThrow("uri")
@@ -797,12 +885,14 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
             val uriStr = cursor.getString(uriCol)
             val tags = if (tagsCol != -1 && !cursor.isNull(tagsCol)) cursor.getString(tagsCol).split(",").filter { it.isNotBlank() } else emptyList()
             val concepts = if (conceptsCol != -1 && !cursor.isNull(conceptsCol)) cursor.getString(conceptsCol).split(",").filter { it.isNotBlank() } else emptyList()
-            val collectionIds = if (collCol != -1 && !cursor.isNull(collCol)) {
-                cursor.getString(collCol).split(",").filter { it.isNotBlank() }
-            } else emptyList()
-            val additionalCategoryIds = if (addCatCol != -1 && !cursor.isNull(addCatCol)) {
-                cursor.getString(addCatCol).split(",").filter { it.isNotBlank() }
-            } else emptyList()
+            val collectionIds = collectionsByImage?.get(id)
+                ?: if (collCol != -1 && !cursor.isNull(collCol)) {
+                    cursor.getString(collCol).split(",").filter { it.isNotBlank() }
+                } else emptyList()
+            val additionalCategoryIds = additionalCatsByImage?.get(id)
+                ?: if (addCatCol != -1 && !cursor.isNull(addCatCol)) {
+                    cursor.getString(addCatCol).split(",").filter { it.isNotBlank() }
+                } else emptyList()
             val analysisTimestamp = if (timeCol != -1 && !cursor.isNull(timeCol)) cursor.getLong(timeCol) else null
             val provStr = if (provCol != -1 && !cursor.isNull(provCol)) cursor.getString(provCol) else null
             val confLevelStr = if (confLevelCol != -1 && !cursor.isNull(confLevelCol)) cursor.getString(confLevelCol) else null

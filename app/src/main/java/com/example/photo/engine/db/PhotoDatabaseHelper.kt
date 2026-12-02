@@ -33,6 +33,7 @@ class PhotoDatabaseHelper(context: Context) : SQLiteOpenHelper(
         try {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_images_active_lookup ON images(is_hidden, is_recycled, date_added DESC);")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_image_categories_img ON image_categories(image_id);")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_image_categories_cat_img ON image_categories(category_id, image_id);")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_image_collections_img ON image_collections(image_id);")
         } catch (_: Exception) {}
     }

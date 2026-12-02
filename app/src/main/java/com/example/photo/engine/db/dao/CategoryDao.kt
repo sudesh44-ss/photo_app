@@ -82,10 +82,15 @@ open class CategoryDao(private val db: SQLiteDatabase) {
         val whereClause = if (includeHidden) "" else "WHERE c.is_hidden = 0"
         val query = """
             SELECT c.*, 
-                   (SELECT COUNT(*) FROM image_categories ic 
-                    JOIN images i ON ic.image_id = i.id 
-                    WHERE ic.category_id = c.id AND i.is_recycled = 0 AND i.is_hidden = 0) AS image_count
+                   COALESCE(counts.cnt, 0) AS image_count
             FROM categories c
+            LEFT JOIN (
+                SELECT ic.category_id, COUNT(*) AS cnt
+                FROM image_categories ic
+                JOIN images i ON ic.image_id = i.id
+                WHERE i.is_recycled = 0 AND i.is_hidden = 0
+                GROUP BY ic.category_id
+            ) counts ON counts.category_id = c.id
             $whereClause
             ORDER BY c.is_user_created DESC, c.created_at DESC, image_count DESC, c.name ASC;
         """.trimIndent()

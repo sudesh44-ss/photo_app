@@ -79,10 +79,23 @@ import com.example.photo.ui.theme.getCategoryPastelColor
  *   center bold title + gray item count cleanly filling width with balanced padding.
  * - Anti-overlap contentPadding: bottom = 96.dp.
  */
+/**
+ * Onboarding screen routing rule:
+ * Render "Start Device Scan" strictly for true first-time installs before any initial scan completes.
+ */
+internal fun shouldShowOnboardingEmptyState(
+    isInitialLoadComplete: Boolean,
+    hasCompletedInitialScan: Boolean,
+    totalIndexedCount: Int
+): Boolean = isInitialLoadComplete && !hasCompletedInitialScan && totalIndexedCount == 0
+
 @Composable
 fun HomeScreen(
     items: List<ScreenshotItem>,
     categories: List<CategoryItem>,
+    isInitialLoadComplete: Boolean = true,
+    hasCompletedInitialScan: Boolean = items.isNotEmpty(),
+    totalIndexedCount: Int = items.size,
     onNavigateToSearch: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToLibrary: () -> Unit,
@@ -123,7 +136,14 @@ fun HomeScreen(
             isScanning = isScanning
         )
 
-        if (items.isEmpty()) {
+        if (!isInitialLoadComplete) {
+            // While initial DB snapshot resolves under SplashScreen, never compose or flash empty onboarding
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.background)
+            )
+        } else if (shouldShowOnboardingEmptyState(isInitialLoadComplete, hasCompletedInitialScan, totalIndexedCount)) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -189,62 +209,64 @@ fun HomeScreen(
                 }
 
                 // Recently Added Screenshots
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = AppSpacing.lg),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Recently Added",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textPrimary
-                            )
-                        )
-                        Text(
-                            text = "View all",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.textPrimary
-                            ),
-                            modifier = Modifier.clickable(onClick = onNavigateToLibrary)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    val recentItems = remember(items) { items.take(10) }
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = AppSpacing.lg),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(recentItems, key = { it.id }) { item ->
-                            Box(
-                                modifier = Modifier
-                                    .size(110.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .border(1.dp, colors.border, RoundedCornerShape(18.dp))
-                            ) {
-                                ScreenshotGridItem(
-                                    item = item,
-                                    isSelected = false,
-                                    isSelectionMode = false,
-                                    onClick = {
-                                        if (onScreenshotWithContextClick != null) {
-                                            onScreenshotWithContextClick(item, recentItems)
-                                        } else {
-                                            onScreenshotClick(item)
-                                        }
-                                    },
-                                    onLongClick = {}
+                if (items.isNotEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppSpacing.lg),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Recently Added",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary
                                 )
+                            )
+                            Text(
+                                text = "View all",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textPrimary
+                                ),
+                                modifier = Modifier.clickable(onClick = onNavigateToLibrary)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val recentItems = remember(items) { items.take(10) }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = AppSpacing.lg),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(recentItems, key = { it.id }) { item ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(110.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .border(1.dp, colors.border, RoundedCornerShape(18.dp))
+                                ) {
+                                    ScreenshotGridItem(
+                                        item = item,
+                                        isSelected = false,
+                                        isSelectionMode = false,
+                                        onClick = {
+                                            if (onScreenshotWithContextClick != null) {
+                                                onScreenshotWithContextClick(item, recentItems)
+                                            } else {
+                                                onScreenshotClick(item)
+                                            }
+                                        },
+                                        onLongClick = {}
+                                    )
+                                }
                             }
                         }
+                        Spacer(modifier = Modifier.height(AppSpacing.xl))
                     }
-                    Spacer(modifier = Modifier.height(AppSpacing.xl))
                 }
 
                 // Discovered Categories (Glass Capsule Cards)

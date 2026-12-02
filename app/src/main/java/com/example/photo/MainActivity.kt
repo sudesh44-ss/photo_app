@@ -11,7 +11,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -78,17 +80,16 @@ class MainActivity : ComponentActivity() {
     private var contentObserver: ContentObserver? = null
     private var isContentObserverRegistered = false
     private var viewModelRef: MainViewModel? = null
+    private val mainViewModel: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val onCreateStartMs = android.os.SystemClock.elapsedRealtime()
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        try {
-            NotificationHelper.ensureAllChannels(applicationContext)
-            AutoIndexWorker.scheduleContentTrigger(applicationContext)
-            ScreenshotScanWorker.schedulePeriodicScan(applicationContext, intervalHours = 6)
-            UpdateCheckWorker.schedulePeriodicCheck(applicationContext)
-        } catch (_: Exception) {}
+        viewModelRef = mainViewModel
+        splashScreen.setKeepOnScreenCondition { !mainViewModel.isInitialReady.value }
 
         val handler = Handler(Looper.getMainLooper())
         var syncRunnable: Runnable? = null
@@ -111,20 +112,40 @@ class MainActivity : ComponentActivity() {
         AppImageLoader.get(this)
 
         setContent {
-            val viewModel: MainViewModel = viewModel()
-            viewModelRef = viewModel
+            val viewModel = mainViewModel
             val themeMode by viewModel.themeMode.collectAsState()
+            val homeUiState by viewModel.homeUiState.collectAsState()
 
             LaunchedEffect(Unit) {
                 handleIntent(intent)
-                viewModel.runStartupDeltaSync()
-                viewModel.checkForAppUpdate(userInitiated = false)
+            }
+
+            // Defer WorkManager scheduling, delta sync, and update check until after initial Home frame draws
+            // so Splash -> Home cold start stays well below 2.0s without SQLite/WorkManager contention.
+            LaunchedEffect(homeUiState.isReady) {
+                if (homeUiState.isReady) {
+                    kotlinx.coroutines.delay(500L)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        try {
+                            NotificationHelper.ensureAllChannels(applicationContext)
+                            AutoIndexWorker.scheduleContentTrigger(applicationContext)
+                            ScreenshotScanWorker.schedulePeriodicScan(applicationContext, intervalHours = 6)
+                            UpdateCheckWorker.schedulePeriodicCheck(applicationContext)
+                        } catch (_: Exception) {}
+                    }
+                    viewModel.runStartupDeltaSync()
+                    viewModel.checkForAppUpdate(userInitiated = false)
+                }
             }
 
             PhotoTheme(themeMode = themeMode) {
                 PhotoAppContent(viewModel = viewModel)
             }
         }
+        android.util.Log.i(
+            "StartupPerf",
+            "MainActivity.onCreate completed in ${android.os.SystemClock.elapsedRealtime() - onCreateStartMs}ms"
+        )
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -204,6 +225,7 @@ fun PhotoAppContent(viewModel: MainViewModel) {
     val gridColumns by viewModel.gridColumns.collectAsState()
 
     // Core Data
+    val homeUiState by viewModel.homeUiState.collectAsState()
     val activeItems by viewModel.activeItems.collectAsState()
     val allItems by viewModel.allItems.collectAsState()
     val categories by viewModel.categories.collectAsState()
@@ -306,6 +328,15 @@ fun PhotoAppContent(viewModel: MainViewModel) {
 
     var isProgrammaticTabScroll by remember { mutableStateOf(false) }
     var preferAnimateBackToHome by remember { mutableStateOf(false) }
+    var pagerOffscreenReady by remember { mutableStateOf(false) }
+
+    // Pre-warm adjacent HorizontalPager tab only after initial Home frame renders cleanly
+    LaunchedEffect(homeUiState.isReady) {
+        if (homeUiState.isReady && !pagerOffscreenReady) {
+            androidx.compose.runtime.withFrameNanos { }
+            pagerOffscreenReady = true
+        }
+    }
 
     // Bidirectional Sync (Swipe -> ViewModel): update currentTab once HorizontalPager settles on a new page
     LaunchedEffect(pagerState) {
@@ -400,21 +431,24 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                 if (target === RootTabsNavigationKey) {
                     HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 1,
+                        beyondViewportPageCount = if (pagerOffscreenReady) 1 else 0,
                         userScrollEnabled = !isTabMultiSelectActive,
                         key = { page -> tabs[page].name },
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
                         when (tabs[page]) {
                             MainTab.HOME -> HomeScreen(
-                                items = activeItems,
-                                categories = categories,
+                                items = homeUiState.items,
+                                categories = homeUiState.categories,
+                                isInitialLoadComplete = homeUiState.isReady,
+                                hasCompletedInitialScan = homeUiState.hasCompletedInitialScan,
+                                totalIndexedCount = homeUiState.totalIndexedCount,
                                 onNavigateToSearch = { viewModel.switchTab(MainTab.SEARCH) },
                                 onNavigateToSettings = { viewModel.navigateTo(Screen.Settings) },
                                 onNavigateToLibrary = { viewModel.navigateTo(Screen.Library) },
                                 onNavigateToScan = { viewModel.navigateTo(Screen.Scan) },
                                 onNavigateToRecycleBin = { viewModel.navigateTo(Screen.RecycleBin) },
-                                onScreenshotClick = { item -> viewModel.openViewer(item.id, activeItems.take(10)) },
+                                onScreenshotClick = { item -> viewModel.openViewer(item.id, homeUiState.items.take(10)) },
                                 onScreenshotWithContextClick = { item, list -> viewModel.openViewer(item.id, list) },
                                 onCategoryClick = { cat -> viewModel.navigateTo(Screen.CategoryDetail(cat.id)) },
                                 isScanning = scanProgress.state.isRunning,

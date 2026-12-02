@@ -71,6 +71,14 @@ data class SearchUiState(
     val searchResults: List<ScreenshotItem> = emptyList()
 )
 
+data class HomeUiState(
+    val items: List<ScreenshotItem> = emptyList(),
+    val categories: List<CategoryItem> = emptyList(),
+    val isReady: Boolean = false,
+    val hasCompletedInitialScan: Boolean = false,
+    val totalIndexedCount: Int = 0
+)
+
 /**
  * Main application ViewModel orchestrating UI state, navigation, repository operations, and user preferences.
  */
@@ -213,9 +221,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ids.isNotEmpty()
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    // Active Library Items (excluding recycled, hidden, and optimistically pending-hidden items)
-    val activeItems: StateFlow<List<ScreenshotItem>> =
-        combine(allItems, _filterCriteria, _sortOrder, pendingHiddenIds, pendingHiddenCategoryIds) { items, filter, sort, pendingHidden, pendingHiddenCats ->
+    private data class ActiveItemsSnapshot(
+        val items: List<ScreenshotItem> = emptyList(),
+        val isReady: Boolean = false
+    )
+
+    private val _activeItemsSnapshot: StateFlow<ActiveItemsSnapshot> =
+        combine(
+            combine(allItems, repository.isInitialLoadComplete) { items, isLoaded -> items to isLoaded },
+            _filterCriteria,
+            _sortOrder,
+            pendingHiddenIds,
+            pendingHiddenCategoryIds
+        ) { (items, isLoaded), filter, sort, pendingHidden, pendingHiddenCats ->
             var result = items.filterNot {
                 it.isRecycled || it.isHidden || it.id in pendingHidden ||
                 (it.categoryId != null && it.categoryId in pendingHiddenCats) ||
@@ -232,16 +250,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 result = result.filter { filter.collectionId in it.collectionIds }
             }
 
-            when (sort) {
+            val sorted = when (sort) {
                 SortOrder.RECENTLY_ADDED -> result.sortedByDescending { it.dateAdded }
                 SortOrder.OLDEST -> result.sortedBy { it.dateAdded }
                 SortOrder.NAME -> result.sortedBy { it.filename.lowercase() }
                 SortOrder.RELEVANCE -> result
                 SortOrder.RECENTLY_ANALYZED -> result.sortedByDescending { it.analysisTimestamp ?: 0L }
             }
+            ActiveItemsSnapshot(items = sorted, isReady = isLoaded)
         }
             .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, ActiveItemsSnapshot())
+
+    // Active Library Items (excluding recycled, hidden, and optimistically pending-hidden items)
+    val activeItems: StateFlow<List<ScreenshotItem>> =
+        _activeItemsSnapshot.map { it.items }
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _forceInitialReady = MutableStateFlow(false)
+
+    init {
+        // Hard 1200ms fail-safe ceiling so native Splash Screen NEVER stays locked if storage or DB stalls
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(1200L)
+            _forceInitialReady.value = true
+        }
+    }
+
+    // Atomic Home UI State for splash dismissal & zero-flash initial Home rendering
+    val homeUiState: StateFlow<HomeUiState> =
+        combine(
+            _activeItemsSnapshot,
+            categories,
+            repository.hasCompletedInitialScan,
+            repository.totalIndexedCount,
+            _forceInitialReady
+        ) { snapshot, cats, hasCompletedScan, totalCount, forcedReady ->
+            HomeUiState(
+                items = snapshot.items,
+                categories = cats,
+                isReady = snapshot.isReady || forcedReady,
+                hasCompletedInitialScan = hasCompletedScan,
+                totalIndexedCount = totalCount
+            )
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeUiState())
+
+    val isInitialReady: StateFlow<Boolean> =
+        combine(homeUiState, _forceInitialReady) { state, forcedReady ->
+            state.isReady || forcedReady
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     // Recycled Items
     val recycledItems: StateFlow<List<ScreenshotItem>> = repository.recycledItems

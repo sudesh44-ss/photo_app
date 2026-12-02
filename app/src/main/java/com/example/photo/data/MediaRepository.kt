@@ -195,6 +195,38 @@ class MediaRepository(private val context: Context) {
     val offlineOcrEngine: OfflineOcrEngine by lazy { OfflineOcrEngine(ocrDao) }
     val aiModelManager: AiModelManager by lazy { AiModelManager(context) }
     val hiddenVaultManager: HiddenVaultManager by lazy { HiddenVaultManager(context, imageRecordDao) }
+    val userPreferencesRepository: UserPreferencesRepository by lazy { UserPreferencesRepository.getInstance(context) }
+
+    private val _isInitialLoadComplete = MutableStateFlow(false)
+    val isInitialLoadComplete: StateFlow<Boolean> = _isInitialLoadComplete.asStateFlow()
+
+    private val _hasCompletedInitialScan = MutableStateFlow(false)
+    val hasCompletedInitialScan: StateFlow<Boolean> = _hasCompletedInitialScan.asStateFlow()
+
+    private val _totalIndexedCount = MutableStateFlow(0)
+    val totalIndexedCount: StateFlow<Int> = _totalIndexedCount.asStateFlow()
+
+    suspend fun markInitialScanCompleted() {
+        @Suppress("SENSELESS_COMPARISON")
+        if (_hasCompletedInitialScan != null) {
+            _hasCompletedInitialScan.value = true
+        }
+        try {
+            userPreferencesRepository.setHasCompletedInitialScan(true)
+        } catch (_: Exception) {}
+    }
+
+    private fun markInitialScanCompletedAsync() {
+        @Suppress("SENSELESS_COMPARISON")
+        if (_hasCompletedInitialScan != null) {
+            _hasCompletedInitialScan.value = true
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                userPreferencesRepository.setHasCompletedInitialScan(true)
+            } catch (_: Exception) {}
+        }
+    }
 
     private val _items = MutableStateFlow<List<ScreenshotItem>>(emptyList())
     val items: StateFlow<List<ScreenshotItem>> = _items.asStateFlow()
@@ -298,6 +330,13 @@ class MediaRepository(private val context: Context) {
         _items.value = active
         _recycledItems.value = recycled
         _hiddenItems.value = hidden
+        @Suppress("SENSELESS_COMPARISON")
+        if (_totalIndexedCount != null) {
+            _totalIndexedCount.value = active.size + recycled.size + hidden.size
+        }
+        if (active.isNotEmpty() || recycled.isNotEmpty() || hidden.isNotEmpty()) {
+            markInitialScanCompletedAsync()
+        }
         recalculateCollectionCounts()
         updateAllExistingTags()
         prewarmMissingThumbnails()
@@ -407,15 +446,56 @@ class MediaRepository(private val context: Context) {
     }
 
     init {
-        // Load persisted library strictly on Dispatchers.IO so Main thread never drops startup frames
+        // Two-phase startup strictly on Dispatchers.IO:
+        // Phase 1 loads only Home essentials (onboarding flag, total count, categories, and newest 40 active items)
+        // in parallel with DataStore so Splash -> Home transitions cleanly without flashing onboarding.
+        // Phase 2 runs shortly after first frame to hydrate the full library, collections, tags, and thumbnails.
         CoroutineScope(Dispatchers.IO).launch {
+            val initStartMs = System.currentTimeMillis()
             try {
-                val persistedCategories = categoryDao.getAllCategories()
-                _categories.value = persistedCategories
-                val persistedHiddenCategories = categoryDao.getHiddenCategories()
-                _hiddenCategories.value = persistedHiddenCategories
+                val scannedBeforeDeferred = async(Dispatchers.IO) {
+                    try {
+                        userPreferencesRepository.getHasCompletedInitialScan()
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
 
-                val persistedCollections = collectionDao.getAllCollections()
+                val totalCount = try { imageRecordDao.getTotalImageCount() } catch (_: Throwable) { 0 }
+                val persistedCategories = try { categoryDao.getAllCategories() } catch (_: Throwable) { emptyList() }
+                val initialHomeImages = if (totalCount > 0) {
+                    try { imageRecordDao.getInitialHomeActiveImages(limit = 20) } catch (_: Throwable) { emptyList() }
+                } else {
+                    emptyList()
+                }
+
+                var scannedBefore = scannedBeforeDeferred.await()
+                if (!scannedBefore && (totalCount > 0 || try {
+                        AppPreferences(context).loadLastScanProgress()?.state == ScanState.COMPLETED
+                    } catch (_: Throwable) { false })
+                ) {
+                    scannedBefore = true
+                    markInitialScanCompletedAsync()
+                }
+
+                _categories.value = persistedCategories
+                if (initialHomeImages.isNotEmpty()) {
+                    _items.value = initialHomeImages
+                }
+                _hasCompletedInitialScan.value = scannedBefore
+                _totalIndexedCount.value = totalCount
+                _isInitialLoadComplete.value = true
+
+                val phase1Ms = System.currentTimeMillis() - initStartMs
+                android.util.Log.i(
+                    "StartupPerf",
+                    "Phase 1 initial snapshot ready in ${phase1Ms}ms (total=$totalCount, slice=${initialHomeImages.size}, scannedBefore=$scannedBefore)"
+                )
+
+                // Let first Compose frame & SplashScreen exit settle before heavy full-library SQLite/disk I/O
+                delay(450L)
+
+                val persistedCollections = try { collectionDao.getAllCollections() } catch (_: Throwable) { emptyList() }
                 if (persistedCollections.isNotEmpty()) {
                     val hasTagged = persistedCollections.any { it.id == "col_tagged" }
                     _collections.value = if (!hasTagged) {
@@ -431,11 +511,14 @@ class MediaRepository(private val context: Context) {
                         persistedCollections
                     }
                 }
+
+                val persistedHiddenCategories = categoryDao.getHiddenCategories()
+                _hiddenCategories.value = persistedHiddenCategories
                 val persistedHiddenCollections = collectionDao.getHiddenCollections()
                 _hiddenCollections.value = persistedHiddenCollections
 
                 val activeImages = imageRecordDao.getAllActiveImages()
-                if (activeImages.isNotEmpty()) {
+                if (activeImages.isNotEmpty() || _items.value.isNotEmpty()) {
                     _items.value = activeImages
                 }
                 val recycledImages = imageRecordDao.getAllRecycledImages()
@@ -445,6 +528,13 @@ class MediaRepository(private val context: Context) {
                 val hiddenImages = imageRecordDao.getAllHiddenImages()
                 if (hiddenImages.isNotEmpty()) {
                     _hiddenItems.value = hiddenImages
+                }
+
+                _totalIndexedCount.value = maxOf(totalCount, activeImages.size + recycledImages.size + hiddenImages.size)
+                if (activeImages.isNotEmpty() || recycledImages.isNotEmpty() || hiddenImages.isNotEmpty()) {
+                    if (!_hasCompletedInitialScan.value) {
+                        markInitialScanCompleted()
+                    }
                 }
 
                 recalculateCollectionCounts()
@@ -458,9 +548,17 @@ class MediaRepository(private val context: Context) {
                     updateAllExistingTags()
                 } catch (_: Exception) {}
 
+                val phase2Ms = System.currentTimeMillis() - initStartMs
+                android.util.Log.i(
+                    "StartupPerf",
+                    "Phase 2 full hydrate finished in ${phase2Ms}ms (active=${activeImages.size})"
+                )
+
                 prewarmMissingThumbnails()
-            } catch (e: Exception) {
-                android.util.Log.e("MediaRepository", "Background init failed", e)
+            } catch (t: Throwable) {
+                android.util.Log.e("MediaRepository", "Background init failed", t)
+            } finally {
+                _isInitialLoadComplete.value = true
             }
         }
     }
@@ -625,6 +723,9 @@ class MediaRepository(private val context: Context) {
                     pendingAnalysis = active.count { it.analysisTimestamp == null },
                     statusMessage = "Scan completed (${active.size} images indexed)"
                 )
+            }
+            if (finalState.state == ScanState.COMPLETED || finalState.state == ScanState.NO_IMAGES_FOUND) {
+                markInitialScanCompleted()
             }
             _scanProgress.value = finalState
             onProgressUpdate?.invoke(finalState)

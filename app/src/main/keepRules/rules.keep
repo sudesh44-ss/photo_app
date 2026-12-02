@@ -1,9 +1,16 @@
-# R8 Keep Rules for Intelligence (Photo App) - consumed automatically from src/main/keepRules/
+# R8 Keep Rules for Intelligence (Photo App) - mirrored with app/proguard-rules.pro
 
-# Preserve Kotlin metadata & annotations for reflection / serialization
--keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeVisibleTypeAnnotations
+-keep class kotlin.Metadata { *; }
+-keep class kotlin.text.** { *; }
 
-# WorkManager ListenableWorker / CoroutineWorker reflection constructors
+-keep class androidx.startup.** { *; }
+-keep class * implements androidx.startup.Initializer {
+    public <init>();
+    *;
+}
+
+-keep class androidx.work.** { *; }
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
@@ -11,29 +18,36 @@
 -keep class com.example.photo.engine.performance.ScreenshotScanWorker { *; }
 -keep class com.example.photo.engine.update.UpdateCheckWorker { *; }
 
-# Components declared in AndroidManifest.xml
--keep class com.example.photo.MainActivity { *; }
--keep class com.example.photo.engine.service.ScanForegroundService { *; }
--keep class com.example.photo.engine.service.ScanActionReceiver { *; }
+-keep class androidx.room.** { *; }
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+    *;
+}
+-keep class * extends androidx.room.migration.AutoMigrationSpec { *; }
+-keep class androidx.work.impl.WorkDatabase* { *; }
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Fts4 class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-dontwarn androidx.room.paging.**
 
-# DataStore Preferences & Protobuf reflection
--keep class androidx.datastore.** { *; }
+-keepclassmembers class * extends androidx.lifecycle.ViewModel {
+    public <init>(...);
+}
+
 -keepclassmembers class * extends androidx.datastore.preferences.protobuf.GeneratedMessageLite { *; }
+-keep class androidx.datastore.** { *; }
 
-# App data models, navigation destinations, search & update metadata models
--keep class com.example.photo.model.** { *; }
--keep class com.example.photo.navigation.** { *; }
--keep class com.example.photo.engine.update.GitHubReleaseInfo { *; }
--keep class com.example.photo.engine.update.UpdateCheckResult { *; }
--keep class com.example.photo.engine.update.UpdateUiState { *; }
--keep class com.example.photo.engine.update.UpdateUiState$* { *; }
--keep class com.example.photo.engine.search.** { *; }
-
-# Google ML Kit Text Recognition & Google AI Edge LiteRT / TensorFlow Lite JNI
 -keep class com.google.mlkit.** { *; }
--keep class com.google.android.gms.internal.mlkit_vision_text_common.** { *; }
+-keep class com.google.android.gms.** { *; }
+-dontwarn com.google.mlkit.**
 -keep class com.google.ai.edge.litert.** { *; }
 -keep class org.tensorflow.lite.** { *; }
 -keepclassmembers class * {
     @org.tensorflow.lite.annotations.UsedByReflection *;
 }
+
+-keepclassmembers class * {
+    @com.google.gson.annotations.SerializedName <fields>;
+    @kotlinx.serialization.Serializable <fields>;
+}
+-keep class com.example.photo.** { *; }
