@@ -268,6 +268,69 @@ class UnifiedImageIntelligenceEngineTest {
         assertFalse("Current analysis must not be flagged stale", validNotStale)
     }
 
+    @Test
+    fun nonScreenshotCameraAndWhatsAppPhotosClassifyAccuratelyWithoutScreenshotLeak() {
+        // 16:9 portrait Camera photo must classify as Camera Photo, NOT Mobile Screenshot
+        val cameraPortrait = createDummyFeatures(
+            keywords = listOf("mountain", "sky"),
+            width = 1800,
+            height = 4000,
+            aspectRatio = 2.22f,
+            isPortrait = true
+        )
+        val cameraResult = engine.analyze(
+            imageId = 501L,
+            bitmap = null,
+            ocrResult = NormalizedOcrResult(501L, "", "", "en", 0f, 0f, 0, 0, 0),
+            features = cameraPortrait,
+            visualEmbedding = FloatArray(512) { 0.05f },
+            modelVersion = "MobileCLIP-S0-INT8",
+            isScreenshot = false,
+            folderHint = "Camera"
+        )
+        assertEquals(ImageStructuralType.CAMERA_PHOTO, cameraResult.structuralType.structuralType)
+        assertEquals("Camera Photo", cameraResult.structuralType.structuralType.displayName)
+
+        // WhatsApp folder photo classifies cleanly as WhatsApp Media
+        val waFeatures = createDummyFeatures(
+            keywords = listOf("birthday", "cake"),
+            width = 1280,
+            height = 720,
+            aspectRatio = 1.77f,
+            isPortrait = false
+        )
+        val waResult = engine.analyze(
+            imageId = 502L,
+            bitmap = null,
+            ocrResult = NormalizedOcrResult(502L, "", "", "en", 0f, 0f, 0, 0, 0),
+            features = waFeatures,
+            visualEmbedding = FloatArray(512) { 0.05f },
+            modelVersion = "MobileCLIP-S0-INT8",
+            isScreenshot = false,
+            folderHint = "WhatsApp Images"
+        )
+        assertEquals(ImageStructuralType.WHATSAPP_MEDIA, waResult.structuralType.structuralType)
+
+        // Legacy non-screenshot erroneously tagged Mobile Screenshot is marked stale for refresh
+        val mislabeledCamera = ScreenshotItem(
+            id = 503L,
+            uri = android.net.TestUri("content://media/external/images/media/503"),
+            filePath = "/storage/emulated/0/DCIM/Camera/IMG_503.jpg",
+            filename = "IMG_503.jpg",
+            dateAdded = 1000L,
+            dateModified = 1000L,
+            isScreenshot = false,
+            contentType = "Mobile Screenshot",
+            analysisVersion = "Unified-v2:MobileCLIP-S0-INT8",
+            analysisTimestamp = 2000L
+        )
+        assertTrue(MediaRepository.isAnalysisStale(mislabeledCamera))
+        assertEquals("Camera", MediaRepository.inferSourcePlatformLabel(mislabeledCamera))
+
+        val properlyLabeledCamera = mislabeledCamera.copy(contentType = "Camera Photo")
+        assertFalse(MediaRepository.isAnalysisStale(properlyLabeledCamera))
+    }
+
     // ==========================================
     // HELPER BUILDERS
     // ==========================================

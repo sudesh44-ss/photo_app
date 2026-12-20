@@ -54,6 +54,7 @@ class HiddenVaultManager(
         private const val TAG = "HiddenVaultManager"
         private const val VAULT_FOLDER_NAME = "hidden_vault"
         private const val DEFAULT_RELATIVE_PATH = "Pictures/Screenshots/"
+        private const val DEFAULT_VIDEO_RELATIVE_PATH = "Movies/"
     }
 
     val vaultDir: File by lazy {
@@ -134,8 +135,9 @@ class HiddenVaultManager(
     ): SingleHideResult {
         try {
             val origUri = Uri.parse(entity.uriString)
+            val isVideoItem = entity.isVideo || entity.mimeType?.startsWith("video/", ignoreCase = true) == true
             var displayName: String = entity.originalDisplayName ?: entity.filename
-            var mimeType: String = entity.originalMimeType ?: entity.mimeType ?: "image/png"
+            var mimeType: String = entity.originalMimeType ?: entity.mimeType ?: if (isVideoItem) "video/mp4" else "image/png"
             var relativePath: String? = entity.originalRelativePath
             var dateTaken: Long? = entity.originalDateTaken
 
@@ -145,7 +147,7 @@ class HiddenVaultManager(
                     val projection = mutableListOf(
                         MediaStore.MediaColumns.DISPLAY_NAME,
                         MediaStore.MediaColumns.MIME_TYPE,
-                        MediaStore.Images.Media.DATE_TAKEN
+                        MediaStore.MediaColumns.DATE_TAKEN
                     ).apply {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             add(MediaStore.MediaColumns.RELATIVE_PATH)
@@ -156,7 +158,7 @@ class HiddenVaultManager(
                         if (cursor.moveToFirst()) {
                             val nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                             val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
-                            val dateIdx = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
+                            val dateIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
                             if (nameIdx != -1 && !cursor.isNull(nameIdx)) displayName = cursor.getString(nameIdx)
                             if (mimeIdx != -1 && !cursor.isNull(mimeIdx)) mimeType = cursor.getString(mimeIdx)
                             if (dateIdx != -1 && !cursor.isNull(dateIdx)) dateTaken = cursor.getLong(dateIdx)
@@ -177,12 +179,13 @@ class HiddenVaultManager(
                 relativePath = when {
                     path.contains("/DCIM/") -> "DCIM/" + path.substringAfter("/DCIM/").substringBeforeLast('/', "") + "/"
                     path.contains("/Pictures/") -> "Pictures/" + path.substringAfter("/Pictures/").substringBeforeLast('/', "") + "/"
+                    path.contains("/Movies/") -> "Movies/" + path.substringAfter("/Movies/").substringBeforeLast('/', "") + "/"
                     path.contains("/Download/") -> "Download/" + path.substringAfter("/Download/").substringBeforeLast('/', "") + "/"
-                    else -> DEFAULT_RELATIVE_PATH
+                    else -> if (isVideoItem) DEFAULT_VIDEO_RELATIVE_PATH else DEFAULT_RELATIVE_PATH
                 }.replace("//", "/")
             }
             if (relativePath.isNullOrBlank()) {
-                relativePath = DEFAULT_RELATIVE_PATH
+                relativePath = if (isVideoItem) DEFAULT_VIDEO_RELATIVE_PATH else DEFAULT_RELATIVE_PATH
             }
             if (dateTaken == null || dateTaken == 0L) {
                 dateTaken = entity.dateAdded
@@ -253,29 +256,45 @@ class HiddenVaultManager(
                 hiddenByFolderId = hiddenByFolderId ?: entity.hiddenByFolderId
             )
 
-            // Safely delete original from public storage
+            // Safely delete original from public storage:
+            // When All Files Access (`MANAGE_EXTERNAL_STORAGE`) is granted, remove directly without
+            // ever triggering Android's `Allow Glimpse to delete this photo?` confirmation popup (`103438.jpg`).
             var needsConsentUri: Uri? = null
+            val hasAllFiles = com.example.photo.engine.storage.MediaStorageManager.hasAllFilesAccess()
+            var directDeleted = false
+            if (hasAllFiles && entity.filePath.isNotBlank()) {
+                val origFile = File(entity.filePath)
+                if (!origFile.exists() || runCatching { origFile.delete() }.getOrDefault(false)) {
+                    directDeleted = true
+                    com.example.photo.engine.storage.MediaStorageManager.scanPathsAsync(
+                        context = context,
+                        paths = listOf(entity.filePath)
+                    )
+                }
+            }
+
             if (origUri.scheme == "content") {
                 try {
                     val deletedRows = context.contentResolver.delete(origUri, null, null)
                     Log.d(TAG, "Deleted original MediaStore URI $origUri, rows affected: $deletedRows")
                 } catch (e: SecurityException) {
-                    Log.i(TAG, "SecurityException on deleting $origUri (requires user confirmation on API 30+)")
-                    needsConsentUri = origUri
+                    if (!hasAllFiles && !directDeleted) {
+                        Log.i(TAG, "SecurityException on deleting $origUri (requires user confirmation on API 30+)")
+                        needsConsentUri = origUri
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "Could not delete original content URI $origUri: ${e.message}")
                 }
             }
 
-            // Direct file deletion attempt if direct path is accessible
-            try {
-                if (entity.filePath.isNotBlank()) {
+            if (!directDeleted && entity.filePath.isNotBlank()) {
+                runCatching {
                     val origFile = File(entity.filePath)
                     if (origFile.exists() && origFile.canWrite()) {
                         origFile.delete()
                     }
                 }
-            } catch (_: Exception) {}
+            }
 
             return SingleHideResult(success = true, uriNeedingConsent = needsConsentUri)
         } catch (e: Exception) {
@@ -334,12 +353,14 @@ class HiddenVaultManager(
             }
 
             val displayName = entity.originalDisplayName ?: entity.filename
-            val mimeType = entity.originalMimeType ?: entity.mimeType ?: "image/png"
-            val relativePath = (entity.originalRelativePath ?: DEFAULT_RELATIVE_PATH).let {
+            val isVideoItem = entity.isVideo || (entity.originalMimeType ?: entity.mimeType)?.startsWith("video/", ignoreCase = true) == true
+            val mimeType = entity.originalMimeType ?: entity.mimeType ?: if (isVideoItem) "video/mp4" else "image/png"
+            val defaultRel = if (isVideoItem) DEFAULT_VIDEO_RELATIVE_PATH else DEFAULT_RELATIVE_PATH
+            val relativePath = (entity.originalRelativePath ?: defaultRel).let {
                 if (it.endsWith("/")) it else "$it/"
             }
 
-            // 1. Insert into MediaStore with original metadata
+            // 1. Insert into MediaStore (Images or Video collection) with original metadata
             val contentValues = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
                 put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
@@ -348,13 +369,18 @@ class HiddenVaultManager(
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 entity.originalDateTaken?.let {
-                    put(MediaStore.Images.Media.DATE_TAKEN, it)
+                    put(MediaStore.MediaColumns.DATE_TAKEN, it)
                 }
-                put(MediaStore.Images.Media.DATE_ADDED, System.currentTimeMillis() / 1000)
+                put(MediaStore.MediaColumns.DATE_ADDED, System.currentTimeMillis() / 1000)
             }
 
+            val targetCollectionUri = if (isVideoItem) {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
             val restoredUri = try {
-                context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
+                context.contentResolver.insert(targetCollectionUri, contentValues)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to insert restored entry in MediaStore: ${e.message}")
                 null

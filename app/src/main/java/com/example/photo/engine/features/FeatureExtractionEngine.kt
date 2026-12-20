@@ -266,11 +266,16 @@ class FeatureExtractionEngine {
     private fun extractSignificantKeywords(text: String, wordCount: Int): List<String> {
         if (text.isBlank()) return emptyList()
 
-        // Clean punctuation and tokenize
+        // Clean punctuation and tokenize, filtering non-lexical OCR gibberish
         val tokens = text.lowercase(Locale.ROOT)
             .replace(Regex("[^a-zA-Z0-9_\\-\\s]"), " ")
             .split(Regex("\\s+"))
-            .filter { it.length > 2 && !STOPWORDS.contains(it) && !it.matches(Regex("\\d+")) }
+            .filter {
+                it.length > 2 &&
+                    !STOPWORDS.contains(it) &&
+                    !it.matches(Regex("\\d+")) &&
+                    com.example.photo.engine.intelligence.OcrTagCleaner.isPlausibleSingleToken(it)
+            }
 
         // Frequency mapping
         val freqMap = mutableMapOf<String, Int>()

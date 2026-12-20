@@ -1,0 +1,207 @@
+.heroSection {
+  position: relative;
+  padding: 124px 0 84px;
+  overflow: hidden;
+  background-image: var(--spotlight-primary), var(--spotlight-secondary);
+}
+
+.heroGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 48px;
+  align-items: center;
+}
+
+.copyCol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 22px;
+}
+
+.emblemStage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  height: 96px;
+}
+
+.emblemHalo {
+  position: absolute;
+  inset: -18px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(107, 140, 255, 0.42) 0%,
+    rgba(167, 199, 255, 0.16) 45%,
+    transparent 74%
+  );
+  filter: blur(12px);
+  animation: haloPulse 4.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes haloPulse {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+}
+
+.emblemSvg {
+  position: relative;
+  z-index: 1;
+  filter: drop-shadow(0 12px 28px rgba(78, 110, 242, 0.42));
+}
+
+.launchBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  border: 1px solid var(--glass-border-specular);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.badgeDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-mint);
+  box-shadow: 0 0 10px var(--accent-mint);
+}
+
+.headline {
+  font-size: clamp(2.45rem, 5.5vw, 4.4rem);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  background: var(--headline-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  max-width: 15ch;
+}
+
+.subheadline {
+  font-size: clamp(1rem, 1.5vw, 1.18rem);
+  color: var(--text-secondary);
+  max-width: 56ch;
+  line-height: 1.6;
+}
+
+.trustRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.trustPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  border: 1px solid var(--glass-border-subtle);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ctaGroup {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.primaryCta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 24px;
+  border-radius: 999px;
+  background: var(--cta-primary-bg);
+  color: var(--cta-primary-text);
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  box-shadow: var(--cta-primary-shadow);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
+}
+
+.primaryCta:hover {
+  transform: translateY(-2px) scale(1.015);
+  filter: brightness(1.07);
+}
+
+.secondaryCta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 22px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  border: 1px solid var(--glass-border-specular);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.secondaryCta:hover {
+  background: var(--pill-bg-hover);
+  transform: translateY(-1px);
+}
+
+.deviceHint {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.deviceHint strong {
+  color: var(--accent-sky);
+  font-weight: 600;
+}
+
+.mockupCol {
+  display: flex;
+  justify-content: center;
+}
+
+@media (min-width: 1024px) {
+  .heroSection {
+    padding: 148px 0 110px;
+  }
+  .heroGrid {
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 56px;
+  }
+  .copyCol {
+    align-items: flex-start;
+    text-align: left;
+  }
+  .trustRow,
+  .ctaGroup {
+    justify-content: flex-start;
+  }
+}

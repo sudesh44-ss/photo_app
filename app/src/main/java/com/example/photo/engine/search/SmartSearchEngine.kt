@@ -1,5 +1,6 @@
 package com.example.photo.engine.search
 
+import com.example.photo.engine.ai.ConceptAnchorBank
 import com.example.photo.engine.db.dao.AnalysisDao
 import com.example.photo.engine.db.dao.ImageRecordDao
 import com.example.photo.engine.db.dao.SearchDao
@@ -334,15 +335,17 @@ class SmartSearchEngine(
         // Build per-token and query-wide offline synonym/concept expansions
         val perTokenSynonyms: Map<String, List<String>> = contentTokens.associateWith { tok ->
             val directSyns = ConceptTaxonomy.getQuerySynonymExpansions(tok)
+            val bankSyns = ConceptAnchorBank.expandOcrSynonyms(tok)
             val norm = ConceptTaxonomy.normalizeConceptName(tok).lowercase(Locale.ROOT)
             val related = if (contentTokens.size == 1) {
                 ConceptTaxonomy.getRelatedConcepts(tok).map { it.lowercase(Locale.ROOT) }
             } else {
                 emptyList()
             }
-            (directSyns + listOfNotNull(norm.takeIf { it.isNotBlank() && it != tok }) + related).distinct()
+            (directSyns + bankSyns + listOfNotNull(norm.takeIf { it.isNotBlank() && it != tok }) + related).distinct()
         }
         val querySynonymExpansions = (ConceptTaxonomy.getQuerySynonymExpansions(lowerQuery) +
+            ConceptAnchorBank.expandOcrSynonyms(lowerQuery) +
             perTokenSynonyms.values.flatten()).distinct()
 
         // Expand candidate search terms for SearchDao (synonyms + concepts)

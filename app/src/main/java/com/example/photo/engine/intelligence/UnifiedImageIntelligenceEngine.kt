@@ -1,6 +1,7 @@
 package com.example.photo.engine.intelligence
 
 import android.graphics.Bitmap
+import com.example.photo.engine.ai.SemanticSceneClassification
 import com.example.photo.engine.classification.ClassificationDecision
 import com.example.photo.engine.classification.ContentTypeDetector
 import com.example.photo.engine.classification.ContentTypeResult
@@ -38,7 +39,10 @@ class UnifiedImageIntelligenceEngine(
         userCorrectionCategory: String? = null,
         existingLibraryCategories: List<String> = emptyList(),
         learnedConceptBoosts: Map<String, Float> = emptyMap(),
-        startTimeMs: Long = System.currentTimeMillis()
+        startTimeMs: Long = System.currentTimeMillis(),
+        semanticClassification: SemanticSceneClassification? = null,
+        isScreenshot: Boolean = true,
+        folderHint: String? = null
     ): ImageUnderstandingResult {
         val evidenceList = mutableListOf<IntelligenceEvidence>()
         val rawConceptScores = mutableMapOf<String, Float>()
@@ -51,8 +55,14 @@ class UnifiedImageIntelligenceEngine(
             evidenceList.add(IntelligenceEvidence(source, desc, score, rel, canonical))
         }
 
-        // 1. Structural Image Type Assessment (Format distinction)
-        val structuralAssessment = assessStructuralType(bitmap, features, ocrResult)
+        // 1. Structural Image Type Assessment (Format distinction across Screenshots, Camera, WhatsApp, Documents)
+        val structuralAssessment = assessStructuralType(
+            bitmap = bitmap,
+            features = features,
+            ocrResult = ocrResult,
+            isScreenshot = isScreenshot,
+            folderHint = folderHint
+        )
         evidenceList.add(
             IntelligenceEvidence(
                 sourceType = EvidenceSourceType.LIGHTWEIGHT_ALGORITHM,
@@ -116,7 +126,7 @@ class UnifiedImageIntelligenceEngine(
         val contentTypeResult = contentTypeDetector.detectContentType(features, rawOcrText)
         mapContentTypeToConcepts(contentTypeResult, ::addConceptScore)
 
-        // 6. Real Vision AI Embedding Signal
+        // 6. Real Vision AI Embedding Signal (512D MobileCLIP-S0 zero-OCR scene classification)
         val visualEmbeddingPresent = visualEmbedding != null && visualEmbedding.isNotEmpty()
         if (visualEmbeddingPresent) {
             val dim = visualEmbedding!!.size
@@ -133,6 +143,17 @@ class UnifiedImageIntelligenceEngine(
                     )
                 )
             }
+        }
+        val confidentSceneLabel = semanticClassification?.primaryLabel
+        if (!confidentSceneLabel.isNullOrBlank()) {
+            val pct = (semanticClassification.bestScore * 100).toInt()
+            addConceptScore(
+                concept = confidentSceneLabel,
+                score = 0.92f + (semanticClassification.bestScore * 0.45f),
+                source = EvidenceSourceType.VISION_AI_MODEL,
+                desc = "Zero-OCR MobileCLIP scene match '$confidentSceneLabel' ($pct%, margin +${"%.3f".format(Locale.ROOT, semanticClassification.margin)})",
+                rel = EvidenceReliability.HIGH
+            )
         }
 
         // 7. Context Signal: Existing Library Alignment
@@ -185,18 +206,25 @@ class UnifiedImageIntelligenceEngine(
         val purposeResult = purposeDetector.detectPurpose(features, contentTypeResult, rawOcrText)
 
         // 10. Topic & Subtopic Extraction
-        val mainTopic = deriveMainTopic(features, resolution.primaryConcept, contentTypeResult)
+        val mainTopic = if (!confidentSceneLabel.isNullOrBlank() && rawOcrText.isBlank()) {
+            confidentSceneLabel
+        } else {
+            deriveMainTopic(features, resolution.primaryConcept, contentTypeResult)
+        }
         val subtopic = deriveSubtopic(features, resolution.secondaryConcepts)
 
         // 11. Tags
-        val tags = (features.keywords.take(6) +
-                features.entities.domains +
-                features.entities.errorCodes +
-                resolution.allRankedConcepts.take(3).map { it.name })
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .take(10)
+        val semanticSynonymTags = if (!confidentSceneLabel.isNullOrBlank()) {
+            listOf(confidentSceneLabel)
+        } else {
+            emptyList()
+        }
+        val rawTags = (semanticSynonymTags +
+            features.keywords.take(6) +
+            features.entities.domains +
+            features.entities.errorCodes +
+            resolution.allRankedConcepts.take(3).map { it.name })
+        val tags = OcrTagCleaner.sanitizeTags(rawTags, limit = 10)
 
         // 12. Summary Generation & Grounded Explanation
         val summary = generateSummary(
@@ -292,13 +320,34 @@ class UnifiedImageIntelligenceEngine(
     private fun assessStructuralType(
         bitmap: Bitmap?,
         features: ExtractedFeatures,
-        ocrResult: NormalizedOcrResult
+        ocrResult: NormalizedOcrResult,
+        isScreenshot: Boolean = true,
+        folderHint: String? = null
     ): ImageTypeAssessment {
         val width = features.visualSignals.width
         val height = features.visualSignals.height
         val aspectRatio = features.visualSignals.aspectRatio
         val textDensity = features.visualSignals.textDensity
         val evidence = mutableListOf<String>()
+        val cleanHint = folderHint.orEmpty()
+
+        // Non-screenshot media (Camera, WhatsApp, Instagram, Pins, Downloads) must NEVER be labeled as Screenshots
+        if (!isScreenshot) {
+            if (textDensity > 80f && ocrResult.wordCount > 40) {
+                evidence.add("High text density ($textDensity words/MP) in non-screenshot photo")
+                return ImageTypeAssessment(ImageStructuralType.DOCUMENT_RECEIPT, 0.85f, evidence)
+            }
+            if (cleanHint.contains("whatsapp", ignoreCase = true)) {
+                evidence.add("Media stored in WhatsApp folder ($width x $height)")
+                return ImageTypeAssessment(ImageStructuralType.WHATSAPP_MEDIA, 0.90f, evidence)
+            }
+            if (ocrResult.wordCount in 3..25 && (aspectRatio in 0.85f..1.15f || width == height)) {
+                evidence.add("Square format with text overlay ($width x $height)")
+                return ImageTypeAssessment(ImageStructuralType.MEME_GRAPHIC, 0.78f, evidence)
+            }
+            evidence.add("Standard photo dimensions $width x $height${if (cleanHint.isNotBlank()) " in $cleanHint" else ""}")
+            return ImageTypeAssessment(ImageStructuralType.CAMERA_PHOTO, 0.88f, evidence)
+        }
 
         // Mobile Screenshot: Portrait, typical smartphone ratios (16:9 to 21:9)
         if (aspectRatio in 1.70f..2.35f && features.visualSignals.isPortrait) {

@@ -71,9 +71,22 @@ fun UpdateDialog(
         properties = DialogProperties(
             dismissOnBackPress = uiState !is UpdateUiState.Downloading,
             dismissOnClickOutside = uiState !is UpdateUiState.Downloading,
-            usePlatformDefaultWidth = false
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
         )
     ) {
+        val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        androidx.compose.runtime.SideEffect {
+            if (window != null) {
+                window.setDimAmount(if (colors.isDark) 0.72f else 0.45f)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    runCatching {
+                        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                        window.setBackgroundBlurRadius(GlimpseGlassTokens.WINDOW_BLUR_RADIUS_PX)
+                    }
+                }
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -196,7 +209,7 @@ fun UpdateDialog(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Intelligence v${uiState.currentVersion} matches the latest release on GitHub.",
+                                text = "Glimpse v${uiState.currentVersion} matches the latest release on GitHub.",
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = 13.sp,
                                     color = colors.textSecondary
@@ -306,7 +319,7 @@ fun UpdateDialog(
                         ) {
                             Text(
                                 text = if (uiState.needsInstallPermission) {
-                                    "Allow \"Install unknown apps\" for Intelligence in system settings. Installation will resume automatically when you return."
+                                    "Allow \"Install unknown apps\" for Glimpse in system settings. Installation will resume automatically when you return."
                                 } else {
                                     "The update package (${uiState.release.apkAssetName}) has finished downloading and is ready to install."
                                 },

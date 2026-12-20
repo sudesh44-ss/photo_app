@@ -200,6 +200,7 @@ fun HiddenPhotosScreen(
                             selectedIds + item.id
                         }
                     },
+                    onDragSelectChange = { selectedIds = it },
                     contentPadding = PaddingValues(
                         top = AppSpacing.sm,
                         bottom = if (isSelectionMode) 100.dp else AppSpacing.subScreenBottomPadding,

@@ -1,10 +1,22 @@
 package com.example.photo
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.example.photo.data.UserPreferencesRepository
 import com.example.photo.model.ScreenshotItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import sun.misc.Unsafe
 
 /**
@@ -16,6 +28,39 @@ import sun.misc.Unsafe
  * - Preservation of image metadata, categories, and tags across trash/restore cycles
  */
 class RecycleBinSynchronizationValidationTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun testRecycleBinGridViewPreferenceDefaultsFalseAndPersists() = runBlocking {
+        val prefsFile = File(tempFolder.root, "recycle_bin_view_prefs.preferences_pb")
+        val job1 = Job()
+        val scope1 = CoroutineScope(job1 + Dispatchers.IO)
+        val ds1 = PreferenceDataStoreFactory.create(
+            scope = scope1,
+            produceFile = { prefsFile }
+        )
+        val repo1 = UserPreferencesRepository(ds1)
+        assertFalse(repo1.getIsRecycleBinGridView())
+        assertFalse(repo1.isRecycleBinGridViewFlow.first())
+
+        repo1.setIsRecycleBinGridView(true)
+        assertTrue(repo1.getIsRecycleBinGridView())
+        assertTrue(repo1.isRecycleBinGridViewFlow.first())
+        job1.cancelAndJoin()
+        delay(50)
+
+        val job2 = Job()
+        val scope2 = CoroutineScope(job2 + Dispatchers.IO)
+        val ds2 = PreferenceDataStoreFactory.create(
+            scope = scope2,
+            produceFile = { prefsFile }
+        )
+        val repo2 = UserPreferencesRepository(ds2)
+        assertTrue(repo2.getIsRecycleBinGridView())
+        job2.cancelAndJoin()
+    }
 
     private fun createDummyScreenshotItem(
         id: Long,

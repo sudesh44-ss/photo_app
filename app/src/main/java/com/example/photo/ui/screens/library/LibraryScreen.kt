@@ -20,12 +20,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -57,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.photo.model.CategoryItem
@@ -66,9 +70,11 @@ import com.example.photo.model.ScreenshotItem
 import com.example.photo.model.SortOrder
 import com.example.photo.ui.components.ConfirmationDialog
 import com.example.photo.ui.components.FilterSheet
-import com.example.photo.ui.components.GlassTopBar
+import com.example.photo.ui.components.FrostedHeaderGridScaffold
+import com.example.photo.ui.components.GlimpseMultiSelectDock
+import com.example.photo.ui.components.GridMultiSelectActions
 import com.example.photo.ui.components.ScreenshotGrid
-import com.example.photo.ui.components.SelectionToolbar
+import com.example.photo.ui.components.SelectionTopBar
 import com.example.photo.ui.components.SortSheet
 import com.example.photo.ui.theme.AmoledBackground
 import com.example.photo.ui.theme.AppIcons
@@ -115,12 +121,19 @@ fun LibraryScreen(
     onAddTagsSelected: (Set<Long>, List<String>) -> Unit = { _, _ -> },
     onHideSelected: (Set<Long>) -> Unit = {},
     onUnhideSelected: (Set<Long>) -> Unit = {},
+    onArchiveSelected: ((Set<Long>) -> Unit)? = null,
+    onUnarchiveSelected: ((Set<Long>) -> Unit)? = null,
     onDeleteSelected: () -> Unit,
+    multiSelectActions: GridMultiSelectActions? = null,
+    onSetSelectedIds: ((Set<Long>) -> Unit)? = null,
     onScreenshotClick: (ScreenshotItem) -> Unit,
     onScreenshotWithContextClick: ((ScreenshotItem, List<ScreenshotItem>) -> Unit)? = null,
+    onNavigateToSwipeOrganizer: (() -> Unit)? = null,
     onBackClick: () -> Unit,
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
+    jumpToItemId: Long? = null,
+    onConsumeJumpToItem: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -144,81 +157,47 @@ fun LibraryScreen(
             .fillMaxSize()
             .background(colors.background)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top Bar
-            GlassTopBar(
-                title = "Image Library",
-                onBackClick = {
-                    if (isSelectionMode) {
-                        onCloseSelection()
-                    } else {
-                        onBackClick()
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showSortSheet = true }) {
-                        Icon(
-                            imageVector = AppIcons.Sort,
-                            contentDescription = "Sort",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    IconButton(onClick = { showFilterSheet = true }) {
-                        if (filterCriteria.isActive) {
-                            BadgedBox(
-                                badge = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.textPrimary)
-                                    )
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.FilterTune,
-                                    contentDescription = "Filters",
-                                    tint = colors.textPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        } else {
-                            Icon(
-                                imageVector = AppIcons.FilterTune,
-                                contentDescription = "Filters",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
+        FrostedHeaderGridScaffold(
+            featherHeight = 28.dp,
+            gridTopGap = 14.dp,
+            surfaceBg = if (isSelectionMode) Color(0xF2000000) else colors.background,
+            header = {
+                // Contextual Top Selection Header vs Standard Top Bar
+                if (isSelectionMode) {
+                    SelectionTopBar(
+                        selectedCount = selectedIds.size,
+                        totalCount = items.size,
+                        onCloseSelection = onCloseSelection,
+                        onSelectAllToggle = { onSelectAllToggle(items) }
+                    )
+                } else {
+                    ScreenshotsLibraryTopBar(
+                        title = "Screenshots Library",
+                        onBackClick = onBackClick,
+                        hasItems = items.isNotEmpty(),
+                        isFilterActive = filterCriteria.isActive,
+                        onCleanClick = onNavigateToSwipeOrganizer,
+                        onSortClick = { showSortSheet = true },
+                        onFilterClick = { showFilterSheet = true },
+                        onSelectClick = {
+                            items.firstOrNull()?.let { onToggleSelect(it.id) }
                         }
-                    }
-
-                    if (!isSelectionMode && items.isNotEmpty()) {
-                        IconButton(onClick = { onToggleSelect(items.first().id) }) {
-                            Icon(
-                                imageVector = AppIcons.Check,
-                                contentDescription = "Multi-select",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+                    )
                 }
-            )
-
+            }
+        ) { topGridPadding ->
             // Grid View with Pull-to-Refresh
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = onRefresh,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                modifier = Modifier.fillMaxSize()
             ) {
                 ScreenshotGrid(
                     items = items,
                     columns = columns,
                     gridState = gridState,
+                    jumpToItemId = jumpToItemId,
+                    onConsumeJumpToItem = onConsumeJumpToItem,
                     selectedIds = selectedIds,
                     isSelectionMode = isSelectionMode,
                     onItemClick = { item ->
@@ -233,56 +212,52 @@ fun LibraryScreen(
                     onItemLongClick = { item ->
                         onToggleSelect(item.id)
                     },
+                    onDragSelectChange = if (onSetSelectedIds != null) {
+                        { newSet -> onSetSelectedIds(newSet) }
+                    } else null,
+                    fastScrollTopPadding = topGridPadding,
                     contentPadding = PaddingValues(
                         start = AppSpacing.sm,
                         end = AppSpacing.sm,
-                        top = AppSpacing.xs,
-                        bottom = if (isSelectionMode) 100.dp else AppSpacing.bottomScrollPadding
+                        top = topGridPadding,
+                        bottom = if (isSelectionMode) 116.dp else AppSpacing.bottomScrollPadding
                     )
                 )
             }
         }
 
-        // Selection Toolbar
-        SelectionToolbar(
-            selectedCount = selectedIds.size,
-            totalCount = items.size,
+        val resolvedActions = multiSelectActions ?: GridMultiSelectActions(
+            categories = categories,
+            collections = collections,
+            existingTags = allExistingTags,
+            onAddToCollection = onAddToCollectionSelected,
+            onMoveToCollection = onMoveToCollectionSelected,
+            onCreateCollection = onCreateCollection,
+            onAssignCategory = onAssignCategorySelected,
+            onCreateAndAssignCategory = onCreateAndAssignCategorySelected,
+            onAddTags = onAddTagsSelected,
+            onArchive = { ids -> onArchiveSelected?.invoke(ids) },
+            onUnarchive = { ids -> onUnarchiveSelected?.invoke(ids) },
+            onHideLock = onHideSelected,
+            onUnhideUnlock = onUnhideSelected,
+            onMoveToRecycleBin = { onDeleteSelected() }
+        )
+
+        GlimpseMultiSelectDock(
             isVisible = isSelectionMode,
-            onCloseSelection = onCloseSelection,
-            onSelectAllToggle = { onSelectAllToggle(items) },
-            onShareClick = {
-                val selectedItems = items.filter { it.id in selectedIds }
-                ShareHelper.shareImages(context, selectedItems)
-            },
-            onFavoriteClick = onFavoriteSelected,
-            onAddToCollectionClick = { showCollectionDialog = true },
-            onAssignCategoryClick = { showCategoryTagDialog = true },
-            onHideClick = {
-                val targetIds = selectedIds
-                val count = targetIds.size
-                onHideSelected(targetIds)
-                onCloseSelection()
-                scope.launch {
-                    val result = snackbarHostState.showSnackbar(
-                        message = "$count photo${if (count > 1) "s" else ""} moved to Hidden Photos",
-                        actionLabel = "Undo",
-                        duration = SnackbarDuration.Short
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        onUnhideSelected(targetIds)
-                    }
-                }
-            },
-            onDeleteClick = { showDeleteConfirm = true },
+            selectedItems = remember(items, selectedIds) { items.filter { it.id in selectedIds } },
+            selectedIds = selectedIds,
+            actions = resolvedActions,
+            onClearSelection = onCloseSelection,
             modifier = Modifier.align(Alignment.BottomCenter)
         )
 
-        SnackbarHost(
+        com.example.photo.ui.components.GlimpseGlassToastHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (isSelectionMode) 84.dp else 16.dp)
+                .padding(bottom = if (isSelectionMode) 96.dp else 16.dp)
         )
     }
 
@@ -328,7 +303,7 @@ fun LibraryScreen(
         var isCreatingCol by remember { mutableStateOf(false) }
         var newColName by remember { mutableStateOf("") }
 
-        AlertDialog(
+        com.example.photo.ui.components.GlimpseAlertDialog(
             onDismissRequest = { showCollectionDialog = false },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -545,7 +520,7 @@ fun LibraryScreen(
         var newTagInput by remember { mutableStateOf("") }
         var tagsToApply by remember { mutableStateOf(listOf<String>()) }
 
-        AlertDialog(
+        com.example.photo.ui.components.GlimpseAlertDialog(
             onDismissRequest = { showCategoryTagDialog = false },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -889,5 +864,175 @@ fun LibraryScreen(
             containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.surfaceElevated,
             modifier = Modifier.border(1.dp, if (!colors.isDark) Color(0x1F000000) else colors.border, RoundedCornerShape(AppRadii.cardLarge))
         )
+    }
+}
+
+/**
+ * Collision-free `Screenshots Library` top header (`103447.jpg`):
+ * Back button + weighted single-line Title slot (`Modifier.weight(1f)`) + compact `Clean` pill
+ * and trailing circular action icons (`Sort`, `Filter`, `Select`) that never overlap the title.
+ */
+@Composable
+private fun ScreenshotsLibraryTopBar(
+    title: String,
+    onBackClick: () -> Unit,
+    hasItems: Boolean,
+    isFilterActive: Boolean,
+    onCleanClick: (() -> Unit)?,
+    onSortClick: () -> Unit,
+    onFilterClick: () -> Unit,
+    onSelectClick: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.background)
+            .statusBarsPadding()
+            .height(56.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(colors.cardFill)
+                .border(1.dp, colors.border, CircleShape)
+                .clickable(onClick = onBackClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = AppIcons.ArrowBack,
+                contentDescription = "Back",
+                tint = colors.textPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            ),
+            textAlign = TextAlign.Start,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 10.dp)
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onCleanClick != null && hasItems) {
+                Row(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.cardFill)
+                        .border(1.dp, colors.border, CircleShape)
+                        .clickable { onCleanClick() }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Layers,
+                        contentDescription = "Swipe Clean",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Clean",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(colors.cardFill)
+                    .border(1.dp, colors.border, CircleShape)
+                    .clickable(onClick = onSortClick),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = AppIcons.Sort,
+                    contentDescription = "Sort",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(colors.cardFill)
+                    .border(1.dp, colors.border, CircleShape)
+                    .clickable(onClick = onFilterClick),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isFilterActive) {
+                    BadgedBox(
+                        badge = {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.textPrimary)
+                            )
+                        }
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.FilterTune,
+                            contentDescription = "Filters",
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = AppIcons.FilterTune,
+                        contentDescription = "Filters",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            if (hasItems) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(colors.cardFill)
+                        .border(1.dp, colors.border, CircleShape)
+                        .clickable(onClick = onSelectClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Check,
+                        contentDescription = "Multi-select",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 }

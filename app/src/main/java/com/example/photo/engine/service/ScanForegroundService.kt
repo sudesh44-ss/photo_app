@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.ServiceCompat
 import com.example.photo.model.ScanState
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,9 @@ class ScanForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var progressCollectorJob: Job? = null
 
+    @Volatile
+    private var scanWakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -48,48 +52,67 @@ class ScanForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action ?: ACTION_START
         val coordinator = ScanCoordinator.getInstance(this)
+        val action = intent?.action ?: if (coordinator.shouldAutoResumeSticky()) {
+            ACTION_RESUME
+        } else {
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         when (action) {
             ACTION_START -> {
-                // Must call startForeground immediately to comply with Android 5s startup window
-                val initialProgress = coordinator.scanProgress.value
-                val notification = ScanNotificationHelper.buildNotification(this, initialProgress)
+                val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                notificationManager?.cancel(ScanNotificationHelper.COMPLETION_NOTIFICATION_ID)
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ServiceCompat.startForeground(
-                        this,
-                        ScanNotificationHelper.NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                    )
-                } else {
-                    startForeground(ScanNotificationHelper.NOTIFICATION_ID, notification)
-                }
+                acquireWakeLock()
+
+                // Must call startForeground immediately to comply with Android 5s startup window
+                promoteToForeground(coordinator.scanProgress.value)
 
                 // Start observing coordinator progress and update notification
                 startProgressObserver()
 
-                val includeNonScreenshots = intent?.getBooleanExtra(EXTRA_INCLUDE_NON_SCREENSHOTS, false) ?: false
-                val analysisDepth = intent?.getStringExtra(EXTRA_ANALYSIS_DEPTH) ?: "Balanced"
+                val includeNonScreenshots = intent?.getBooleanExtra(EXTRA_INCLUDE_NON_SCREENSHOTS, true) ?: true
+                val analysisDepth = intent?.getStringExtra(EXTRA_ANALYSIS_DEPTH) ?: com.example.photo.data.AppPreferences.DEFAULT_ANALYSIS_DEPTH
 
                 // Execute the scan in coordinator
                 coordinator.executeScanPipeline(includeNonScreenshots, analysisDepth)
             }
             ACTION_PAUSE -> {
+                releaseWakeLock()
+                promoteToForeground(coordinator.scanProgress.value)
                 coordinator.pauseScan()
+                startProgressObserver()
             }
             ACTION_RESUME -> {
+                acquireWakeLock()
+                promoteToForeground(coordinator.scanProgress.value)
                 coordinator.resumeScan()
+                startProgressObserver()
             }
             ACTION_CANCEL -> {
+                releaseWakeLock()
                 coordinator.cancelScan()
                 stopForegroundAndSelf()
             }
         }
 
-        return START_NOT_STICKY
+        return START_STICKY
+    }
+
+    private fun promoteToForeground(progress: com.example.photo.model.ScanProgressInfo) {
+        val notification = ScanNotificationHelper.buildNotification(this, progress)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceCompat.startForeground(
+                this,
+                ScanNotificationHelper.NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            startForeground(ScanNotificationHelper.NOTIFICATION_ID, notification)
+        }
     }
 
     private fun startProgressObserver() {
@@ -99,22 +122,83 @@ class ScanForegroundService : Service() {
 
         progressCollectorJob = serviceScope.launch {
             coordinator.scanProgress.collectLatest { progress ->
-                if (progress.state == ScanState.COMPLETED ||
-                    progress.state == ScanState.CANCELLED ||
-                    progress.state == ScanState.FAILED
-                ) {
-                    stopForegroundAndSelf()
-                } else if (ScanNotificationHelper.shouldUpdateNotification(progress)) {
-                    val updatedNotification = ScanNotificationHelper.buildNotification(this@ScanForegroundService, progress)
-                    notificationManager?.notify(ScanNotificationHelper.NOTIFICATION_ID, updatedNotification)
+                when (progress.state) {
+                    ScanState.COMPLETED -> {
+                        releaseWakeLock()
+                        stopForegroundAndSelf()
+                        val repo = com.example.photo.data.MediaRepository.getInstance(this@ScanForegroundService)
+                        if (repo.isScanCompletionNotificationAllowed()) {
+                            ScanNotificationHelper.showScanCompleted(this@ScanForegroundService, progress)
+                        }
+                    }
+                    ScanState.CANCELLED,
+                    ScanState.FAILED,
+                    ScanState.NO_IMAGES_FOUND,
+                    ScanState.PERMISSION_MISSING -> {
+                        releaseWakeLock()
+                        notificationManager?.cancel(ScanNotificationHelper.NOTIFICATION_ID)
+                        stopForegroundAndSelf()
+                    }
+                    ScanState.PAUSED -> {
+                        releaseWakeLock()
+                        if (ScanNotificationHelper.shouldUpdateNotification(progress)) {
+                            val updatedNotification = ScanNotificationHelper.buildNotification(this@ScanForegroundService, progress)
+                            try {
+                                notificationManager?.notify(ScanNotificationHelper.NOTIFICATION_ID, updatedNotification)
+                            } catch (_: SecurityException) {
+                            }
+                        }
+                    }
+                    else -> {
+                        if (progress.state.isRunning) {
+                            acquireWakeLock()
+                        }
+                        if (ScanNotificationHelper.shouldUpdateNotification(progress)) {
+                            val updatedNotification = ScanNotificationHelper.buildNotification(this@ScanForegroundService, progress)
+                            try {
+                                notificationManager?.notify(ScanNotificationHelper.NOTIFICATION_ID, updatedNotification)
+                            } catch (_: SecurityException) {
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val lock = scanWakeLock ?: pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "Glimpse:LibraryScanLock"
+            ).apply {
+                setReferenceCounted(false)
+            }.also { scanWakeLock = it }
+            if (!lock.isHeld) {
+                lock.acquire(2L * 60L * 60L * 1000L) // 2-hour safety timeout
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            scanWakeLock?.let { lock ->
+                if (lock.isHeld) {
+                    lock.release()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun stopForegroundAndSelf() {
         isServiceRunning = false
+        releaseWakeLock()
         progressCollectorJob?.cancel()
+        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        notificationManager?.cancel(ScanNotificationHelper.NOTIFICATION_ID)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -127,6 +211,7 @@ class ScanForegroundService : Service() {
 
     override fun onDestroy() {
         isServiceRunning = false
+        releaseWakeLock()
         serviceScope.cancel()
         super.onDestroy()
     }

@@ -60,15 +60,16 @@ fun BulkCollectionDialog(
     onAddToCollection: (collectionId: String) -> Unit,
     onMoveToCollection: (collectionId: String) -> Unit,
     onCreateCollection: (name: String) -> CollectionItem = { CollectionItem(it, it) },
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initialMoveMode: Boolean = false
 ) {
     val context = LocalContext.current
     val colors = LocalAppColors.current
-    var isMoveMode by remember { mutableStateOf(false) }
+    var isMoveMode by remember(initialMoveMode) { mutableStateOf(initialMoveMode) }
     var isCreatingCol by remember { mutableStateOf(false) }
     var newColName by remember { mutableStateOf("") }
 
-    AlertDialog(
+    GlimpseAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -265,13 +266,12 @@ fun BulkCollectionDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textSecondary)
-            }
+            GlimpseSecondaryDialogButton(
+                text = "Cancel",
+                onClick = onDismiss
+            )
         },
-        shape = RoundedCornerShape(AppRadii.cardLarge),
-        containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.surfaceElevated,
-        modifier = Modifier.border(1.dp, if (!colors.isDark) Color(0x1F000000) else colors.border, RoundedCornerShape(AppRadii.cardLarge))
+        shape = RoundedCornerShape(AppRadii.cardLarge)
     )
 }
 
@@ -297,7 +297,7 @@ fun BulkCategoryTagDialog(
     var newTagInput by remember { mutableStateOf("") }
     var tagsToApply by remember { mutableStateOf(listOf<String>()) }
 
-    AlertDialog(
+    GlimpseAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -629,12 +629,11 @@ fun BulkCategoryTagDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textSecondary)
-            }
+            GlimpseSecondaryDialogButton(
+                text = "Cancel",
+                onClick = onDismiss
+            )
         },
-        shape = RoundedCornerShape(AppRadii.cardLarge),
-        containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.surfaceElevated,
-        modifier = Modifier.border(1.dp, if (!colors.isDark) Color(0x1F000000) else colors.border, RoundedCornerShape(AppRadii.cardLarge))
+        shape = RoundedCornerShape(AppRadii.cardLarge)
     )
 }

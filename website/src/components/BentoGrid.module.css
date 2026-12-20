@@ -1,0 +1,150 @@
+.bentoGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+.bentoCard {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.3s ease;
+}
+
+.bentoCard:hover {
+  transform: translateY(-4px);
+  border-color: rgba(167, 199, 255, 0.36);
+}
+
+.cardHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.iconBadge {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1px solid var(--glass-border-specular);
+}
+
+.tagBadge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  border: 1px solid var(--glass-border-subtle);
+  color: var(--text-secondary);
+}
+
+.cardTitle {
+  font-size: 1.24rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin-bottom: 8px;
+}
+
+.cardDesc {
+  font-size: 0.92rem;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.chipList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.featureChip {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  border: 1px solid var(--glass-border-subtle);
+  color: var(--text-primary);
+}
+
+.privacyWide {
+  background: radial-gradient(
+      90% 110% at 100% 0%,
+      rgba(107, 140, 255, 0.14) 0%,
+      transparent 60%
+    ),
+    var(--glass-surface);
+}
+
+.privacyInner {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+  align-items: center;
+}
+
+.statStrip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.statBox {
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--pill-bg);
+  border: 1px solid var(--glass-border-subtle);
+  text-align: center;
+}
+
+.statVal {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--accent-sky);
+}
+
+.statLbl {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+@media (min-width: 768px) {
+  .bentoGrid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 18px;
+  }
+  .spanFull {
+    grid-column: span 2;
+  }
+  .privacyInner {
+    grid-template-columns: 1.25fr 1fr;
+    gap: 28px;
+  }
+}
+
+@media (min-width: 1100px) {
+  .bentoGrid {
+    grid-template-columns: repeat(12, 1fr);
+    gap: 20px;
+  }
+  .span7 {
+    grid-column: span 7;
+  }
+  .span5 {
+    grid-column: span 5;
+  }
+  .span4 {
+    grid-column: span 4;
+  }
+  .spanFull {
+    grid-column: span 12;
+  }
+}

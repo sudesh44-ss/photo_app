@@ -17,5 +17,6 @@ data class CollectionItem(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val isUserCreated: Boolean = !isAuto && !isFavoriteCollection && !isSavedCollection && !isTaggedCollection,
-    val isNew: Boolean = false
+    val isNew: Boolean = false,
+    val isPinned: Boolean = false
 )

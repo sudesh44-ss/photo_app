@@ -23,7 +23,10 @@ data class ImageEntity(
     val isScreenshot: Boolean = true,
     val isFavorite: Boolean = false,
     val isHidden: Boolean = false,
+    val isArchived: Boolean = false,
     val isRecycled: Boolean = false,
+    val isDuplicate: Boolean = false,
+    val isFailed: Boolean = false,
     val recycledAt: Long? = null,
     val status: String = "PENDING",
     val analysisVersion: String? = null,
@@ -36,7 +39,13 @@ data class ImageEntity(
     val hiddenByFolderId: String? = null,
     val thumbnailPath: String? = null,
     val cachedSourceModified: Long = 0L,
-    val cachedSourceSize: Long = 0L
+    val cachedSourceSize: Long = 0L,
+    val isVideo: Boolean = false,
+    val durationMs: Long = 0L,
+    val bucketId: String? = null,
+    val bucketName: String? = null,
+    val isSelfie: Boolean = false,
+    val hasCameraExif: Boolean = false
 )
 
 data class ExistingImageMeta(
@@ -45,13 +54,26 @@ data class ExistingImageMeta(
     val dateModified: Long,
     val sizeBytes: Long,
     val dhash: String?,
+    val isScreenshot: Boolean = true,
     val isHidden: Boolean = false,
+    val isArchived: Boolean = false,
     val isRecycled: Boolean,
+    val isDuplicate: Boolean = false,
+    val isFailed: Boolean = false,
     val status: String,
     val analysisTimestamp: Long?,
     val thumbnailPath: String? = null,
     val cachedSourceModified: Long = 0L,
-    val cachedSourceSize: Long = 0L
+    val cachedSourceSize: Long = 0L,
+    val isVideo: Boolean = false,
+    val durationMs: Long = 0L
+)
+
+data class SimilarityCandidateRecord(
+    val imageId: Long,
+    val dhash: String?,
+    val dateAddedMs: Long,
+    val currentSimilarGroupId: Long?
 )
 
 open class ImageRecordDao(private val db: SQLiteDatabase) {
@@ -74,7 +96,10 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
             put("is_screenshot", if (entity.isScreenshot) 1 else 0)
             put("is_favorite", if (entity.isFavorite) 1 else 0)
             put("is_hidden", if (entity.isHidden) 1 else 0)
+            put("is_archived", if (entity.isArchived) 1 else 0)
             put("is_recycled", if (entity.isRecycled) 1 else 0)
+            put("is_duplicate", if (entity.isDuplicate) 1 else 0)
+            put("is_failed", if (entity.isFailed) 1 else 0)
             put("recycled_at", entity.recycledAt)
             put("status", entity.status)
             put("analysis_version", entity.analysisVersion)
@@ -88,6 +113,12 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
             put("thumbnail_path", entity.thumbnailPath)
             put("cached_source_modified", entity.cachedSourceModified)
             put("cached_source_size", entity.cachedSourceSize)
+            put("is_video", if (entity.isVideo) 1 else 0)
+            put("duration_ms", entity.durationMs)
+            put("bucket_id", entity.bucketId)
+            put("bucket_name", entity.bucketName)
+            put("is_selfie", if (entity.isSelfie) 1 else 0)
+            put("has_camera_exif", if (entity.hasCameraExif) 1 else 0)
         }
         db.insertWithOnConflict("images", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -131,7 +162,7 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
             LEFT JOIN image_categories ic ON i.id = ic.image_id AND ic.is_primary = 1
             LEFT JOIN analysis_metadata a ON i.id = a.image_id
             LEFT JOIN ocr_data o ON i.id = o.image_id
-            WHERE i.is_recycled = 0 AND i.is_hidden = 0
+            WHERE i.is_video = 0 AND i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0
             ORDER BY i.date_added DESC
             LIMIT ?;
         """.trimIndent()
@@ -197,7 +228,7 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
             LEFT JOIN image_categories ic ON i.id = ic.image_id AND ic.is_primary = 1
             LEFT JOIN analysis_metadata a ON i.id = a.image_id
             LEFT JOIN ocr_data o ON i.id = o.image_id
-            WHERE i.is_recycled = 0 AND i.is_hidden = 0
+            WHERE i.is_video = 0 AND i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0
             ORDER BY i.date_added DESC;
         """.trimIndent()
 
@@ -209,6 +240,84 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
                 collectionsByImage = collectionsByImage
             )
         }
+    }
+
+    open fun getActiveScreenshots(limit: Int? = null): List<ScreenshotItem> {
+        if (!hasLiveDatabase) return emptyList()
+        val additionalCatsByImage = loadAdditionalCategoryMap()
+        val collectionsByImage = loadCollectionMap()
+        val limitClause = if (limit != null && limit > 0) "LIMIT $limit" else ""
+        val query = """
+            SELECT i.*, 
+                   ic.category_id,
+                   ic.provenance AS category_provenance,
+                   NULL AS additional_cat_ids,
+                   NULL AS collection_ids,
+                   a.ai_title, a.ai_description, a.topic, a.subtopic,
+                   a.content_type, a.purpose, a.source_platform,
+                   a.tags_csv, a.concepts_csv, a.confidence,
+                   a.confidence_level, a.uncertainty_reasons_csv, a.explanation,
+                   a.model_version,
+                   o.raw_text AS ocr_text, o.ocr_quality
+            FROM images i
+            LEFT JOIN image_categories ic ON i.id = ic.image_id AND ic.is_primary = 1
+            LEFT JOIN analysis_metadata a ON i.id = a.image_id
+            LEFT JOIN ocr_data o ON i.id = o.image_id
+            WHERE i.is_screenshot = 1 AND i.is_video = 0 AND i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0
+            ORDER BY i.date_added DESC
+            $limitClause;
+        """.trimIndent()
+
+        val cursor = db.rawQuery(query, null)
+        return cursor.use {
+            parseCursorToScreenshots(
+                cursor = it,
+                additionalCatsByImage = additionalCatsByImage,
+                collectionsByImage = collectionsByImage
+            )
+        }
+    }
+
+    open fun getActiveVideos(limit: Int? = null): List<ScreenshotItem> {
+        if (!hasLiveDatabase) return emptyList()
+        val collectionsByImage = loadCollectionMap()
+        val limitClause = if (limit != null && limit > 0) "LIMIT $limit" else ""
+        val query = """
+            SELECT i.*, 
+                   NULL AS category_id,
+                   NULL AS category_provenance,
+                   NULL AS additional_cat_ids,
+                   NULL AS collection_ids,
+                   NULL AS ai_title, NULL AS ai_description, NULL AS topic, NULL AS subtopic,
+                   NULL AS content_type, NULL AS purpose, NULL AS source_platform,
+                   NULL AS tags_csv, NULL AS concepts_csv, NULL AS confidence,
+                   NULL AS confidence_level, NULL AS uncertainty_reasons_csv, NULL AS explanation,
+                   NULL AS model_version,
+                   NULL AS ocr_text, NULL AS ocr_quality
+            FROM images i
+            WHERE i.is_video = 1 AND i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0
+            ORDER BY i.date_added DESC
+            $limitClause;
+        """.trimIndent()
+
+        val cursor = db.rawQuery(query, null)
+        return cursor.use {
+            parseCursorToScreenshots(
+                cursor = it,
+                collectionsByImage = collectionsByImage
+            )
+        }
+    }
+
+    open fun getRecentScreenshots(limit: Int = 10): List<ScreenshotItem> =
+        getActiveScreenshots(limit = limit.coerceAtLeast(1))
+
+    open fun updateIsScreenshotFlag(id: Long, isScreenshot: Boolean) {
+        if (!hasLiveDatabase) return
+        val cv = ContentValues().apply {
+            put("is_screenshot", if (isScreenshot) 1 else 0)
+        }
+        db.update("images", cv, "id = ?", arrayOf(id.toString()))
     }
 
     data class ThumbnailCacheUpdate(
@@ -251,7 +360,7 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
                 LEFT JOIN image_categories ic ON i.id = ic.image_id AND ic.is_primary = 1
                 LEFT JOIN analysis_metadata a ON i.id = a.image_id
                 LEFT JOIN ocr_data o ON i.id = o.image_id
-                WHERE i.is_recycled = 0 AND i.is_hidden = 0
+                WHERE i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0
                   AND i.id IN ($placeholders);
             """.trimIndent()
             val args = chunk.map { it.toString() }.toTypedArray()
@@ -358,7 +467,7 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
             LEFT JOIN image_categories ic ON i.id = ic.image_id AND ic.is_primary = 1
             LEFT JOIN analysis_metadata a ON i.id = a.image_id
             LEFT JOIN ocr_data o ON i.id = o.image_id
-            WHERE i.is_recycled = 0 AND i.is_hidden = 0
+            WHERE i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0
               AND a.tags_csv IS NOT NULL AND a.tags_csv != ''
             ORDER BY i.date_added DESC;
         """.trimIndent()
@@ -372,7 +481,7 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
             SELECT COUNT(*) 
             FROM images i
             JOIN analysis_metadata a ON i.id = a.image_id
-            WHERE i.is_recycled = 0 AND i.is_hidden = 0
+            WHERE i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0
               AND a.tags_csv IS NOT NULL AND a.tags_csv != '';
         """.trimIndent()
         val cursor = db.rawQuery(query, null)
@@ -463,6 +572,90 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         db.update("images", cv, "id = ?", arrayOf(id.toString()))
     }
 
+    open fun getAllArchivedImages(): List<ScreenshotItem> {
+        if (!hasLiveDatabase) return emptyList()
+        val additionalCatsByImage = loadAdditionalCategoryMap()
+        val collectionsByImage = loadCollectionMap()
+        val query = """
+            SELECT i.*, 
+                   ic.category_id,
+                   ic.provenance AS category_provenance,
+                   NULL AS additional_cat_ids,
+                   NULL AS collection_ids,
+                   a.ai_title, a.ai_description, a.topic, a.subtopic,
+                   a.content_type, a.purpose, a.source_platform,
+                   a.tags_csv, a.concepts_csv, a.confidence,
+                   a.confidence_level, a.uncertainty_reasons_csv, a.explanation,
+                   a.model_version,
+                   o.raw_text AS ocr_text, o.ocr_quality
+            FROM images i
+            LEFT JOIN image_categories ic ON i.id = ic.image_id AND ic.is_primary = 1
+            LEFT JOIN analysis_metadata a ON i.id = a.image_id
+            LEFT JOIN ocr_data o ON i.id = o.image_id
+            WHERE i.is_archived = 1 AND i.is_recycled = 0 AND i.is_hidden = 0
+            ORDER BY i.date_added DESC;
+        """.trimIndent()
+        val cursor = db.rawQuery(query, null)
+        return cursor.use {
+            parseCursorToScreenshots(
+                cursor = it,
+                additionalCatsByImage = additionalCatsByImage,
+                collectionsByImage = collectionsByImage
+            )
+        }
+    }
+
+    open fun setImagesArchived(ids: Set<Long>, isArchived: Boolean) {
+        if (ids.isEmpty() || !hasLiveDatabase) return
+        val cv = ContentValues().apply {
+            put("is_archived", if (isArchived) 1 else 0)
+        }
+        db.beginTransaction()
+        try {
+            ids.forEach { id ->
+                db.update("images", cv, "id = ?", arrayOf(id.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    open fun setImagesLocation(ids: Set<Long>, locationName: String?) {
+        if (ids.isEmpty() || !hasLiveDatabase) return
+        val clean = locationName?.trim()?.takeIf { it.isNotEmpty() }
+        val cv = ContentValues().apply {
+            if (clean != null) put("location_name", clean) else putNull("location_name")
+        }
+        db.beginTransaction()
+        try {
+            ids.forEach { id ->
+                db.update("images", cv, "id = ?", arrayOf(id.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    open fun updateImagesTimestamp(updates: Map<Long, Pair<Long, Long>>) {
+        if (updates.isEmpty() || !hasLiveDatabase) return
+        db.beginTransaction()
+        try {
+            updates.forEach { (id, times) ->
+                val cv = ContentValues().apply {
+                    put("date_added", times.first)
+                    put("date_modified", times.second)
+                    put("original_date_taken", times.first)
+                }
+                db.update("images", cv, "id = ?", arrayOf(id.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun setImagesHidden(ids: Set<Long>, isHidden: Boolean) {
         if (ids.isEmpty()) return
         val cv = ContentValues().apply {
@@ -530,7 +723,10 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
                 val scCol = c.getColumnIndexOrThrow("is_screenshot")
                 val favCol = c.getColumnIndexOrThrow("is_favorite")
                 val hidCol = c.getColumnIndex("is_hidden")
+                val archCol = c.getColumnIndex("is_archived")
                 val recCol = c.getColumnIndexOrThrow("is_recycled")
+                val dupCol = c.getColumnIndex("is_duplicate")
+                val failCol = c.getColumnIndex("is_failed")
                 val recAtCol = c.getColumnIndex("recycled_at")
                 val stCol = c.getColumnIndexOrThrow("status")
                 val verCol = c.getColumnIndex("analysis_version")
@@ -562,7 +758,10 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
                     isScreenshot = c.getInt(scCol) == 1,
                     isFavorite = c.getInt(favCol) == 1,
                     isHidden = if (hidCol != -1 && !c.isNull(hidCol)) c.getInt(hidCol) == 1 else false,
+                    isArchived = if (archCol != -1 && !c.isNull(archCol)) c.getInt(archCol) == 1 else false,
                     isRecycled = c.getInt(recCol) == 1,
+                    isDuplicate = if (dupCol != -1 && !c.isNull(dupCol)) c.getInt(dupCol) == 1 else false,
+                    isFailed = if (failCol != -1 && !c.isNull(failCol)) c.getInt(failCol) == 1 else false,
                     recycledAt = if (recAtCol != -1 && !c.isNull(recAtCol)) c.getLong(recAtCol) else null,
                     status = c.getString(stCol),
                     analysisVersion = if (verCol != -1 && !c.isNull(verCol)) c.getString(verCol) else null,
@@ -739,8 +938,8 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         val map = mutableMapOf<Long, ExistingImageMeta>()
         val cursor = db.rawQuery(
             """
-            SELECT id, uri, date_modified, size_bytes, dhash, is_hidden, is_recycled, status,
-                   analysis_timestamp, thumbnail_path, cached_source_modified, cached_source_size
+            SELECT id, uri, date_modified, size_bytes, dhash, is_screenshot, is_hidden, is_recycled, is_duplicate, is_failed, status,
+                   analysis_timestamp, thumbnail_path, cached_source_modified, cached_source_size, is_video, duration_ms
             FROM images
             """.trimIndent(),
             null
@@ -751,13 +950,18 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
             val modCol = c.getColumnIndexOrThrow("date_modified")
             val sizeCol = c.getColumnIndexOrThrow("size_bytes")
             val dhashCol = c.getColumnIndexOrThrow("dhash")
+            val scCol = c.getColumnIndex("is_screenshot")
             val hidCol = c.getColumnIndex("is_hidden")
             val recCol = c.getColumnIndexOrThrow("is_recycled")
+            val dupCol = c.getColumnIndex("is_duplicate")
+            val failCol = c.getColumnIndex("is_failed")
             val statusCol = c.getColumnIndexOrThrow("status")
             val tsCol = c.getColumnIndexOrThrow("analysis_timestamp")
             val thumbPathCol = c.getColumnIndex("thumbnail_path")
             val cachedModCol = c.getColumnIndex("cached_source_modified")
             val cachedSizeCol = c.getColumnIndex("cached_source_size")
+            val isVidCol = c.getColumnIndex("is_video")
+            val durCol = c.getColumnIndex("duration_ms")
             while (c.moveToNext()) {
                 val id = c.getLong(idCol)
                 map[id] = ExistingImageMeta(
@@ -766,13 +970,18 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
                     dateModified = c.getLong(modCol),
                     sizeBytes = c.getLong(sizeCol),
                     dhash = if (!c.isNull(dhashCol)) c.getString(dhashCol) else null,
+                    isScreenshot = if (scCol != -1 && !c.isNull(scCol)) c.getInt(scCol) == 1 else true,
                     isHidden = if (hidCol != -1 && !c.isNull(hidCol)) c.getInt(hidCol) == 1 else false,
                     isRecycled = c.getInt(recCol) == 1,
+                    isDuplicate = if (dupCol != -1 && !c.isNull(dupCol)) c.getInt(dupCol) == 1 else false,
+                    isFailed = if (failCol != -1 && !c.isNull(failCol)) c.getInt(failCol) == 1 else false,
                     status = c.getString(statusCol),
                     analysisTimestamp = if (!c.isNull(tsCol)) c.getLong(tsCol) else null,
                     thumbnailPath = if (thumbPathCol != -1 && !c.isNull(thumbPathCol)) c.getString(thumbPathCol) else null,
                     cachedSourceModified = if (cachedModCol != -1 && !c.isNull(cachedModCol)) c.getLong(cachedModCol) else 0L,
-                    cachedSourceSize = if (cachedSizeCol != -1 && !c.isNull(cachedSizeCol)) c.getLong(cachedSizeCol) else 0L
+                    cachedSourceSize = if (cachedSizeCol != -1 && !c.isNull(cachedSizeCol)) c.getLong(cachedSizeCol) else 0L,
+                    isVideo = if (isVidCol != -1 && !c.isNull(isVidCol)) c.getInt(isVidCol) == 1 else false,
+                    durationMs = if (durCol != -1 && !c.isNull(durCol)) c.getLong(durCol) else 0L
                 )
             }
         }
@@ -817,13 +1026,530 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         db.update("images", cv, "id = ?", arrayOf(id.toString()))
     }
 
+    fun updateFilenameAndPath(id: Long, newFilename: String, newFilePath: String? = null) {
+        val cv = ContentValues().apply {
+            put("filename", newFilename)
+            put("original_display_name", newFilename)
+            if (!newFilePath.isNullOrBlank()) {
+                put("file_path", newFilePath)
+            }
+        }
+        db.update("images", cv, "id = ?", arrayOf(id.toString()))
+    }
+
     fun markImageAnalyzed(id: Long, analysisVersion: String, timestamp: Long = System.currentTimeMillis()) {
         val cv = ContentValues().apply {
             put("status", "ANALYZED")
+            put("is_failed", 0)
             put("analysis_version", analysisVersion)
             put("analysis_timestamp", timestamp)
         }
         db.update("images", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    open fun updateCameraAndSelfieFlags(id: Long, isSelfie: Boolean, hasCameraExif: Boolean) {
+        if (!hasLiveDatabase) return
+        val cv = ContentValues().apply {
+            put("is_selfie", if (isSelfie) 1 else 0)
+            put("has_camera_exif", if (hasCameraExif) 1 else 0)
+        }
+        db.update("images", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    open fun updateEphemeralExpiryState(
+        id: Long,
+        ephemeralCategory: String?,
+        autoExpireEnabled: Boolean,
+        expiresAtTimestampMs: Long?
+    ) {
+        if (!hasLiveDatabase) return
+        val cv = ContentValues().apply {
+            if (ephemeralCategory.isNullOrBlank()) {
+                putNull("ephemeral_category")
+            } else {
+                put("ephemeral_category", ephemeralCategory)
+            }
+            put("auto_expire_enabled", if (autoExpireEnabled) 1 else 0)
+            if (expiresAtTimestampMs != null && expiresAtTimestampMs > 0L) {
+                put("expires_at_timestamp_ms", expiresAtTimestampMs)
+            } else {
+                putNull("expires_at_timestamp_ms")
+            }
+        }
+        db.update("images", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    open fun getDueExpiredImageIds(nowMs: Long = System.currentTimeMillis()): List<Long> {
+        if (!hasLiveDatabase) return emptyList()
+        val ids = mutableListOf<Long>()
+        val cursor = db.rawQuery(
+            """
+            SELECT id FROM images
+            WHERE auto_expire_enabled = 1
+              AND expires_at_timestamp_ms IS NOT NULL
+              AND expires_at_timestamp_ms <= ?
+              AND is_recycled = 0
+              AND is_archived = 0
+              AND is_hidden = 0
+            """.trimIndent(),
+            arrayOf(nowMs.toString())
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                ids.add(c.getLong(0))
+            }
+        }
+        return ids
+    }
+
+    open fun clearAutoExpireFlags(ids: Set<Long>) {
+        if (!hasLiveDatabase || ids.isEmpty()) return
+        val idList = ids.toList()
+        val chunkSize = 200
+        for (i in idList.indices step chunkSize) {
+            val chunk = idList.subList(i, minOf(i + chunkSize, idList.size))
+            val placeholders = chunk.joinToString(",") { "?" }
+            val cv = ContentValues().apply {
+                put("auto_expire_enabled", 0)
+                putNull("expires_at_timestamp_ms")
+            }
+            db.update("images", cv, "id IN ($placeholders)", chunk.map { it.toString() }.toTypedArray())
+        }
+    }
+
+    open fun isAutoExpireExplicitlyDisabledOrActive(id: Long): Pair<String?, Boolean> {
+        if (!hasLiveDatabase) return null to false
+        val cursor = db.rawQuery(
+            "SELECT ephemeral_category, auto_expire_enabled FROM images WHERE id = ? LIMIT 1",
+            arrayOf(id.toString())
+        )
+        cursor.use { c ->
+            if (c.moveToFirst()) {
+                val cat = if (!c.isNull(0)) c.getString(0) else null
+                val enabled = !c.isNull(1) && c.getInt(1) == 1
+                return cat to enabled
+            }
+        }
+        return null to false
+    }
+
+    open fun setEmergencyIce(id: Long, isEmergencyIce: Boolean) {
+        if (!hasLiveDatabase) return
+        val cv = ContentValues().apply {
+            put("is_emergency_ice", if (isEmergencyIce) 1 else 0)
+        }
+        db.update("images", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    open fun updateAuthenticitySeal(
+        id: Long,
+        status: String,
+        signature: String?,
+        sealedSha256: String?,
+        sealedAtMs: Long?
+    ) {
+        if (!hasLiveDatabase) return
+        val cv = ContentValues().apply {
+            put("authenticity_seal_status", status)
+            if (signature.isNullOrBlank()) putNull("authenticity_seal_signature") else put("authenticity_seal_signature", signature)
+            if (sealedSha256.isNullOrBlank()) putNull("authenticity_sealed_sha256") else put("authenticity_sealed_sha256", sealedSha256)
+            if (sealedAtMs != null && sealedAtMs > 0L) put("authenticity_sealed_at_ms", sealedAtMs) else putNull("authenticity_sealed_at_ms")
+        }
+        db.update("images", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    open fun markImageFailed(id: Long) {
+        if (!hasLiveDatabase) return
+        val cv = ContentValues().apply {
+            put("status", "FAILED")
+            put("is_failed", 1)
+        }
+        db.update("images", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    open fun clearImageFailed(id: Long) {
+        if (!hasLiveDatabase) return
+        val cv = ContentValues().apply {
+            put("is_failed", 0)
+        }
+        db.update("images", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    open fun setDuplicate(id: Long, isDuplicate: Boolean) {
+        if (!hasLiveDatabase) return
+        val cv = ContentValues().apply {
+            put("is_duplicate", if (isDuplicate) 1 else 0)
+        }
+        db.update("images", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    open fun getDuplicateCount(): Int {
+        if (!hasLiveDatabase) return getAllActiveImages().count { it.isDuplicate }
+        val cursor = db.rawQuery(
+            "SELECT COUNT(*) FROM images WHERE is_duplicate = 1 AND is_recycled = 0 AND is_hidden = 0 AND is_archived = 0;",
+            null
+        )
+        return cursor.use { if (it.moveToNext()) it.getInt(0) else 0 }
+    }
+
+    open fun getFailedCount(): Int {
+        if (!hasLiveDatabase) return getAllActiveImages().count { it.isFailed }
+        val cursor = db.rawQuery(
+            "SELECT COUNT(*) FROM images WHERE is_failed = 1 AND is_recycled = 0 AND is_hidden = 0 AND is_archived = 0;",
+            null
+        )
+        return cursor.use { if (it.moveToNext()) it.getInt(0) else 0 }
+    }
+
+    open fun updateBlurScore(id: Long, sharpnessScore: Float?, isBlurry: Boolean) {
+        if (!hasLiveDatabase) return
+        try {
+            val cv = ContentValues().apply {
+                if (sharpnessScore != null && sharpnessScore.isFinite()) {
+                    put("sharpness_score", sharpnessScore)
+                } else {
+                    putNull("sharpness_score")
+                }
+                put("is_blurry", if (isBlurry) 1 else 0)
+            }
+            db.update("images", cv, "id = ?", arrayOf(id.toString()))
+        } catch (_: Exception) {}
+    }
+
+    open fun clearBlurryFlag(ids: Set<Long>): Int {
+        if (!hasLiveDatabase || ids.isEmpty()) return 0
+        return try {
+            var count = 0
+            val cv = ContentValues().apply { put("is_blurry", 0) }
+            for (chunk in ids.chunked(200)) {
+                val placeholders = chunk.joinToString(",") { "?" }
+                val args = chunk.map { it.toString() }.toTypedArray()
+                count += db.update("images", cv, "id IN ($placeholders)", args)
+            }
+            count
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    open fun getBlurryCount(): Int {
+        if (!hasLiveDatabase) return getAllActiveImages().count { it.isBlurry }
+        return try {
+            db.rawQuery(
+                "SELECT COUNT(*) FROM images WHERE is_blurry = 1 AND is_recycled = 0 AND is_hidden = 0 AND is_archived = 0 AND is_video = 0;",
+                null
+            ).use { if (it.moveToNext()) it.getInt(0) else 0 }
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    open fun getBlurryImages(): List<ScreenshotItem> {
+        if (!hasLiveDatabase) {
+            return getAllActiveImages().filter { it.isBlurry }.sortedByDescending { it.dateAdded }
+        }
+        return try {
+            queryImagesByCondition(
+                whereClause = "i.is_blurry = 1 AND i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0 AND i.is_video = 0",
+                orderBy = "i.date_added DESC"
+            )
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    open fun getUnscannedBlurCandidates(limit: Int = 150): List<Pair<Long, Uri>> {
+        if (!hasLiveDatabase) return emptyList()
+        return try {
+            val out = mutableListOf<Pair<Long, Uri>>()
+            db.rawQuery(
+                "SELECT id, uri FROM images WHERE sharpness_score IS NULL AND is_screenshot = 0 AND is_video = 0 AND is_recycled = 0 AND is_hidden = 0 ORDER BY date_added DESC LIMIT ?;",
+                arrayOf(limit.toString())
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val uriStr = c.getString(1) ?: continue
+                    out.add(id to Uri.parse(uriStr))
+                }
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    open fun getDuplicateImages(): List<ScreenshotItem> {
+        if (!hasLiveDatabase) {
+            return getAllActiveImages().filter { it.isDuplicate }.sortedByDescending { it.dateAdded }
+        }
+        return queryImagesByCondition(
+            whereClause = "i.is_duplicate = 1 AND i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0",
+            orderBy = "i.date_added DESC"
+        )
+    }
+
+    open fun getDuplicateTotalBytes(): Long {
+        if (!hasLiveDatabase) {
+            return getAllActiveImages()
+                .filter { it.isDuplicate }
+                .sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        }
+        val cursor = db.rawQuery(
+            "SELECT COALESCE(SUM(CASE WHEN size_bytes > 0 THEN size_bytes ELSE 0 END), 0) FROM images WHERE is_duplicate = 1 AND is_recycled = 0 AND is_hidden = 0 AND is_archived = 0;",
+            null
+        )
+        return cursor.use { if (it.moveToNext()) it.getLong(0).coerceAtLeast(0L) else 0L }
+    }
+
+    open fun getFailedImages(): List<ScreenshotItem> {
+        if (!hasLiveDatabase) {
+            return getAllActiveImages().filter { it.isFailed }.sortedByDescending { it.dateAdded }
+        }
+        return queryImagesByCondition(
+            whereClause = "i.is_failed = 1 AND i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0",
+            orderBy = "i.date_added DESC"
+        )
+    }
+
+    open fun getSimilarPhotosCount(): Int {
+        if (!hasLiveDatabase) {
+            return getAllActiveImages().count { it.similarGroupId != null && !it.isDuplicate && !it.isVideo }
+        }
+        val cursor = db.rawQuery(
+            "SELECT COUNT(*) FROM images WHERE similar_group_id IS NOT NULL AND is_duplicate = 0 AND is_video = 0 AND is_recycled = 0 AND is_hidden = 0 AND is_archived = 0;",
+            null
+        )
+        return cursor.use { if (it.moveToNext()) it.getInt(0) else 0 }
+    }
+
+    open fun getSimilarPhotoItems(): List<ScreenshotItem> {
+        if (!hasLiveDatabase) {
+            return getAllActiveImages()
+                .filter { it.similarGroupId != null && !it.isDuplicate && !it.isVideo }
+                .sortedWith(compareBy<ScreenshotItem> { it.similarGroupId }.thenByDescending { it.dateAdded })
+        }
+        return queryImagesByCondition(
+            whereClause = "i.similar_group_id IS NOT NULL AND i.is_duplicate = 0 AND i.is_video = 0 AND i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0",
+            orderBy = "i.similar_group_id DESC, i.date_added DESC"
+        )
+    }
+
+    open fun getOldImagesCount(cutoffTimestampMs: Long): Int {
+        if (!hasLiveDatabase) {
+            return getAllActiveImages().count { !it.isVideo && it.dateAdded in 1L..cutoffTimestampMs }
+        }
+        val cursor = db.rawQuery(
+            "SELECT COUNT(*) FROM images WHERE is_video = 0 AND is_recycled = 0 AND is_hidden = 0 AND is_archived = 0 AND date_added > 0 AND date_added <= ?;",
+            arrayOf(cutoffTimestampMs.toString())
+        )
+        return cursor.use { if (it.moveToNext()) it.getInt(0) else 0 }
+    }
+
+    open fun getOldImages(cutoffTimestampMs: Long): List<ScreenshotItem> {
+        if (!hasLiveDatabase) {
+            return getAllActiveImages()
+                .filter { !it.isVideo && it.dateAdded in 1L..cutoffTimestampMs }
+                .sortedByDescending { it.dateAdded }
+        }
+        return queryImagesByCondition(
+            whereClause = "i.is_video = 0 AND i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0 AND i.date_added > 0 AND i.date_added <= ?",
+            args = arrayOf(cutoffTimestampMs.toString()),
+            orderBy = "i.date_added DESC"
+        )
+    }
+
+    open fun getLargeImagesCount(minBytes: Long = 3L * 1024L * 1024L): Int {
+        if (!hasLiveDatabase) {
+            return getAllActiveImages().count { !it.isVideo && it.sizeBytes >= minBytes }
+        }
+        val cursor = db.rawQuery(
+            "SELECT COUNT(*) FROM images WHERE is_video = 0 AND is_recycled = 0 AND is_hidden = 0 AND is_archived = 0 AND size_bytes >= ?;",
+            arrayOf(minBytes.toString())
+        )
+        return cursor.use { if (it.moveToNext()) it.getInt(0) else 0 }
+    }
+
+    open fun getLargeImages(minBytes: Long = 3L * 1024L * 1024L): List<ScreenshotItem> {
+        if (!hasLiveDatabase) {
+            return getAllActiveImages()
+                .filter { !it.isVideo && it.sizeBytes >= minBytes }
+                .sortedByDescending { it.sizeBytes }
+        }
+        return queryImagesByCondition(
+            whereClause = "i.is_video = 0 AND i.is_recycled = 0 AND i.is_hidden = 0 AND i.is_archived = 0 AND i.size_bytes >= ?",
+            args = arrayOf(minBytes.toString()),
+            orderBy = "i.size_bytes DESC"
+        )
+    }
+
+    open fun getActiveSimilarityCandidates(): List<SimilarityCandidateRecord> {
+        if (!hasLiveDatabase) return emptyList()
+        val out = ArrayList<SimilarityCandidateRecord>()
+        val cursor = db.rawQuery(
+            """
+            SELECT id, dhash, date_added, similar_group_id
+            FROM images
+            WHERE is_video = 0 AND is_duplicate = 0 AND is_recycled = 0 AND is_hidden = 0 AND is_archived = 0
+            ORDER BY date_added ASC, id ASC;
+            """.trimIndent(),
+            null
+        )
+        cursor.use { c ->
+            val idCol = c.getColumnIndexOrThrow("id")
+            val dhashCol = c.getColumnIndexOrThrow("dhash")
+            val addedCol = c.getColumnIndexOrThrow("date_added")
+            val simCol = c.getColumnIndex("similar_group_id")
+            while (c.moveToNext()) {
+                val simGroup = if (simCol != -1 && !c.isNull(simCol)) c.getLong(simCol) else null
+                out += SimilarityCandidateRecord(
+                    imageId = c.getLong(idCol),
+                    dhash = if (!c.isNull(dhashCol)) c.getString(dhashCol) else null,
+                    dateAddedMs = c.getLong(addedCol),
+                    currentSimilarGroupId = simGroup
+                )
+            }
+        }
+        return out
+    }
+
+    open fun updateSimilarGroupAssignments(updates: Map<Long, Long?>) {
+        if (!hasLiveDatabase || updates.isEmpty()) return
+        db.beginTransaction()
+        try {
+            val cv = ContentValues()
+            for ((imageId, groupId) in updates) {
+                cv.clear()
+                if (groupId != null) cv.put("similar_group_id", groupId) else cv.putNull("similar_group_id")
+                db.update("images", cv, "id = ?", arrayOf(imageId.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun queryImagesByCondition(
+        whereClause: String,
+        args: Array<String>? = null,
+        orderBy: String = "i.date_added DESC"
+    ): List<ScreenshotItem> {
+        val additionalCatsByImage = loadAdditionalCategoryMap()
+        val collectionsByImage = loadCollectionMap()
+        val query = """
+            SELECT i.*, 
+                   ic.category_id,
+                   ic.provenance AS category_provenance,
+                   NULL AS additional_cat_ids,
+                   NULL AS collection_ids,
+                   a.ai_title, a.ai_description, a.topic, a.subtopic,
+                   a.content_type, a.purpose, a.source_platform,
+                   a.tags_csv, a.concepts_csv, a.confidence,
+                   a.confidence_level, a.uncertainty_reasons_csv, a.explanation,
+                   a.model_version,
+                   o.raw_text AS ocr_text, o.ocr_quality
+            FROM images i
+            LEFT JOIN image_categories ic ON i.id = ic.image_id AND ic.is_primary = 1
+            LEFT JOIN analysis_metadata a ON i.id = a.image_id
+            LEFT JOIN ocr_data o ON i.id = o.image_id
+            WHERE $whereClause
+            ORDER BY $orderBy;
+        """.trimIndent()
+        val cursor = db.rawQuery(query, args)
+        return cursor.use {
+            parseCursorToScreenshots(
+                cursor = it,
+                additionalCatsByImage = additionalCatsByImage,
+                collectionsByImage = collectionsByImage
+            )
+        }
+    }
+
+    /**
+     * Reconciles `is_duplicate` across all active non-recycled, non-hidden images using
+     * exact SHA-256 and perceptual 64-bit dHash (Hamming distance <= 4).
+     * Keeps the oldest image in each cluster as canonical (`is_duplicate = 0`) and marks
+     * subsequent copies as `is_duplicate = 1`. Returns the total duplicate count.
+     */
+    open fun reconcileDuplicateFlags(): Int {
+        if (!hasLiveDatabase) return 0
+        val seenSha = HashSet<String>()
+        val seenDhashes = ArrayList<Long>()
+        val updates = mutableListOf<Pair<Long, Boolean>>()
+        var duplicateTotal = 0
+
+        val cursor = db.rawQuery(
+            """
+            SELECT id, sha256_hash, dhash, is_duplicate
+            FROM images
+            WHERE is_video = 0 AND is_recycled = 0 AND is_hidden = 0 AND is_archived = 0
+            ORDER BY date_added ASC, id ASC;
+            """.trimIndent(),
+            null
+        )
+        cursor.use { c ->
+            val idCol = c.getColumnIndexOrThrow("id")
+            val shaCol = c.getColumnIndexOrThrow("sha256_hash")
+            val dhashCol = c.getColumnIndexOrThrow("dhash")
+            val dupCol = c.getColumnIndex("is_duplicate")
+
+            while (c.moveToNext()) {
+                val id = c.getLong(idCol)
+                val sha = if (!c.isNull(shaCol)) c.getString(shaCol) else null
+                val dhashStr = if (!c.isNull(dhashCol)) c.getString(dhashCol) else null
+                val currentDup = if (dupCol != -1 && !c.isNull(dupCol)) c.getInt(dupCol) == 1 else false
+
+                var isDup = false
+                if (!sha.isNullOrBlank()) {
+                    if (!seenSha.add(sha)) {
+                        isDup = true
+                    }
+                }
+                val dhashLong = parseHex64OrNull(dhashStr)
+                if (!isDup && dhashLong != null) {
+                    for (i in 0 until seenDhashes.size) {
+                        if (java.lang.Long.bitCount(dhashLong xor seenDhashes[i]) <= 4) {
+                            isDup = true
+                            break
+                        }
+                    }
+                    if (!isDup) {
+                        seenDhashes.add(dhashLong)
+                    }
+                }
+
+                if (isDup) duplicateTotal++
+                if (currentDup != isDup) {
+                    updates.add(id to isDup)
+                }
+            }
+        }
+
+        if (updates.isNotEmpty()) {
+            db.beginTransaction()
+            try {
+                val cv = ContentValues()
+                for ((id, dup) in updates) {
+                    cv.clear()
+                    cv.put("is_duplicate", if (dup) 1 else 0)
+                    db.update("images", cv, "id = ?", arrayOf(id.toString()))
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        return duplicateTotal
+    }
+
+    private fun parseHex64OrNull(hex: String?): Long? {
+        if (hex == null || hex.length != 16) return null
+        var value = 0L
+        for (i in 0 until 16) {
+            val digit = Character.digit(hex[i], 16)
+            if (digit == -1) return null
+            value = (value shl 4) or digit.toLong()
+        }
+        return value
     }
 
     private fun parseCursorToScreenshots(
@@ -844,7 +1570,12 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         val screenshotCol = cursor.getColumnIndexOrThrow("is_screenshot")
         val favCol = cursor.getColumnIndexOrThrow("is_favorite")
         val hiddenCol = cursor.getColumnIndex("is_hidden")
+        val archivedCol = cursor.getColumnIndex("is_archived")
         val recycledCol = cursor.getColumnIndexOrThrow("is_recycled")
+        val duplicateCol = cursor.getColumnIndex("is_duplicate")
+        val failedCol = cursor.getColumnIndex("is_failed")
+        val sharpnessCol = cursor.getColumnIndex("sharpness_score")
+        val blurryCol = cursor.getColumnIndex("is_blurry")
         val recAtCol = cursor.getColumnIndexOrThrow("recycled_at")
         val catCol = cursor.getColumnIndex("category_id")
         val provCol = cursor.getColumnIndex("category_provenance")
@@ -879,6 +1610,22 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
         val thumbPathCol = cursor.getColumnIndex("thumbnail_path")
         val cachedModCol = cursor.getColumnIndex("cached_source_modified")
         val cachedSizeCol = cursor.getColumnIndex("cached_source_size")
+        val locationCol = cursor.getColumnIndex("location_name")
+        val isVideoCol = cursor.getColumnIndex("is_video")
+        val durationCol = cursor.getColumnIndex("duration_ms")
+        val bucketIdCol = cursor.getColumnIndex("bucket_id")
+        val bucketNameCol = cursor.getColumnIndex("bucket_name")
+        val similarGroupCol = cursor.getColumnIndex("similar_group_id")
+        val isSelfieCol = cursor.getColumnIndex("is_selfie")
+        val hasCameraExifCol = cursor.getColumnIndex("has_camera_exif")
+        val ephemeralCatCol = cursor.getColumnIndex("ephemeral_category")
+        val autoExpireCol = cursor.getColumnIndex("auto_expire_enabled")
+        val expiresAtCol = cursor.getColumnIndex("expires_at_timestamp_ms")
+        val iceCol = cursor.getColumnIndex("is_emergency_ice")
+        val sealStatusCol = cursor.getColumnIndex("authenticity_seal_status")
+        val sealSigCol = cursor.getColumnIndex("authenticity_seal_signature")
+        val sealShaCol = cursor.getColumnIndex("authenticity_sealed_sha256")
+        val sealAtCol = cursor.getColumnIndex("authenticity_sealed_at_ms")
 
         while (cursor.moveToNext()) {
             val id = cursor.getLong(idCol)
@@ -915,7 +1662,12 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
                     isScreenshot = cursor.getInt(screenshotCol) == 1,
                     isFavorite = cursor.getInt(favCol) == 1,
                     isHidden = if (hiddenCol != -1 && !cursor.isNull(hiddenCol)) cursor.getInt(hiddenCol) == 1 else false,
+                    isArchived = if (archivedCol != -1 && !cursor.isNull(archivedCol)) cursor.getInt(archivedCol) == 1 else false,
                     isRecycled = cursor.getInt(recycledCol) == 1,
+                    isDuplicate = if (duplicateCol != -1 && !cursor.isNull(duplicateCol)) cursor.getInt(duplicateCol) == 1 else false,
+                    isFailed = if (failedCol != -1 && !cursor.isNull(failedCol)) cursor.getInt(failedCol) == 1 else false,
+                    sharpnessScore = if (sharpnessCol != -1 && !cursor.isNull(sharpnessCol)) cursor.getFloat(sharpnessCol) else null,
+                    isBlurry = if (blurryCol != -1 && !cursor.isNull(blurryCol)) cursor.getInt(blurryCol) == 1 else false,
                     recycledAt = if (!cursor.isNull(recAtCol)) cursor.getLong(recAtCol) else null,
                     categoryId = if (catCol != -1 && !cursor.isNull(catCol)) cursor.getString(catCol) else null,
                     additionalCategoryIds = additionalCategoryIds,
@@ -949,7 +1701,23 @@ open class ImageRecordDao(private val db: SQLiteDatabase) {
                     hiddenByFolderId = if (folderCol != -1 && !cursor.isNull(folderCol)) cursor.getString(folderCol) else null,
                     thumbnailPath = if (thumbPathCol != -1 && !cursor.isNull(thumbPathCol)) cursor.getString(thumbPathCol) else null,
                     cachedSourceModified = if (cachedModCol != -1 && !cursor.isNull(cachedModCol)) cursor.getLong(cachedModCol) else 0L,
-                    cachedSourceSize = if (cachedSizeCol != -1 && !cursor.isNull(cachedSizeCol)) cursor.getLong(cachedSizeCol) else 0L
+                    cachedSourceSize = if (cachedSizeCol != -1 && !cursor.isNull(cachedSizeCol)) cursor.getLong(cachedSizeCol) else 0L,
+                    locationName = if (locationCol != -1 && !cursor.isNull(locationCol)) cursor.getString(locationCol) else null,
+                    isVideo = if (isVideoCol != -1 && !cursor.isNull(isVideoCol)) cursor.getInt(isVideoCol) == 1 else false,
+                    durationMs = if (durationCol != -1 && !cursor.isNull(durationCol)) cursor.getLong(durationCol) else 0L,
+                    bucketId = if (bucketIdCol != -1 && !cursor.isNull(bucketIdCol)) cursor.getString(bucketIdCol) else null,
+                    bucketName = if (bucketNameCol != -1 && !cursor.isNull(bucketNameCol)) cursor.getString(bucketNameCol) else null,
+                    similarGroupId = if (similarGroupCol != -1 && !cursor.isNull(similarGroupCol)) cursor.getLong(similarGroupCol) else null,
+                    isSelfie = if (isSelfieCol != -1 && !cursor.isNull(isSelfieCol)) cursor.getInt(isSelfieCol) == 1 else false,
+                    hasCameraExif = if (hasCameraExifCol != -1 && !cursor.isNull(hasCameraExifCol)) cursor.getInt(hasCameraExifCol) == 1 else false,
+                    ephemeralCategory = if (ephemeralCatCol != -1 && !cursor.isNull(ephemeralCatCol)) cursor.getString(ephemeralCatCol) else null,
+                    autoExpireEnabled = if (autoExpireCol != -1 && !cursor.isNull(autoExpireCol)) cursor.getInt(autoExpireCol) == 1 else false,
+                    expiresAtTimestampMs = if (expiresAtCol != -1 && !cursor.isNull(expiresAtCol)) cursor.getLong(expiresAtCol) else null,
+                    isEmergencyIce = if (iceCol != -1 && !cursor.isNull(iceCol)) cursor.getInt(iceCol) == 1 else false,
+                    authenticitySealStatus = if (sealStatusCol != -1 && !cursor.isNull(sealStatusCol)) cursor.getString(sealStatusCol) else null,
+                    authenticitySealSignature = if (sealSigCol != -1 && !cursor.isNull(sealSigCol)) cursor.getString(sealSigCol) else null,
+                    authenticitySealedSha256 = if (sealShaCol != -1 && !cursor.isNull(sealShaCol)) cursor.getString(sealShaCol) else null,
+                    authenticitySealedAtMs = if (sealAtCol != -1 && !cursor.isNull(sealAtCol)) cursor.getLong(sealAtCol) else null
                 )
             )
         }

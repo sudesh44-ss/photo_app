@@ -1,0 +1,61 @@
+.stickyWrap {
+  position: fixed;
+  bottom: 14px;
+  left: 16px;
+  right: 16px;
+  z-index: 55;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.pill {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 999px;
+  background: var(--glass-nav-bg);
+  border: 1px solid var(--glass-border-specular);
+  box-shadow: 0 18px 42px -12px rgba(0, 0, 0, 0.72), inset 0 1px 0 var(--glass-border-top);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+}
+
+.labelGroup {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.pillTitle {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pillSub {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.pillBtn {
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--cta-primary-bg);
+  color: var(--cta-primary-text);
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: var(--cta-primary-shadow);
+}
+
+@media (min-width: 768px) {
+  .stickyWrap {
+    display: none;
+  }
+}

@@ -10,7 +10,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.photo.data.AppPreferences
 import com.example.photo.data.MediaRepository
-import com.example.photo.engine.service.NotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -64,19 +63,9 @@ class AutoIndexWorker(
             }
 
             val repository = MediaRepository.getInstance(applicationContext)
-            val summary = repository.runIncrementalAutoIndex(
-                includeNonScreenshots = prefs.includeNonScreenshots.value,
+            repository.runIncrementalAutoIndex(
+                includeNonScreenshots = true,
                 analysisMode = prefs.analysisDepth.value
-            )
-
-            NotificationHelper.dispatchAutoIndexNotifications(
-                context = applicationContext,
-                newlyIndexedCount = summary.newlyIndexedImages.size,
-                newlyCreatedCategories = summary.newlyCreatedCategories,
-                updatedCategoryCounts = summary.updatedCategoryCounts,
-                masterEnabled = prefs.autoIndexNotifications.value,
-                notifyCategoriesEnabled = prefs.notifyOnNewCategories.value,
-                notifyScreenshotsEnabled = prefs.notifyOnNewScreenshots.value
             )
 
             Result.success()

@@ -17,25 +17,36 @@ import java.util.Locale
 
 /**
  * Helper responsible for creating the scan notification channel, building dynamic
- * progress notifications, attaching Pause/Resume/Cancel actions, and throttling updates.
+ * progress notifications, attaching Pause/Resume/Cancel actions, posting completion
+ * alerts, and throttling updates cleanly.
  */
 object ScanNotificationHelper {
 
-    const val CHANNEL_ID = "photo_scan_channel"
+    const val CHANNEL_ID = "scan_progress"
+    const val CHANNEL_NAME = "Library Scan Progress"
     const val NOTIFICATION_ID = 2001
+    const val COMPLETION_NOTIFICATION_ID = 2002
     private const val THROTTLE_MS = 500L
+    private const val THROTTLE_ITEMS = 15
 
+    @Volatile
     private var lastNotifyTime = 0L
+    @Volatile
     private var lastState: ScanState? = null
+    @Volatile
     private var lastPhase: ScanPhase? = null
+    @Volatile
     private var lastProgressPercent: Int = -1
+    @Volatile
+    private var lastProcessedCount: Int = -1
+    @Volatile
+    private var lastTotalDiscovered: Int = -1
 
     fun createNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "Image Library Scan"
-            val descriptionText = "Real-time progress and controls for background image library scanning and AI intelligence"
+            val descriptionText = "Live progress and controls for background screenshot scanning and AI organization"
             val importance = NotificationManager.IMPORTANCE_LOW
-            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
+            val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, importance).apply {
                 description = descriptionText
                 setShowBadge(false)
                 enableVibration(false)
@@ -46,40 +57,99 @@ object ScanNotificationHelper {
         }
     }
 
+    fun formatProgressTitle(info: ScanProgressInfo): String {
+        val percent = info.progressPercent.coerceIn(0, 100)
+        return when {
+            info.state.isPaused -> "Scan Paused • ${percent}%"
+            info.state.isRunning || info.state.isActive -> "Indexing Screenshots • ${percent}%"
+            info.state == ScanState.COMPLETED -> "Scan Complete"
+            info.state == ScanState.FAILED -> "Scan Failed"
+            info.state == ScanState.CANCELLED -> "Scan Cancelled"
+            else -> "Library Scan"
+        }
+    }
+
+    fun formatProgressBody(info: ScanProgressInfo): String {
+        return when {
+            info.state == ScanState.COMPLETED -> {
+                val total = maxOf(info.totalDiscovered, info.imagesProcessed)
+                "${String.format(Locale.US, "%,d", total)} screenshots indexed and organized"
+            }
+            info.state == ScanState.FAILED ->
+                info.errorMessage ?: info.statusMessage
+            info.state == ScanState.CANCELLED ->
+                "Scan cancelled"
+            info.totalDiscovered > 0 -> {
+                val formattedProcessed = String.format(Locale.US, "%,d", info.imagesProcessed.coerceIn(0, info.totalDiscovered))
+                val formattedTotal = String.format(Locale.US, "%,d", info.totalDiscovered)
+                val base = "$formattedProcessed of $formattedTotal scanned"
+                val fileName = info.currentFileName?.takeIf { it.isNotBlank() }
+                when {
+                    fileName != null -> "$base • $fileName"
+                    info.state.isPaused -> "$base • Paused"
+                    else -> base
+                }
+            }
+            else -> info.statusMessage
+        }
+    }
+
+    private fun buildScanContentIntent(context: Context): PendingIntent {
+        val contentIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("navigate_to", "scan")
+        }
+        return PendingIntent.getActivity(
+            context,
+            100,
+            contentIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun formatPassSubtext(info: ScanProgressInfo): String? {
+        val total = info.totalDiscovered.coerceAtLeast(0)
+        val processed = info.imagesProcessed.coerceIn(0, total.coerceAtLeast(0))
+        val pct = info.progressPercent.coerceIn(0, 100)
+        val countSuffix = if (total > 0) {
+            " (${String.format(Locale.US, "%,d", processed)} / ${String.format(Locale.US, "%,d", total)}) • ${pct}%"
+        } else {
+            ""
+        }
+        return when {
+            info.phase == ScanPhase.FINALIZING ->
+                "Pass 2/2: Real-Human Face Clustering$countSuffix"
+            info.isDiscoveringPhase ->
+                "Scanning Device Library$countSuffix"
+            info.state.isRunning || info.state.isPaused ->
+                "Pass 1/2: Smart Categories & OCR$countSuffix"
+            else -> null
+        }
+    }
+
+    private fun buildRepinDeleteIntent(context: Context): PendingIntent {
+        val repinIntent = Intent(context, ScanActionReceiver::class.java).apply {
+            action = ScanActionReceiver.ACTION_REPIN
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            104,
+            repinIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     fun buildNotification(
         context: Context,
         info: ScanProgressInfo
     ): Notification {
         createNotificationChannel(context)
 
-        val isPaused = info.state.isPaused
-        val title = if (isPaused) "Image Library Scan [Paused]" else "Image Library Scan"
+        val title = formatProgressTitle(info)
+        val body = formatProgressBody(info)
 
-        val body = when {
-            info.state == ScanState.COMPLETED ->
-                "Library scan complete (${String.format(Locale.US, "%,d", info.imagesProcessed)} images indexed)"
-            info.state == ScanState.FAILED ->
-                "Scan failed: ${info.errorMessage ?: info.statusMessage}"
-            info.state == ScanState.CANCELLED ->
-                "Scan cancelled"
-            info.totalDiscovered > 0 -> {
-                val actionWord = when (info.phase) {
-                    ScanPhase.OCR_PROCESSING,
-                    ScanPhase.AI_IMAGE_ANALYSIS,
-                    ScanPhase.CLASSIFICATION,
-                    ScanPhase.SEARCH_INDEXING -> "analyzed"
-                    else -> "processed"
-                }
-                val pauseSuffix = if (isPaused) " (Paused)" else ""
-                val formattedProcessed = String.format(Locale.US, "%,d", info.imagesProcessed)
-                val formattedTotal = String.format(Locale.US, "%,d", info.totalDiscovered)
-                "$formattedProcessed / $formattedTotal images $actionWord$pauseSuffix"
-            }
-            else -> info.statusMessage
-        }
-
-        val subtext = when {
-            info.totalDiscovered > 0 && info.pendingAnalysis > 0 -> {
+        val subtext = formatPassSubtext(info) ?: when {
+            info.totalDiscovered > 0 && info.pendingAnalysis > 0 && info.phase != ScanPhase.INDEXING -> {
                 val formattedRemaining = String.format(Locale.US, "%,d", info.pendingAnalysis)
                 val failureText = if (info.failedImages > 0) " (${info.failedImages} failed)" else ""
                 "${info.phase.displayName} • $formattedRemaining remaining$failureText"
@@ -88,35 +158,33 @@ object ScanNotificationHelper {
             else -> null
         }
 
-        // Tap notification to open MainActivity directly into ScanScreen
-        val contentIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("navigate_to", "scan")
-        }
-        val contentPendingIntent = PendingIntent.getActivity(
-            context,
-            100,
-            contentIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_scan_notification)
             .setContentTitle(title)
             .setContentText(body)
-            .setContentIntent(contentPendingIntent)
+            .setContentIntent(buildScanContentIntent(context))
             .setOngoing(info.state.isActive)
+            .setAutoCancel(false)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+
+        // Android 14+ DeleteIntent guard: re-pins notification immediately if swiped away while RUNNING
+        if (info.state.isRunning) {
+            builder.setDeleteIntent(buildRepinDeleteIntent(context))
+        }
 
         if (subtext != null) {
             builder.setSubText(subtext)
         }
 
-        // Configure real progress bar
+        // Configure live progress bar in exact lock-step with progressFraction / progressPercent
         if (info.totalDiscovered > 0 && (info.state.isRunning || info.state.isPaused)) {
-            builder.setProgress(100, info.progressPercent, false)
+            val max = 1000
+            val progress = (info.progressFraction * max).toInt().coerceIn(0, max)
+            builder.setProgress(max, progress, false)
         } else if (info.state == ScanState.DISCOVERING || (info.state.isRunning && info.totalDiscovered == 0)) {
             builder.setProgress(0, 0, true)
         }
@@ -172,21 +240,62 @@ object ScanNotificationHelper {
     }
 
     /**
-     * Determines whether a notification update should be dispatched, preventing Binder
-     * transaction floods while maintaining responsive updates on state, phase, or progress changes.
+     * Dismisses the ongoing progress notification and posts a clean auto-cancel completion alert.
      */
-    fun shouldUpdateNotification(info: ScanProgressInfo): Boolean {
-        val now = System.currentTimeMillis()
+    fun showScanCompleted(context: Context, info: ScanProgressInfo) {
+        createNotificationChannel(context)
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        notificationManager.cancel(NOTIFICATION_ID)
+
+        if (!NotificationHelper.hasNotificationPermission(context)) return
+
+        val total = maxOf(info.totalDiscovered, info.imagesProcessed)
+        val formattedTotal = String.format(Locale.US, "%,d", total)
+        val completedNotification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_scan_notification)
+            .setContentTitle("Scan Complete")
+            .setContentText("$formattedTotal screenshots indexed and organized")
+            .setContentIntent(buildScanContentIntent(context))
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .build()
+
+        try {
+            notificationManager.notify(COMPLETION_NOTIFICATION_ID, completedNotification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    /**
+     * Determines whether a notification update should be dispatched, throttling to
+     * every 15 processed items or 500ms while firing immediately on state/phase transitions.
+     */
+    fun shouldUpdateNotification(
+        info: ScanProgressInfo,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
         val stateChanged = info.state != lastState
         val phaseChanged = info.phase != lastPhase
-        val progressChanged = Math.abs(info.progressPercent - lastProgressPercent) >= 1
-        val timeElapsed = (now - lastNotifyTime) >= THROTTLE_MS
+        val processedDelta = kotlin.math.abs(info.imagesProcessed - lastProcessedCount)
+        val progressChanged = kotlin.math.abs(info.progressPercent - lastProgressPercent) >= 1
+        val itemThresholdReached = lastProcessedCount >= 0 && processedDelta >= THROTTLE_ITEMS
+        val timeElapsed = (nowMs - lastNotifyTime) >= THROTTLE_MS
+        val countChanged = info.imagesProcessed != lastProcessedCount
+        val totalChanged = info.totalDiscovered != lastTotalDiscovered
 
-        if (stateChanged || phaseChanged || (progressChanged && timeElapsed)) {
-            lastNotifyTime = now
+        if (stateChanged ||
+            phaseChanged ||
+            itemThresholdReached ||
+            (timeElapsed && (progressChanged || countChanged || totalChanged))
+        ) {
+            lastNotifyTime = nowMs
             lastState = info.state
             lastPhase = info.phase
             lastProgressPercent = info.progressPercent
+            lastProcessedCount = info.imagesProcessed
+            lastTotalDiscovered = info.totalDiscovered
             return true
         }
         return false
@@ -197,5 +306,7 @@ object ScanNotificationHelper {
         lastState = null
         lastPhase = null
         lastProgressPercent = -1
+        lastProcessedCount = -1
+        lastTotalDiscovered = -1
     }
 }

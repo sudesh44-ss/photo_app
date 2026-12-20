@@ -1,5 +1,6 @@
 package com.example.photo.ui.components
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -33,17 +35,29 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -200,6 +214,7 @@ fun GlassSettingsCard(
     icon: ImageVector,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    leadingIconContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
     val colors = LocalAppColors.current
@@ -217,12 +232,25 @@ fun GlassSettingsCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GlassIconRing(
-                icon = icon,
-                size = 42.dp,
-                iconSize = 20.dp,
-                tint = colors.textPrimary
-            )
+            if (leadingIconContent != null) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(colors.iconRingFill)
+                        .border(1.dp, colors.iconRingBorder, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    leadingIconContent()
+                }
+            } else {
+                GlassIconRing(
+                    icon = icon,
+                    size = 42.dp,
+                    iconSize = 20.dp,
+                    tint = colors.textPrimary
+                )
+            }
 
             Spacer(modifier = Modifier.width(14.dp))
 
@@ -308,7 +336,8 @@ fun GlassCard(
 }
 
 /**
- * Flat Top App Bar with Center-Aligned Title & Thin Back Arrow.
+ * Top App Bar with collision-safe Title placement (centers title when space permits,
+ * yields seamlessly to wide trailing action clusters without overlap) & Back Arrow.
  */
 @Composable
 fun GlassTopBar(
@@ -318,51 +347,89 @@ fun GlassTopBar(
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val colors = LocalAppColors.current
-    Box(
+    val gapPx = with(LocalDensity.current) { 8.dp.roundToPx() }
+    Layout(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
             .height(56.dp)
             .background(colors.background)
             .padding(horizontal = 4.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        // Center Title
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary
-            ),
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 56.dp)
+        content = {
+            if (onBackClick != null) {
+                Box(contentAlignment = Alignment.CenterStart) {
+                    IconButton(onClick = onBackClick) {
+                        Icon(
+                            imageVector = AppIcons.ArrowBack,
+                            contentDescription = "Back",
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                content = actions
+            )
+
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary
+                ),
+                textAlign = TextAlign.Start,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    ) { measurables, constraints ->
+        val totalWidth = constraints.maxWidth
+        val totalHeight = constraints.maxHeight
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val leadingPlaceable = measurables[0].measure(loose)
+        val actionsPlaceable = measurables[1].measure(
+            loose.copy(maxWidth = (totalWidth - leadingPlaceable.width).coerceAtLeast(0))
+        )
+        val titleAvailableWidth =
+            (totalWidth - leadingPlaceable.width - actionsPlaceable.width - gapPx * 2).coerceAtLeast(0)
+        val titlePlaceable = measurables[2].measure(
+            Constraints(
+                minWidth = 0,
+                maxWidth = titleAvailableWidth,
+                minHeight = 0,
+                maxHeight = totalHeight
+            )
         )
 
-        // Left Navigation
-        if (onBackClick != null) {
-            Box(
-                modifier = Modifier.align(Alignment.CenterStart)
-            ) {
-                IconButton(onClick = onBackClick) {
-                    Icon(
-                        imageVector = AppIcons.ArrowBack,
-                        contentDescription = "Back",
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
+        val symmetricSide = maxOf(leadingPlaceable.width, actionsPlaceable.width)
+        val canCenterTitle = (totalWidth - 2 * symmetricSide - gapPx * 2) >= titlePlaceable.width
+        val titleX = if (canCenterTitle) {
+            (totalWidth - titlePlaceable.width) / 2
+        } else {
+            leadingPlaceable.width + gapPx
         }
 
-        // Right Actions
-        Row(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            verticalAlignment = Alignment.CenterVertically,
-            content = actions
-        )
+        layout(totalWidth, totalHeight) {
+            leadingPlaceable.placeRelative(
+                x = 0,
+                y = (totalHeight - leadingPlaceable.height) / 2
+            )
+            titlePlaceable.placeRelative(
+                x = titleX,
+                y = (totalHeight - titlePlaceable.height) / 2
+            )
+            actionsPlaceable.placeRelative(
+                x = totalWidth - actionsPlaceable.width,
+                y = (totalHeight - actionsPlaceable.height) / 2
+            )
+        }
     }
 }
 
@@ -591,6 +658,146 @@ fun GlassSecondaryButton(
                     fontWeight = FontWeight.Medium,
                     color = contentColor
                 )
+            )
+        }
+    }
+}
+
+internal fun frostedHeaderFeatherStops(surfaceBg: Color): Array<Pair<Float, Color>> = arrayOf(
+    0.00f to surfaceBg.copy(alpha = 1.00f),
+    0.35f to surfaceBg.copy(alpha = 0.85f),
+    0.70f to surfaceBg.copy(alpha = 0.35f),
+    1.00f to surfaceBg.copy(alpha = 0.00f)
+)
+
+/**
+ * Smooth multi-layered Frosted Blur & Soft Vertical Gradient Fade Transition (`28.dp–36.dp`)
+ * anchored directly below sticky headers so scrolling photo thumbnails dissolve organically
+ * into the header instead of clipping along a hard horizontal line.
+ *
+ * Purely visual with zero pointer consumption so top-row taps and drag-selection pass through.
+ */
+@Composable
+fun FrostedHeaderEdgeFeather(
+    modifier: Modifier = Modifier,
+    height: Dp = 34.dp,
+    surfaceBg: Color = LocalAppColors.current.background
+) {
+    val colors = LocalAppColors.current
+    val density = LocalDensity.current
+    val featherScrimBrush = remember(surfaceBg) {
+        Brush.verticalGradient(*frostedHeaderFeatherStops(surfaceBg))
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val blurPx = with(density) { 6.dp.toPx() }.coerceAtLeast(18f)
+            val frostMistColor = if (colors.isDark) {
+                surfaceBg.copy(alpha = 0.42f)
+            } else {
+                Color.White.copy(alpha = 0.36f)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(height * 0.72f)
+                    .graphicsLayer {
+                        renderEffect = android.graphics.RenderEffect
+                            .createBlurEffect(blurPx, blurPx, android.graphics.Shader.TileMode.CLAMP)
+                            .asComposeRenderEffect()
+                    }
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to frostMistColor,
+                            0.65f to frostMistColor.copy(alpha = frostMistColor.alpha * 0.4f),
+                            1.00f to Color.Transparent
+                        )
+                    )
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(featherScrimBrush)
+        )
+    }
+}
+
+/**
+ * Shared layout container placing a sticky header + [FrostedHeaderEdgeFeather] cleanly over a
+ * full-bleed scrollable photo grid whose top edge dissolves smoothly via `BlendMode.DstIn`
+ * across [featherHeight] without intercepting any touch or drag-selection gestures.
+ */
+@Composable
+fun FrostedHeaderGridScaffold(
+    header: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    featherHeight: Dp = 34.dp,
+    gridTopGap: Dp = 20.dp,
+    initialHeaderHeightEstimate: Dp = 96.dp,
+    surfaceBg: Color = LocalAppColors.current.background,
+    content: @Composable (topGridPadding: Dp) -> Unit
+) {
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val resolvedHeaderDp = if (headerHeightPx > 0) {
+        with(density) { headerHeightPx.toDp() }
+    } else {
+        initialHeaderHeightEstimate
+    }
+    val topGridPadding = resolvedHeaderDp + gridTopGap
+    val featherPx = with(density) { featherHeight.toPx() }.coerceAtLeast(1f)
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
+                .drawWithContent {
+                    drawContent()
+                    if (headerHeightPx > 0) {
+                        val seamStartY = headerHeightPx.toFloat()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.30f to Color.Black.copy(alpha = 0.15f),
+                                0.65f to Color.Black.copy(alpha = 0.65f),
+                                1.00f to Color.Black,
+                                startY = seamStartY,
+                                endY = seamStartY + featherPx,
+                                tileMode = TileMode.Clamp
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+                }
+        ) {
+            content(topGridPadding)
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(surfaceBg.copy(alpha = 0.94f))
+                    .onSizeChanged { headerHeightPx = it.height }
+            ) {
+                header()
+            }
+            FrostedHeaderEdgeFeather(
+                height = featherHeight,
+                surfaceBg = surfaceBg
             )
         }
     }

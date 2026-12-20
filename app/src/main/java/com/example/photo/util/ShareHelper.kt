@@ -24,6 +24,9 @@ import java.util.Locale
  */
 object ShareHelper {
 
+    @Volatile
+    var customShareSheetHandler: ((List<ScreenshotItem>) -> Unit)? = null
+
     /**
      * Resolves the exact MIME type for an image URI, falling back to file extension and fallback MIME type.
      */
@@ -131,14 +134,27 @@ object ShareHelper {
     }
 
     /**
-     * Dispatches native Sharesheet for one or multiple images with safety and error handling.
+     * Opens Glimpse's custom Frosted Liquid Glass Share Sheet when foreground UI host is active;
+     * safely falls back to the native Android Sharesheet when invoked from background overlays.
      */
     fun shareImages(context: Context, items: List<ScreenshotItem>) {
         if (items.isEmpty()) {
-            Toast.makeText(context, "No images selected to share", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "No items selected to share", Toast.LENGTH_SHORT).show()
             return
         }
+        val handler = customShareSheetHandler
+        if (handler != null) {
+            handler.invoke(items)
+            return
+        }
+        launchSystemChooser(context, items)
+    }
 
+    /**
+     * Opens the native Android Sharesheet directly (used by "More / System Share" fallback).
+     */
+    fun launchSystemChooser(context: Context, items: List<ScreenshotItem>) {
+        if (items.isEmpty()) return
         try {
             val intent = if (items.size == 1) {
                 createSingleImageShareIntent(context, items.first())
@@ -146,6 +162,30 @@ object ShareHelper {
                 createMultipleImagesShareIntent(context, items)
             }
             context.startActivity(intent)
+        } catch (e: Exception) {
+            Toast.makeText(context, "Unable to share: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchSystemChooserForPayload(context: Context, payload: PreparedSharePayload) {
+        if (payload.uris.isEmpty()) return
+        try {
+            val baseIntent = ShareExportEngine.buildTargetedShareIntent(
+                context = context,
+                payload = payload,
+                packageName = null,
+                activityName = null
+            )
+            val chooserTitle = if (payload.uris.size <= 1 && !payload.mimeType.startsWith("video/") && payload.mimeType != "application/zip") {
+                "Share Image"
+            } else {
+                "Share via"
+            }
+            val chooser = Intent.createChooser(baseIntent, chooserTitle).apply {
+                clipData = baseIntent.clipData
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
         } catch (e: Exception) {
             Toast.makeText(context, "Unable to share: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
         }

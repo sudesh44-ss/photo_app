@@ -75,6 +75,8 @@ fun ScanningLibraryScreen(
     ) { /* handled gracefully */ }
     val activeItems by viewModel.activeItems.collectAsState()
     val categories by viewModel.categories.collectAsState()
+    val scanProgress by viewModel.scanProgress.collectAsState()
+    val scanStageRates by viewModel.scanStageRates.collectAsState()
 
     val indexedCount = activeItems.size
     val screenshotsCount = remember(activeItems) { activeItems.count { it.isScreenshot } }
@@ -303,14 +305,50 @@ fun ScanningLibraryScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)
                     ) {
-                        Text(
-                            text = "Scan Execution",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textPrimary
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Scan Execution",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary
+                                )
                             )
-                        )
+                            if (scanProgress.state.isActive || scanProgress.state == com.example.photo.model.ScanState.COMPLETED) {
+                                val fallbackPending = com.example.photo.model.FullPipelineEtaEstimator.deriveStagePendingCounts(scanProgress)
+                                val computedEtaSec = scanProgress.timeRemainingSeconds
+                                    .takeIf { it > 0 }
+                                    ?.toLong()
+                                    ?: com.example.photo.model.FullPipelineEtaEstimator.computeTotalRemainingSeconds(
+                                        pendingHash = fallbackPending.pendingHash,
+                                        pendingOcr = fallbackPending.pendingOcr,
+                                        pendingCategory = fallbackPending.pendingCategory,
+                                        rates = scanStageRates,
+                                        isCompleted = scanProgress.state == com.example.photo.model.ScanState.COMPLETED
+                                    )
+                                val badgeLabel = when {
+                                    scanProgress.state == com.example.photo.model.ScanState.COMPLETED && scanProgress.pendingAnalysis <= 0 -> "00:00"
+                                    scanProgress.state.isPaused && computedEtaSec > 0L ->
+                                        "Paused · ${com.example.photo.model.ScanEtaCalculator.formatCountdownClock(computedEtaSec)}"
+                                    scanProgress.state.isPaused -> "Paused"
+                                    else -> com.example.photo.model.ScanEtaCalculator.formatCountdownClock(computedEtaSec.coerceAtLeast(1L))
+                                }
+                                Text(
+                                    text = badgeLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum",
+                                        color = if (scanProgress.state.isPaused) Color(0xFFF59E0B) else Color(0xFF34D399)
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Re-indexes device images according to current filter rules.",

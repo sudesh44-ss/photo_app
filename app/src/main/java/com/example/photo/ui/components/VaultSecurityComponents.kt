@@ -1,5 +1,9 @@
 package com.example.photo.ui.components
 
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,17 +12,27 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.PhonelinkLock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -29,12 +43,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,14 +61,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.photo.data.VaultLockTarget
+import com.example.photo.data.VaultSecurityManager
+import com.example.photo.engine.security.BiometricUnlockHelper
+import com.example.photo.engine.security.VaultAuthMode
+import com.example.photo.engine.security.VaultCredentialValidation
+import com.example.photo.engine.security.VaultPromptKind
+import com.example.photo.engine.security.findFragmentActivity
 import com.example.photo.ui.theme.AppIcons
 import com.example.photo.ui.theme.AppRadii
 import com.example.photo.ui.theme.AppSpacing
@@ -66,7 +91,10 @@ enum class VaultPasscodeAction {
     REMOVE_FOLDERS,
     SET_PHOTOS,
     CHANGE_PHOTOS,
-    REMOVE_PHOTOS
+    REMOVE_PHOTOS,
+    SET_DECOY,
+    CHANGE_DECOY,
+    REMOVE_DECOY
 }
 
 /**
@@ -81,6 +109,7 @@ fun VaultPasscodeSettingsSheet(
     hasUnifiedPassword: Boolean,
     hasFoldersPassword: Boolean,
     hasPhotosPassword: Boolean,
+    hasDecoyPassword: Boolean = false,
     onToggleUseSamePassword: (Boolean) -> Unit,
     onActionClick: (VaultPasscodeAction) -> Unit,
     onDismiss: () -> Unit
@@ -102,6 +131,8 @@ fun VaultPasscodeSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                 .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.sm)
                 .verticalScroll(rememberScrollState())
         ) {
@@ -253,6 +284,23 @@ fun VaultPasscodeSettingsSheet(
                 )
             }
 
+            Spacer(modifier = Modifier.height(AppSpacing.md))
+
+            // Decoy / Fake Vault Passcode Card
+            VaultTargetControlCard(
+                title = "Decoy Vault Passcode",
+                description = if (hasDecoyPassword) {
+                    "Active — alternate PIN unlocks an empty Decoy Vault (0 hidden items)"
+                } else {
+                    "Set an alternate Decoy PIN that opens an empty fake vault under duress"
+                },
+                icon = AppIcons.ShieldPlus,
+                isActive = hasDecoyPassword,
+                onSet = { onActionClick(VaultPasscodeAction.SET_DECOY) },
+                onChange = { onActionClick(VaultPasscodeAction.CHANGE_DECOY) },
+                onRemove = { onActionClick(VaultPasscodeAction.REMOVE_DECOY) }
+            )
+
             Spacer(modifier = Modifier.height(AppSpacing.xxl))
         }
     }
@@ -378,6 +426,7 @@ fun VaultPasscodeActionDialog(
     onConfirmSet: (newPasscode: String) -> Unit,
     onConfirmChange: (currentPasscode: String, newPasscode: String) -> Boolean,
     onConfirmRemove: (currentPasscode: String) -> Boolean,
+    onValidateNewPasscode: ((VaultPasscodeAction, String) -> String?)? = null,
     onDismiss: () -> Unit
 ) {
     val colors = LocalAppColors.current
@@ -385,23 +434,27 @@ fun VaultPasscodeActionDialog(
     val isSet = action in listOf(
         VaultPasscodeAction.SET_UNIFIED,
         VaultPasscodeAction.SET_FOLDERS,
-        VaultPasscodeAction.SET_PHOTOS
+        VaultPasscodeAction.SET_PHOTOS,
+        VaultPasscodeAction.SET_DECOY
     )
     val isChange = action in listOf(
         VaultPasscodeAction.CHANGE_UNIFIED,
         VaultPasscodeAction.CHANGE_FOLDERS,
-        VaultPasscodeAction.CHANGE_PHOTOS
+        VaultPasscodeAction.CHANGE_PHOTOS,
+        VaultPasscodeAction.CHANGE_DECOY
     )
     val isRemove = action in listOf(
         VaultPasscodeAction.REMOVE_UNIFIED,
         VaultPasscodeAction.REMOVE_FOLDERS,
-        VaultPasscodeAction.REMOVE_PHOTOS
+        VaultPasscodeAction.REMOVE_PHOTOS,
+        VaultPasscodeAction.REMOVE_DECOY
     )
 
     val targetTitle = when (action) {
         VaultPasscodeAction.SET_UNIFIED, VaultPasscodeAction.CHANGE_UNIFIED, VaultPasscodeAction.REMOVE_UNIFIED -> "Unified Vault"
         VaultPasscodeAction.SET_FOLDERS, VaultPasscodeAction.CHANGE_FOLDERS, VaultPasscodeAction.REMOVE_FOLDERS -> "Hidden Folders"
         VaultPasscodeAction.SET_PHOTOS, VaultPasscodeAction.CHANGE_PHOTOS, VaultPasscodeAction.REMOVE_PHOTOS -> "Hidden Photos"
+        VaultPasscodeAction.SET_DECOY, VaultPasscodeAction.CHANGE_DECOY, VaultPasscodeAction.REMOVE_DECOY -> "Decoy Vault"
     }
 
     val dialogTitle = when {
@@ -454,6 +507,12 @@ fun VaultPasscodeActionDialog(
             return
         }
 
+        val customError = onValidateNewPasscode?.invoke(action, newPassword)
+        if (!customError.isNullOrBlank()) {
+            errorMessage = customError
+            return
+        }
+
         if (isChange) {
             val success = onConfirmChange(currentPassword, newPassword)
             if (!success) {
@@ -467,7 +526,7 @@ fun VaultPasscodeActionDialog(
         }
     }
 
-    AlertDialog(
+    com.example.photo.ui.components.GlimpseAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -634,7 +693,8 @@ private fun PasscodeInputField(
 }
 
 /**
- * Liquid Glass Unlock Dialog prompted when tapping a locked target (Hidden Folders or Hidden Photos).
+ * Multi-Mode Liquid Glass Unlock Dialog supporting Screen Lock, 3x3 Pattern,
+ * 4/6-digit Number PIN, Strong Password, Biometric Fingerprint, and Face Scan.
  */
 @Composable
 fun VaultUnlockDialog(
@@ -644,31 +704,106 @@ fun VaultUnlockDialog(
     onDismiss: () -> Unit
 ) {
     val colors = LocalAppColors.current
+    val context = LocalContext.current
+    val activity = remember(context) { context.findFragmentActivity() }
+    val securityManager = remember(context) { VaultSecurityManager.getInstance(context) }
+
+    val primaryMode by securityManager.primaryAuthMode.collectAsState()
+    val pinLength by securityManager.pinLengthPreference.collectAsState()
+    val fingerprintEnabled by securityManager.fingerprintUnlockEnabled.collectAsState()
+    val faceScanEnabled by securityManager.faceScanUnlockEnabled.collectAsState()
+
     var passcode by remember { mutableStateOf("") }
     var isPasswordVisible by remember { mutableStateOf(false) }
+    var patternError by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val keyguardLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            securityManager.unlockTargetWithVerifiedSystemAuth(target)
+            onUnlockSuccess()
+            onDismiss()
+        } else {
+            errorMessage = "Screen Lock verification cancelled"
+        }
+    }
+
+    val fallbackLabel = when (primaryMode) {
+        VaultAuthMode.PATTERN -> "Use Pattern"
+        VaultAuthMode.PIN -> "Use PIN"
+        VaultAuthMode.PASSWORD -> "Use Password"
+        else -> "Use Screen Lock"
+    }
+
+    fun triggerSystemPrompt(kind: VaultPromptKind) {
+        val subtitle = when (kind) {
+            VaultPromptKind.FINGERPRINT -> "Touch the fingerprint sensor to unlock Vault"
+            VaultPromptKind.FACE_SCAN -> "Look at front camera to unlock Vault"
+            VaultPromptKind.SCREEN_LOCK -> "Verify your phone Screen Lock to unlock Vault"
+        }
+        BiometricUnlockHelper.requestVaultAuthentication(
+            context = context,
+            activity = activity,
+            kind = kind,
+            title = if (target == VaultLockTarget.FOLDERS) "Unlock Hidden Folders" else "Unlock Hidden Vault",
+            subtitle = subtitle,
+            fallbackButtonText = fallbackLabel,
+            onLaunchKeyguardCredentialIntent = { keyguardLauncher.launch(it) },
+            onFallbackRequested = {},
+            onSuccess = {
+                securityManager.unlockTargetWithVerifiedSystemAuth(target)
+                onUnlockSuccess()
+                onDismiss()
+            },
+            onFailure = { err ->
+                errorMessage = err
+            }
+        )
+    }
+
+    // Automatically launch Biometric / Face Scan / Screen Lock prompt on open when active
+    LaunchedEffect(primaryMode, fingerprintEnabled, faceScanEnabled) {
+        when {
+            fingerprintEnabled || primaryMode == VaultAuthMode.BIOMETRIC ->
+                triggerSystemPrompt(VaultPromptKind.FINGERPRINT)
+            faceScanEnabled || primaryMode == VaultAuthMode.FACE_SCAN ->
+                triggerSystemPrompt(VaultPromptKind.FACE_SCAN)
+            primaryMode == VaultAuthMode.SCREEN_LOCK ->
+                triggerSystemPrompt(VaultPromptKind.SCREEN_LOCK)
+        }
+    }
 
     val targetTitle = when (target) {
         VaultLockTarget.FOLDERS -> "Unlock Hidden Folders"
-        VaultLockTarget.PHOTOS -> "Unlock Hidden Photos"
+        VaultLockTarget.PHOTOS -> "Unlock Hidden Vault"
     }
 
-    fun submitUnlock() {
-        if (passcode.isBlank()) {
-            errorMessage = "Please enter your passcode"
-            return
+    fun submitSecret(attempt: String): Boolean {
+        if (attempt.isBlank()) {
+            errorMessage = "Please complete verification"
+            return false
         }
-
-        val success = onUnlockAttempt(passcode)
+        val success = onUnlockAttempt(attempt)
         if (success) {
             onUnlockSuccess()
             onDismiss()
         } else {
-            errorMessage = "Incorrect passcode. Please try again."
+            errorMessage = when (primaryMode) {
+                VaultAuthMode.PATTERN -> "Incorrect pattern. Try again."
+                VaultAuthMode.PIN -> "Incorrect PIN. Try again."
+                else -> "Incorrect password. Please try again."
+            }
         }
+        return success
     }
 
-    AlertDialog(
+    val showCustomCredentialInput = primaryMode.requiresCustomCredential ||
+        securityManager.isTargetPasswordConfigured(target) &&
+        primaryMode !in setOf(VaultAuthMode.SCREEN_LOCK, VaultAuthMode.BIOMETRIC, VaultAuthMode.FACE_SCAN)
+
+    com.example.photo.ui.components.GlimpseAlertDialog(
         onDismissRequest = onDismiss,
         icon = {
             GlassIconRing(
@@ -688,56 +823,152 @@ fun VaultUnlockDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "This section is password protected. Enter your vault passcode to continue.",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary,
-                        lineHeight = 18.sp
-                    )
-                )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                when {
+                    primaryMode == VaultAuthMode.PATTERN -> {
+                        Text(
+                            text = "Draw your 3×3 Vault Pattern to continue.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary
+                            ),
+                            textAlign = TextAlign.Center
+                        )
+                        VaultPatternGridCanvas(
+                            isError = patternError,
+                            onPatternCompleted = { nodes ->
+                                val encoded = VaultCredentialValidation.encodePattern(nodes)
+                                patternError = !submitSecret(encoded)
+                            },
+                            modifier = Modifier.size(220.dp)
+                        )
+                    }
+                    primaryMode == VaultAuthMode.PIN -> {
+                        Text(
+                            text = "Enter your $pinLength-digit Vault PIN.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary
+                            ),
+                            textAlign = TextAlign.Center
+                        )
+                        VaultNumericPinPad(
+                            pinValue = passcode,
+                            targetLength = pinLength,
+                            onPinChange = {
+                                passcode = it
+                                errorMessage = null
+                            },
+                            onComplete = { entered ->
+                                if (!submitSecret(entered)) {
+                                    passcode = ""
+                                }
+                            }
+                        )
+                    }
+                    primaryMode == VaultAuthMode.PASSWORD || showCustomCredentialInput -> {
+                        Text(
+                            text = "Enter your Vault password to continue.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary
+                            ),
+                            textAlign = TextAlign.Center
+                        )
+                        PasscodeInputField(
+                            value = passcode,
+                            onValueChange = {
+                                passcode = it
+                                errorMessage = null
+                            },
+                            label = "Password",
+                            isPasswordVisible = isPasswordVisible,
+                            onToggleVisibility = { isPasswordVisible = !isPasswordVisible },
+                            imeAction = ImeAction.Done,
+                            onImeAction = { submitSecret(passcode) }
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = "Verify your identity to access protected Vault content.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary
+                            ),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                PasscodeInputField(
-                    value = passcode,
-                    onValueChange = {
-                        passcode = it
-                        errorMessage = null
-                    },
-                    label = "Passcode",
-                    isPasswordVisible = isPasswordVisible,
-                    onToggleVisibility = { isPasswordVisible = !isPasswordVisible },
-                    imeAction = ImeAction.Done,
-                    onImeAction = { submitUnlock() }
-                )
+                // Quick action triggers for Screen Lock / Fingerprint / Face Scan
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (fingerprintEnabled || primaryMode == VaultAuthMode.BIOMETRIC) {
+                        OutlinedButton(
+                            onClick = { triggerSystemPrompt(VaultPromptKind.FINGERPRINT) },
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.border)
+                        ) {
+                            Icon(Icons.Outlined.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Fingerprint", fontSize = 12.sp)
+                        }
+                    }
+                    if (faceScanEnabled || primaryMode == VaultAuthMode.FACE_SCAN) {
+                        OutlinedButton(
+                            onClick = { triggerSystemPrompt(VaultPromptKind.FACE_SCAN) },
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.border)
+                        ) {
+                            Icon(Icons.Outlined.Face, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Face Scan", fontSize = 12.sp)
+                        }
+                    }
+                    if (primaryMode == VaultAuthMode.SCREEN_LOCK) {
+                        OutlinedButton(
+                            onClick = { triggerSystemPrompt(VaultPromptKind.SCREEN_LOCK) },
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.border)
+                        ) {
+                            Icon(Icons.Outlined.PhonelinkLock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Screen Lock", fontSize = 12.sp)
+                        }
+                    }
+                }
 
                 if (errorMessage != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = errorMessage ?: "",
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = Color(0xFFF87171),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
-                        )
+                        ),
+                        textAlign = TextAlign.Center
                     )
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = { submitUnlock() },
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primaryButtonFill,
-                    contentColor = colors.primaryButtonContent
-                )
-            ) {
-                Text(
-                    text = "Unlock",
-                    fontWeight = FontWeight.SemiBold
-                )
+            if (primaryMode == VaultAuthMode.PASSWORD || (showCustomCredentialInput && primaryMode != VaultAuthMode.PATTERN && primaryMode != VaultAuthMode.PIN)) {
+                Button(
+                    onClick = { submitSecret(passcode) },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primaryButtonFill,
+                        contentColor = colors.primaryButtonContent
+                    )
+                ) {
+                    Text(
+                        text = "Unlock",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         },
         dismissButton = {

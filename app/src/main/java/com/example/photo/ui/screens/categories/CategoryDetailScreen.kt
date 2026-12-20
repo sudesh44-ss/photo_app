@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,8 +14,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -42,13 +45,14 @@ import com.example.photo.model.CategoryItem
 import com.example.photo.model.CollectionItem
 import com.example.photo.model.ScreenshotItem
 import com.example.photo.model.SortOrder
-import com.example.photo.ui.components.BulkCategoryTagDialog
-import com.example.photo.ui.components.BulkCollectionDialog
 import com.example.photo.ui.components.ConfirmationDialog
 import com.example.photo.ui.components.EmptyState
+import com.example.photo.ui.components.FrostedHeaderGridScaffold
 import com.example.photo.ui.components.GlassTopBar
+import com.example.photo.ui.components.GlimpseMultiSelectDock
+import com.example.photo.ui.components.GridMultiSelectActions
 import com.example.photo.ui.components.ScreenshotGrid
-import com.example.photo.ui.components.SelectionToolbar
+import com.example.photo.ui.components.SelectionTopBar
 import com.example.photo.ui.components.SortSheet
 import com.example.photo.ui.theme.AppIcons
 import com.example.photo.ui.theme.AppRadii
@@ -83,6 +87,7 @@ fun CategoryDetailScreen(
     onUnhideSelected: (Set<Long>) -> Unit = {},
     onRemoveFromCategorySelected: (Set<Long>) -> Unit = {},
     onDeleteSelected: (Set<Long>) -> Unit = {},
+    multiSelectActions: GridMultiSelectActions? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -101,6 +106,7 @@ fun CategoryDetailScreen(
 
     var sortOrder by remember { mutableStateOf(SortOrder.RECENTLY_ADDED) }
     var showSortSheet by remember { mutableStateOf(false) }
+    var screenshotsOnly by remember { mutableStateOf(false) }
 
     var showMenu by remember { mutableStateOf(false) }
     var showDeleteCategoryDialog by remember { mutableStateOf(false) }
@@ -108,14 +114,15 @@ fun CategoryDetailScreen(
     var showCollectionDialog by remember { mutableStateOf(false) }
     var showCategoryTagDialog by remember { mutableStateOf(false) }
 
-    // Sort items based on local SortOrder
-    val sortedItems = remember(items, sortOrder) {
+    // Filter & sort items based on Screenshots-only toggle and SortOrder
+    val sortedItems = remember(items, sortOrder, screenshotsOnly) {
+        val filtered = if (screenshotsOnly) items.filter { it.isScreenshot } else items
         when (sortOrder) {
-            SortOrder.RECENTLY_ADDED -> items.sortedByDescending { it.dateAdded }
-            SortOrder.OLDEST -> items.sortedBy { it.dateAdded }
-            SortOrder.NAME -> items.sortedBy { it.filename.lowercase() }
-            SortOrder.RELEVANCE -> items
-            SortOrder.RECENTLY_ANALYZED -> items.sortedByDescending { it.analysisTimestamp ?: 0L }
+            SortOrder.RECENTLY_ADDED -> filtered.sortedByDescending { it.dateAdded }
+            SortOrder.OLDEST -> filtered.sortedBy { it.dateAdded }
+            SortOrder.NAME -> filtered.sortedBy { it.filename.lowercase() }
+            SortOrder.RELEVANCE -> filtered
+            SortOrder.RECENTLY_ANALYZED -> filtered.sortedByDescending { it.analysisTimestamp ?: 0L }
         }
     }
 
@@ -124,81 +131,124 @@ fun CategoryDetailScreen(
             .fillMaxSize()
             .background(colors.background)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            GlassTopBar(
-                title = category?.name ?: "Category",
-                onBackClick = {
-                    if (isSelectionMode) {
-                        selectedIds = emptySet()
-                    } else {
-                        onBackClick()
-                    }
-                },
-                actions = {
-                    // Sort action
-                    IconButton(onClick = { showSortSheet = true }) {
-                        Icon(
-                            imageVector = AppIcons.Sort,
-                            contentDescription = "Sort",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    // Multi-select toggle button when not in selection mode
-                    if (!isSelectionMode && sortedItems.isNotEmpty()) {
-                        IconButton(onClick = { selectedIds = setOf(sortedItems.first().id) }) {
-                            Icon(
-                                imageVector = AppIcons.Check,
-                                contentDescription = "Multi-select",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    // 3-dot options menu
-                    IconButton(onClick = { showMenu = true }) {
-                        Icon(
-                            imageVector = AppIcons.MoreVert,
-                            contentDescription = "Options",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false },
-                        modifier = Modifier
-                            .background(colors.surfaceElevated)
-                            .border(1.dp, colors.border, RoundedCornerShape(12.dp))
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Delete Category", color = Color(0xFFF87171)) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = AppIcons.Trash,
-                                    contentDescription = null,
-                                    tint = Color(0xFFF87171),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            onClick = {
-                                showMenu = false
-                                showDeleteCategoryDialog = true
+        FrostedHeaderGridScaffold(
+            featherHeight = 28.dp,
+            gridTopGap = 14.dp,
+            surfaceBg = if (isSelectionMode) Color(0xF2000000) else colors.background,
+            header = {
+                if (isSelectionMode) {
+                    SelectionTopBar(
+                        selectedCount = selectedIds.size,
+                        totalCount = sortedItems.size,
+                        onCloseSelection = { selectedIds = emptySet() },
+                        onSelectAllToggle = {
+                            selectedIds = if (selectedIds.size >= sortedItems.size) {
+                                emptySet()
+                            } else {
+                                sortedItems.map { it.id }.toSet()
                             }
-                        )
-                    }
-                }
-            )
+                        }
+                    )
+                } else {
+                    GlassTopBar(
+                        title = category?.name ?: "Category",
+                        onBackClick = onBackClick,
+                        actions = {
+                            // Sort action
+                            IconButton(onClick = { showSortSheet = true }) {
+                                Icon(
+                                    imageVector = AppIcons.Sort,
+                                    contentDescription = "Sort",
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
 
+                            // Multi-select toggle button
+                            if (sortedItems.isNotEmpty()) {
+                                IconButton(onClick = { selectedIds = setOf(sortedItems.first().id) }) {
+                                    Icon(
+                                        imageVector = AppIcons.Check,
+                                        contentDescription = "Multi-select",
+                                        tint = colors.textPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            // 3-dot options menu
+                            IconButton(onClick = { showMenu = true }) {
+                                Icon(
+                                    imageVector = AppIcons.MoreVert,
+                                    contentDescription = "Options",
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false },
+                                modifier = Modifier
+                                    .background(colors.surfaceElevated)
+                                    .border(1.dp, colors.border, RoundedCornerShape(12.dp))
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (screenshotsOnly) "Screenshots only (On)" else "Screenshots only",
+                                            color = colors.textPrimary
+                                        )
+                                    },
+                                    leadingIcon = if (screenshotsOnly) {
+                                        {
+                                            Icon(
+                                                imageVector = AppIcons.Check,
+                                                contentDescription = null,
+                                                tint = colors.textPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        screenshotsOnly = !screenshotsOnly
+                                        showMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Delete Category", color = Color(0xFFF87171)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = AppIcons.Trash,
+                                            contentDescription = null,
+                                            tint = Color(0xFFF87171),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        showDeleteCategoryDialog = true
+                                    }
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+        ) { topGridPadding ->
             if (sortedItems.isEmpty()) {
-                EmptyState(
-                    icon = AppIcons.Folder,
-                    title = "No screenshots in this category",
-                    description = "Assign screenshots to this category from the library or viewer screen."
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topGridPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptyState(
+                        icon = AppIcons.Folder,
+                        title = "No screenshots in this category",
+                        description = "Assign screenshots to this category from the library or viewer screen."
+                    )
+                }
             } else {
                 ScreenshotGrid(
                     items = sortedItems,
@@ -226,66 +276,54 @@ fun CategoryDetailScreen(
                             selectedIds + item.id
                         }
                     },
+                    onDragSelectChange = { selectedIds = it },
+                    fastScrollTopPadding = topGridPadding,
                     contentPadding = PaddingValues(
                         start = AppSpacing.sm,
                         end = AppSpacing.sm,
-                        top = AppSpacing.sm,
-                        bottom = if (isSelectionMode) 100.dp else AppSpacing.subScreenBottomPadding
+                        top = topGridPadding,
+                        bottom = if (isSelectionMode) 116.dp else AppSpacing.subScreenBottomPadding
                     )
                 )
             }
         }
 
-        // Floating Selection Toolbar
-        SelectionToolbar(
-            selectedCount = selectedIds.size,
-            totalCount = sortedItems.size,
+        val resolvedActions = multiSelectActions ?: GridMultiSelectActions(
+            categories = categories,
+            collections = collections,
+            existingTags = allExistingTags,
+            onAddToCollection = onAddToCollectionSelected,
+            onMoveToCollection = onMoveToCollectionSelected,
+            onCreateCollection = onCreateCollection,
+            onAssignCategory = onAssignCategorySelected,
+            onCreateAndAssignCategory = onCreateAndAssignCategorySelected,
+            onAddTags = onAddTagsSelected,
+            onHideLock = onHideSelected,
+            onUnhideUnlock = onUnhideSelected,
+            onMoveToRecycleBin = onDeleteSelected
+        )
+
+        GlimpseMultiSelectDock(
             isVisible = isSelectionMode,
-            onCloseSelection = { selectedIds = emptySet() },
-            onSelectAllToggle = {
-                selectedIds = if (selectedIds.size == sortedItems.size) {
-                    emptySet()
-                } else {
-                    sortedItems.map { it.id }.toSet()
-                }
+            selectedItems = remember(sortedItems, selectedIds) { sortedItems.filter { it.id in selectedIds } },
+            selectedIds = selectedIds,
+            actions = resolvedActions,
+            onClearSelection = { selectedIds = emptySet() },
+            extraActionLabel = "Remove",
+            extraActionIcon = AppIcons.Close,
+            onExtraActionClick = { ids ->
+                onRemoveFromCategorySelected(ids)
+                Toast.makeText(context, "Removed ${ids.size} items from category", Toast.LENGTH_SHORT).show()
             },
-            onShareClick = {
-                val selectedItems = sortedItems.filter { it.id in selectedIds }
-                ShareHelper.shareImages(context, selectedItems)
-            },
-            onFavoriteClick = {
-                onFavoriteSelected(selectedIds)
-                Toast.makeText(context, "Favorited ${selectedIds.size} items", Toast.LENGTH_SHORT).show()
-                selectedIds = emptySet()
-            },
-            onAddToCollectionClick = { showCollectionDialog = true },
-            onAssignCategoryClick = { showCategoryTagDialog = true },
-            onHideClick = {
-                val targetIds = selectedIds
-                val count = targetIds.size
-                onHideSelected(targetIds)
-                selectedIds = emptySet()
-                scope.launch {
-                    val result = snackbarHostState.showSnackbar(
-                        message = "$count photo${if (count > 1) "s" else ""} moved to Hidden Photos",
-                        actionLabel = "Undo",
-                        duration = SnackbarDuration.Short
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        onUnhideSelected(targetIds)
-                    }
-                }
-            },
-            onDeleteClick = { showSelectionDeleteDialog = true },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
 
-        SnackbarHost(
+        com.example.photo.ui.components.GlimpseGlassToastHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (isSelectionMode) 84.dp else 16.dp)
+                .padding(bottom = if (isSelectionMode) 96.dp else 16.dp)
         )
     }
 
@@ -319,93 +357,56 @@ fun CategoryDetailScreen(
 
     // Selection Delete/Remove Dialog (Trash action in Selection Toolbar)
     if (showSelectionDeleteDialog) {
-        AlertDialog(
+        com.example.photo.ui.components.GlimpseAlertDialog(
             onDismissRequest = { showSelectionDeleteDialog = false },
             title = {
                 Text(
                     text = "Remove or Delete?",
-                    color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
+                    color = colors.textPrimary,
                     fontWeight = FontWeight.SemiBold
                 )
             },
             text = {
                 Text(
                     text = "Remove ${selectedIds.size} screenshots from \"${category?.name ?: "Category"}\" or move them to Recycle Bin?",
-                    color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary
+                    color = colors.textSecondary
                 )
             },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
                         onDeleteSelected(selectedIds)
                         Toast.makeText(context, "Moved ${selectedIds.size} items to Recycle Bin", Toast.LENGTH_SHORT).show()
                         selectedIds = emptySet()
                         showSelectionDeleteDialog = false
-                    }
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFEF4444),
+                        contentColor = Color.White
+                    )
                 ) {
-                    Text("Move to Bin", color = Color(0xFFF87171))
+                    Text("Move to Bin", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                Row {
-                    TextButton(
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    com.example.photo.ui.components.GlimpseSecondaryDialogButton(
+                        text = "Remove Only",
                         onClick = {
                             onRemoveFromCategorySelected(selectedIds)
                             Toast.makeText(context, "Removed ${selectedIds.size} items from category", Toast.LENGTH_SHORT).show()
                             selectedIds = emptySet()
                             showSelectionDeleteDialog = false
                         }
-                    ) {
-                        Text("Remove from Category", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary)
-                    }
-                    TextButton(onClick = { showSelectionDeleteDialog = false }) {
-                        Text("Cancel", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textSecondary)
-                    }
+                    )
+                    com.example.photo.ui.components.GlimpseSecondaryDialogButton(
+                        text = "Cancel",
+                        onClick = { showSelectionDeleteDialog = false }
+                    )
                 }
             },
-            shape = RoundedCornerShape(AppRadii.cardLarge),
-            containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.surfaceElevated,
-            modifier = Modifier.border(1.dp, if (!colors.isDark) Color(0x1F000000) else colors.border, RoundedCornerShape(AppRadii.cardLarge))
-        )
-    }
-
-    // Bulk Collection Dialog
-    if (showCollectionDialog) {
-        BulkCollectionDialog(
-            selectedCount = selectedIds.size,
-            collections = collections,
-            onAddToCollection = { colId ->
-                onAddToCollectionSelected(selectedIds, colId)
-                selectedIds = emptySet()
-            },
-            onMoveToCollection = { colId ->
-                onMoveToCollectionSelected(selectedIds, colId)
-                selectedIds = emptySet()
-            },
-            onCreateCollection = onCreateCollection,
-            onDismiss = { showCollectionDialog = false }
-        )
-    }
-
-    // Bulk Category & Tag Management Dialog
-    if (showCategoryTagDialog) {
-        BulkCategoryTagDialog(
-            selectedCount = selectedIds.size,
-            categories = categories,
-            allExistingTags = allExistingTags,
-            onAssignCategory = { catId ->
-                onAssignCategorySelected(selectedIds, catId)
-                selectedIds = emptySet()
-            },
-            onCreateAndAssignCategory = { catName ->
-                onCreateAndAssignCategorySelected(selectedIds, catName)
-                selectedIds = emptySet()
-            },
-            onAddTags = { tags ->
-                onAddTagsSelected(selectedIds, tags)
-                selectedIds = emptySet()
-            },
-            onDismiss = { showCategoryTagDialog = false }
+            shape = RoundedCornerShape(AppRadii.cardLarge)
         )
     }
 }

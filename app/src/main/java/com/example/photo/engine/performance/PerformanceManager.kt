@@ -17,7 +17,8 @@ data class DeviceResourceState(
     val isPowerSaveMode: Boolean,
     val isLowMemory: Boolean,
     val availableMemoryMb: Long,
-    val isThermalThrottling: Boolean
+    val isThermalThrottling: Boolean,
+    val isLightThermalWarm: Boolean = isThermalThrottling
 )
 
 /**
@@ -27,7 +28,8 @@ data class ExecutionPolicy(
     val shouldPauseAnalysis: Boolean,
     val batchSize: Int,
     val allowDeepVisualAi: Boolean,
-    val pauseReason: String?
+    val pauseReason: String?,
+    val thermalYieldDelayMs: Long = 0L
 )
 
 /**
@@ -66,8 +68,10 @@ class PerformanceManager(private val context: Context) {
 
         // Thermal status
         var isThermal = false
+        var isLightWarm = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
             val thermalStatus = powerManager.currentThermalStatus
+            isLightWarm = thermalStatus >= PowerManager.THERMAL_STATUS_LIGHT
             isThermal = thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
         }
 
@@ -77,7 +81,8 @@ class PerformanceManager(private val context: Context) {
             isPowerSaveMode = isPowerSave,
             isLowMemory = isLowMem,
             availableMemoryMb = availMb,
-            isThermalThrottling = isThermal
+            isThermalThrottling = isThermal,
+            isLightThermalWarm = isLightWarm
         )
     }
 
@@ -89,69 +94,105 @@ class PerformanceManager(private val context: Context) {
         chargingOnlyPreference: Boolean = false,
         batterySaverPreference: Boolean = true,
         thermalRestrictionPreference: Boolean = true,
-        configuredAnalysisMode: String = "Balanced"
-    ): ExecutionPolicy {
-        // Check hard pause conditions
-        if (chargingOnlyPreference && !resourceState.isCharging) {
+        configuredAnalysisMode: String = "Balanced",
+        allowAutoPause: Boolean = true
+    ): ExecutionPolicy = resolvePolicy(
+        resourceState = resourceState,
+        chargingOnlyPreference = chargingOnlyPreference,
+        batterySaverPreference = batterySaverPreference,
+        thermalRestrictionPreference = thermalRestrictionPreference,
+        configuredAnalysisMode = configuredAnalysisMode,
+        allowAutoPause = allowAutoPause
+    )
+
+    companion object {
+        const val COOPERATIVE_THERMAL_YIELD_MS = 40L
+
+        fun computeThermalYieldDelayMs(
+            isCharging: Boolean,
+            isLightThermalWarm: Boolean
+        ): Long = if (!isCharging && isLightThermalWarm) COOPERATIVE_THERMAL_YIELD_MS else 0L
+
+        fun resolvePolicy(
+            resourceState: DeviceResourceState,
+            chargingOnlyPreference: Boolean = false,
+            batterySaverPreference: Boolean = true,
+            thermalRestrictionPreference: Boolean = true,
+            configuredAnalysisMode: String = "Balanced",
+            allowAutoPause: Boolean = true
+        ): ExecutionPolicy {
+            if (chargingOnlyPreference && !resourceState.isCharging) {
+                return ExecutionPolicy(
+                    shouldPauseAnalysis = true,
+                    batchSize = 0,
+                    allowDeepVisualAi = false,
+                    pauseReason = "Waiting for device to charge (charging-only mode enabled)"
+                )
+            }
+
+            if (allowAutoPause) {
+                if (thermalRestrictionPreference && resourceState.isThermalThrottling) {
+                    return ExecutionPolicy(
+                        shouldPauseAnalysis = true,
+                        batchSize = 0,
+                        allowDeepVisualAi = false,
+                        pauseReason = "Analysis paused to prevent device overheating"
+                    )
+                }
+
+                if (batterySaverPreference && (resourceState.isPowerSaveMode || (!resourceState.isCharging && resourceState.batteryPercentage <= 20))) {
+                    return ExecutionPolicy(
+                        shouldPauseAnalysis = true,
+                        batchSize = 0,
+                        allowDeepVisualAi = false,
+                        pauseReason = "Battery low (${resourceState.batteryPercentage}%) - analysis paused"
+                    )
+                }
+            }
+
+            val thermalYieldMs = when {
+                !allowAutoPause && resourceState.isThermalThrottling -> 125L
+                !allowAutoPause && (resourceState.isPowerSaveMode || (!resourceState.isCharging && resourceState.batteryPercentage <= 20)) -> 75L
+                thermalRestrictionPreference -> computeThermalYieldDelayMs(
+                    isCharging = resourceState.isCharging,
+                    isLightThermalWarm = resourceState.isLightThermalWarm
+                )
+                else -> 0L
+            }
+
+            val batchSize: Int
+            val allowDeepAi: Boolean
+
+            when {
+                resourceState.isLowMemory || resourceState.isThermalThrottling -> {
+                    batchSize = 2
+                    allowDeepAi = false
+                }
+                resourceState.isPowerSaveMode || resourceState.batteryPercentage < 25 -> {
+                    batchSize = 3
+                    allowDeepAi = false
+                }
+                configuredAnalysisMode.startsWith("Quick", ignoreCase = true) -> {
+                    batchSize = 6
+                    allowDeepAi = false
+                }
+                configuredAnalysisMode.startsWith("Deep", ignoreCase = true) -> {
+                    batchSize = if (resourceState.isCharging) 8 else 4
+                    allowDeepAi = !resourceState.isThermalThrottling
+                }
+                else -> {
+                    batchSize = if (resourceState.isCharging) 8 else 5
+                    allowDeepAi = (resourceState.isCharging || resourceState.batteryPercentage > 50) && !resourceState.isThermalThrottling
+                }
+            }
+
             return ExecutionPolicy(
-                shouldPauseAnalysis = true,
-                batchSize = 0,
-                allowDeepVisualAi = false,
-                pauseReason = "Waiting for device to charge (charging-only mode enabled)"
+                shouldPauseAnalysis = false,
+                batchSize = batchSize.coerceIn(2, 8),
+                allowDeepVisualAi = allowDeepAi,
+                pauseReason = null,
+                thermalYieldDelayMs = thermalYieldMs
             )
         }
-
-        if (thermalRestrictionPreference && resourceState.isThermalThrottling) {
-            return ExecutionPolicy(
-                shouldPauseAnalysis = true,
-                batchSize = 0,
-                allowDeepVisualAi = false,
-                pauseReason = "Analysis paused to prevent device overheating"
-            )
-        }
-
-        if (batterySaverPreference && (resourceState.isPowerSaveMode || resourceState.batteryPercentage < 15)) {
-            return ExecutionPolicy(
-                shouldPauseAnalysis = true,
-                batchSize = 0,
-                allowDeepVisualAi = false,
-                pauseReason = "Battery low (${resourceState.batteryPercentage}%) - analysis paused"
-            )
-        }
-
-        // Adaptive batch sizing based on memory and battery
-        val batchSize: Int
-        val allowDeepAi: Boolean
-
-        when {
-            resourceState.isLowMemory -> {
-                batchSize = 2
-                allowDeepAi = false
-            }
-            resourceState.isPowerSaveMode || resourceState.batteryPercentage < 25 -> {
-                batchSize = 3
-                allowDeepAi = false
-            }
-            configuredAnalysisMode.equals("Quick", ignoreCase = true) -> {
-                batchSize = 6
-                allowDeepAi = false
-            }
-            configuredAnalysisMode.equals("Deep", ignoreCase = true) -> {
-                batchSize = if (resourceState.isCharging) 8 else 4
-                allowDeepAi = true
-            }
-            else -> {
-                // Balanced mode (default)
-                batchSize = 5
-                allowDeepAi = resourceState.isCharging || resourceState.batteryPercentage > 50
-            }
-        }
-
-        return ExecutionPolicy(
-            shouldPauseAnalysis = false,
-            batchSize = batchSize,
-            allowDeepVisualAi = allowDeepAi,
-            pauseReason = null
-        )
     }
 }

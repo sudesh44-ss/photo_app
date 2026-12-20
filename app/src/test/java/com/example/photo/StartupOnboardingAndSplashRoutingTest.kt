@@ -91,4 +91,11 @@ class StartupOnboardingAndSplashRoutingTest {
             )
         )
     }
+
+    @Test
+    fun splashLogoAndInsetDrawableResourcesAreLinked() {
+        assertTrue(R.drawable.splash_logo_custom != 0)
+        assertTrue(R.drawable.splash_icon_inset != 0)
+        assertTrue(R.drawable.splash_logo_custom != R.drawable.splash_icon_inset)
+    }
 }

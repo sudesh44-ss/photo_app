@@ -10,6 +10,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,9 +34,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,13 +50,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -77,6 +88,8 @@ import com.example.photo.ui.components.ScreenshotGrid
 import com.example.photo.ui.components.ScreenshotGridItem
 import com.example.photo.ui.components.SortSheet
 import com.example.photo.ui.theme.AmoledBackground
+import com.example.photo.data.PersonCluster
+import com.example.photo.ui.screens.collections.PersonCircularAvatar
 import com.example.photo.ui.theme.AppIcons
 import com.example.photo.ui.theme.AppRadii
 import com.example.photo.ui.theme.AppSpacing
@@ -125,14 +138,46 @@ fun SearchScreen(
     isSearching: Boolean = false,
     searchProgress: Int = 0,
     columns: Int = 3,
+    matchingPeople: List<PersonCluster> = emptyList(),
+    onPersonClick: ((PersonCluster) -> Unit)? = null,
     onScreenshotClick: (ScreenshotItem) -> Unit,
     onScreenshotWithContextClick: ((ScreenshotItem, List<ScreenshotItem>) -> Unit)? = null,
+    autoFocusTrigger: Long = 0L,
+    isSearchTabActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var showSortSheet by remember { mutableStateOf(false) }
     var isGridView by remember { mutableStateOf(true) }
     var isSearchFocused by remember { mutableStateOf(false) }
+
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val resultsGridState = rememberLazyGridState()
+    val resultsListState = rememberLazyListState()
+    var lastHandledFocusTrigger by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(autoFocusTrigger, isSearchTabActive) {
+        if (autoFocusTrigger > 0L &&
+            isSearchTabActive &&
+            autoFocusTrigger != lastHandledFocusTrigger
+        ) {
+            lastHandledFocusTrigger = autoFocusTrigger
+            withFrameNanos { }
+            runCatching {
+                searchFocusRequester.requestFocus()
+                keyboardController?.show()
+            }
+        }
+    }
+
+    LaunchedEffect(resultsGridState.isScrollInProgress, resultsListState.isScrollInProgress) {
+        if (isSearchFocused && (resultsGridState.isScrollInProgress || resultsListState.isScrollInProgress)) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
 
     // Strictly cap discovered topics to at most 4 items, sorted by highest item count / relevance
     val discoverableTopics = remember(categories) {
@@ -174,10 +219,14 @@ fun SearchScreen(
 
     val colors = LocalAppColors.current
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
             .statusBarsPadding()
     ) {
         // Search Header
@@ -237,6 +286,8 @@ fun SearchScreen(
             isFilterActive = filterCriteria.isActive,
             onFilterClick = { showFilterSheet = true },
             onFocusChanged = { isSearchFocused = it },
+            focusRequester = searchFocusRequester,
+            isSearchFocused = isSearchFocused,
             modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = 4.dp)
         )
 
@@ -283,6 +334,41 @@ fun SearchScreen(
                 },
                 modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = 4.dp)
             )
+        }
+
+        // Matching Named People Row
+        if (query.isNotBlank() && matchingPeople.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = AppSpacing.lg, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(matchingPeople, key = { it.personId }) { person ->
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.cardFill)
+                            .border(1.dp, colors.border, CircleShape)
+                            .clickable { onPersonClick?.invoke(person) }
+                            .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PersonCircularAvatar(
+                            avatarPath = person.effectiveAvatarPath,
+                            fallbackItem = person.coverItem,
+                            sizeDp = 30
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${person.displayName} (${person.count})",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary
+                            )
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(4.dp))
@@ -481,6 +567,7 @@ fun SearchScreen(
                                 ScreenshotGrid(
                                     items = results,
                                     columns = columns,
+                                    gridState = resultsGridState,
                                     onItemClick = { item ->
                                         if (onScreenshotWithContextClick != null) {
                                             onScreenshotWithContextClick(item, results)
@@ -497,6 +584,7 @@ fun SearchScreen(
                                 )
                             } else {
                                 LazyColumn(
+                                    state = resultsListState,
                                     contentPadding = PaddingValues(
                                         start = AppSpacing.lg,
                                         end = AppSpacing.lg,
@@ -516,7 +604,8 @@ fun SearchScreen(
                                                 } else {
                                                     onScreenshotClick(item)
                                                 }
-                                            }
+                                            },
+                                            modifier = Modifier.animateItem()
                                         )
                                     }
                                 }
@@ -526,6 +615,15 @@ fun SearchScreen(
                 }
             }
         }
+    }
+
+    if (colors.isDark) {
+        com.example.photo.ui.components.GeminiBottomAuroraWash(
+            isFocused = isSearchFocused,
+            isDark = true,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
     }
 
     // Filter Modal Sheet
@@ -793,12 +891,13 @@ private fun SearchResultListItem(
     item: ScreenshotItem,
     query: String,
     matchExplanation: String? = null,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = LocalAppColors.current
     val shape = RoundedCornerShape(AppRadii.cardLarge)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(colors.cardFillBrush)
@@ -909,7 +1008,16 @@ private fun SearchSkeletonLoadingContent(
     columns: Int
 ) {
     val colors = LocalAppColors.current
-    val clampedProgress = searchProgress.coerceIn(0, 100)
+    val sessionCopy = remember(query) { SearchCopyPool.generateSessionCopy() }
+    var monotonicProgress by remember(query) { mutableIntStateOf(0) }
+    val rawClamped = searchProgress.coerceIn(0, 100)
+    if (rawClamped > monotonicProgress) {
+        monotonicProgress = rawClamped
+    }
+    val clampedProgress = monotonicProgress
+    val activeStageCopy = remember(clampedProgress, sessionCopy) {
+        SearchCopyPool.getForProgress(clampedProgress, sessionCopy)
+    }
     val animatedProgress by animateFloatAsState(
         targetValue = clampedProgress / 100f,
         animationSpec = tween(durationMillis = 160),
@@ -961,16 +1069,37 @@ private fun SearchSkeletonLoadingContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Searching \"$query\"...",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 13.sp,
-                        color = colors.textSecondary
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                AnimatedContent(
+                    targetState = activeStageCopy,
+                    transitionSpec = {
+                        (fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 3 })
+                            .togetherWith(fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it / 3 })
+                    },
+                    label = "searchStageCopyTransition",
                     modifier = Modifier.weight(1f)
-                )
+                ) { stageCopy ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stageCopy.mainLine,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textPrimary
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stageCopy.subLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                color = colors.textSecondary
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = "$clampedProgress%",

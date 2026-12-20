@@ -83,9 +83,9 @@ class UpdateCheckWorker(
                 context,
                 UpdateConfig.UPDATE_NOTIFICATION_CHANNEL_ID
             )
-                .setSmallIcon(R.drawable.ic_app_download)
+                .setSmallIcon(R.drawable.ic_scan_notification)
                 .setContentTitle("New Update Available (v${release.versionName})")
-                .setContentText("Tap to view release notes and update Intelligence.")
+                .setContentText("Tap to view release notes and update Glimpse.")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
                 .setAutoCancel(true)
@@ -100,8 +100,12 @@ class UpdateCheckWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
             val prefs = AppPreferences(applicationContext)
+            if (!prefs.isAutoCheckUpdatesEnabled()) {
+                return@withContext Result.success()
+            }
             val result = GitHubUpdateManager.checkLatestRelease(
-                currentVersion = UpdateConfig.currentVersionName
+                currentVersion = UpdateConfig.currentVersionName,
+                includePreRelease = prefs.isIncludePreReleaseUpdatesEnabled()
             )
             prefs.setLastUpdateCheckAt(System.currentTimeMillis())
 
@@ -110,6 +114,14 @@ class UpdateCheckWorker(
                 val lastNotified = prefs.getLastNotifiedUpdateVersion()
                 if (!release.versionName.equals(lastNotified, ignoreCase = true)) {
                     postUpdateNotification(applicationContext, release)
+                    runCatching {
+                        com.example.photo.data.MediaRepository.getInstance(applicationContext).logActivityNotification(
+                            title = "Update available (v${release.versionName})",
+                            message = "Tap to view release notes and update Glimpse",
+                            type = com.example.photo.engine.db.dao.NotificationType.APP_UPDATE,
+                            targetRoute = "update"
+                        )
+                    }
                     prefs.setLastNotifiedUpdateVersion(release.versionName)
                 }
             }

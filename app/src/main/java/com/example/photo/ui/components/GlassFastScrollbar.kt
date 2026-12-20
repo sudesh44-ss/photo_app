@@ -8,7 +8,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -23,7 +25,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -96,7 +102,9 @@ fun GlassFastScrollbar(
     topPadding: Dp = 0.dp,
     bottomPadding: Dp = 0.dp,
     showAlphabetBubble: Boolean = false,
-    bubbleTextProvider: ((Int) -> String)? = null
+    bubbleTextProvider: ((Int) -> String)? = null,
+    showDoubleArrowThumb: Boolean = false,
+    showTimelineDatePill: Boolean = false
 ) {
     val firstVisibleIndex by remember { derivedStateOf { gridState.firstVisibleItemIndex } }
     val isScrollInProgress = gridState.isScrollInProgress
@@ -111,6 +119,8 @@ fun GlassFastScrollbar(
         bottomPadding = bottomPadding,
         showAlphabetBubble = showAlphabetBubble,
         bubbleTextProvider = bubbleTextProvider,
+        showDoubleArrowThumb = showDoubleArrowThumb,
+        showTimelineDatePill = showTimelineDatePill,
         modifier = modifier
     )
 }
@@ -126,6 +136,8 @@ private fun FastScrollbarImpl(
     bottomPadding: Dp,
     showAlphabetBubble: Boolean,
     bubbleTextProvider: ((Int) -> String)?,
+    showDoubleArrowThumb: Boolean = false,
+    showTimelineDatePill: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAppColors.current
@@ -140,7 +152,7 @@ private fun FastScrollbarImpl(
 
     val topPaddingPx = with(density) { topPadding.toPx() }
     val bottomPaddingPx = with(density) { bottomPadding.toPx() }
-    val thumbHeightDp = 44.dp
+    val thumbHeightDp = if (showDoubleArrowThumb) 42.dp else 44.dp
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
     val bubbleSizeDp = 44.dp
     val bubbleSizePx = with(density) { bubbleSizeDp.toPx() }
@@ -186,63 +198,125 @@ private fun FastScrollbarImpl(
         if (isDragging) Color(0x99FFFFFF) else Color(0x66FFFFFF)
     }
 
+    val thumbDragModifier = if (isVisible && itemCount > 0 && maxThumbOffset > 0f) {
+        Modifier.pointerInput(itemCount, maxThumbOffset, topPaddingPx, trackHeightPx, isVisible) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val startThumbY = thumbOffsetPx
+                var dragged = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (dragged) change.consume()
+                            break
+                        }
+                        val deltaY = change.position.y - down.position.y
+                        if (!dragged && kotlin.math.abs(deltaY) < viewConfiguration.touchSlop) {
+                            continue
+                        }
+                        if (!dragged) {
+                            dragged = true
+                            isDragging = true
+                        }
+                        change.consume()
+                        val currentY = (startThumbY + deltaY).coerceIn(0f, maxThumbOffset)
+                        thumbOffsetPx = currentY
+                        val frac = currentY / maxThumbOffset
+                        val idx = (frac * (itemCount - 1)).roundToInt().coerceIn(0, itemCount - 1)
+                        currentBubbleText = bubbleTextProvider?.invoke(idx) ?: ""
+                        coroutineScope.launch {
+                            scrollToItem(idx)
+                        }
+                    }
+                } finally {
+                    isDragging = false
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .width(36.dp) // Touch-friendly strip along right edge
+            .width(36.dp) // Layout width for thumb positioning; NO full-edge tap interception
             .onGloballyPositioned { coordinates ->
                 containerHeightPx = coordinates.size.height.toFloat()
             }
-            .pointerInput(itemCount, maxThumbOffset, topPaddingPx, trackHeightPx) {
-                if (itemCount <= 0 || maxThumbOffset <= 0f) return@pointerInput
-                awaitEachGesture {
-                    try {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        isDragging = true
-                        val localY = (down.position.y - topPaddingPx - thumbHeightPx / 2f).coerceIn(0f, maxThumbOffset)
-                        thumbOffsetPx = localY
-                        val fraction = localY / maxThumbOffset
-                        val targetIndex = (fraction * (itemCount - 1)).roundToInt().coerceIn(0, itemCount - 1)
-                        currentBubbleText = bubbleTextProvider?.invoke(targetIndex) ?: ""
-                        coroutineScope.launch {
-                            scrollToItem(targetIndex)
-                        }
-
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                break
-                            }
-                            change.consume()
-                            val currentY = (change.position.y - topPaddingPx - thumbHeightPx / 2f).coerceIn(0f, maxThumbOffset)
-                            thumbOffsetPx = currentY
-                            val frac = currentY / maxThumbOffset
-                            val idx = (frac * (itemCount - 1)).roundToInt().coerceIn(0, itemCount - 1)
-                            currentBubbleText = bubbleTextProvider?.invoke(idx) ?: ""
-                            coroutineScope.launch {
-                                scrollToItem(idx)
-                            }
-                        }
-                    } finally {
-                        isDragging = false
-                    }
+    ) {
+        // Draggable Capsule OR Double-Arrow (`↕`) Frosted Thumb (100520.jpg)
+        if (showDoubleArrowThumb) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = topPadding, end = 4.dp)
+                    .offset { IntOffset(x = 0, y = thumbOffsetPx.roundToInt()) }
+                    .size(width = 30.dp, height = 40.dp)
+                    .alpha(alpha)
+                    .then(thumbDragModifier),
+                shape = CircleShape,
+                color = if (colors.isDark) Color(0xEB1A1D24) else Color(0xF5FFFFFF),
+                border = BorderStroke(1.dp, colors.border),
+                shadowElevation = if (isDragging) 6.dp else 3.dp
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.UnfoldMore,
+                        contentDescription = "Fast scroll timeline",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
-    ) {
-        // Draggable Capsule Thumb
-        Box(
+        } else {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = topPadding, end = 4.dp)
+                    .offset { IntOffset(x = 0, y = thumbOffsetPx.roundToInt()) }
+                    .width(thumbWidth)
+                    .height(thumbHeightDp)
+                    .alpha(alpha)
+                    .then(thumbDragModifier)
+                    .clip(CircleShape)
+                    .background(thumbColor)
+            )
+        }
+
+        // Timeline Date/Month Pill when scrubbing (`Oct 2026` / `Nov 23` — 100520.jpg)
+        AnimatedVisibility(
+            visible = isDragging && showTimelineDatePill && currentBubbleText.isNotBlank(),
+            enter = fadeIn(tween(120)) + scaleIn(tween(120), transformOrigin = TransformOrigin(1f, 0.5f)),
+            exit = fadeOut(tween(180)) + scaleOut(tween(180), transformOrigin = TransformOrigin(1f, 0.5f)),
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = topPadding, end = 4.dp)
-                .offset { IntOffset(x = 0, y = thumbOffsetPx.roundToInt()) }
-                .width(thumbWidth)
-                .height(thumbHeightDp)
-                .alpha(alpha)
-                .clip(CircleShape)
-                .background(thumbColor)
-        )
+                .offset {
+                    val bubbleY = (topPaddingPx + thumbOffsetPx + (thumbHeightPx - 32.dp.toPx()) / 2f)
+                        .coerceIn(topPaddingPx, (topPaddingPx + trackHeightPx - 32.dp.toPx()).coerceAtLeast(topPaddingPx))
+                    val rightMargin = if (showDoubleArrowThumb) 40.dp else (4.dp + thumbWidth + 14.dp)
+                    IntOffset(x = -rightMargin.toPx().roundToInt(), y = bubbleY.roundToInt())
+                }
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (colors.isDark) Color(0xF0181B22) else Color(0xF7FFFFFF),
+                border = BorderStroke(1.dp, colors.border),
+                shadowElevation = 6.dp
+            ) {
+                Text(
+                    text = currentBubbleText,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    ),
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
 
         // Alphabet Preview Bubble
         AnimatedVisibility(

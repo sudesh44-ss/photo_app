@@ -7,9 +7,12 @@ import android.net.Uri
 import android.os.Build
 import android.util.LruCache
 import android.util.Size
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -18,16 +21,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.unit.sp
+import com.example.photo.model.TimelineGrouper
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import com.example.photo.engine.security.findFragmentActivity
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -144,10 +162,24 @@ fun ScreenshotGridItem(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = AppRadii.md
+    cornerRadius: Dp = AppRadii.md,
+    enableLongClickGesture: Boolean = true,
+    tileAspectRatio: Float = 1f,
+    burstCount: Int = 0,
+    dragItems: List<ScreenshotItem> = listOf(item),
+    enableCrossAppDrag: Boolean = true
 ) {
     val context = LocalContext.current
     val colors = LocalAppColors.current
+    val haptics = LocalHapticFeedback.current
+    val boundsRegistry = LocalThumbnailBoundsRegistry.current
+    val isInMultiWindow = remember(context) { context.findFragmentActivity()?.isInMultiWindowMode == true }
+
+    if (boundsRegistry != null) {
+        DisposableEffect(item.id, boundsRegistry) {
+            onDispose { boundsRegistry.removeMediaBounds(item.id) }
+        }
+    }
 
     // Zero main-thread File.exists() or disk I/O during composition:
     // PersistentThumbnailInterceptor resolves persistent_thumbs/*.webp strictly on Dispatchers.IO.
@@ -178,27 +210,78 @@ fun ScreenshotGridItem(
             .build()
     }
 
+    val scale by animateFloatAsState(
+        targetValue = if (isSelected) 0.90f else 1f,
+        label = "selectionTileScale"
+    )
+    val animatedCorner by animateDpAsState(
+        targetValue = if (isSelected) 16.dp else cornerRadius,
+        label = "selectionTileCorner"
+    )
+
+    val useComposeDragSource = enableLongClickGesture &&
+        enableCrossAppDrag &&
+        !item.isHidden &&
+        !item.isRecycled &&
+        (isInMultiWindow || (isSelectionMode && isSelected))
+
+    val dragPreviewImage = if (useComposeDragSource) {
+        remember(item.id, item.dateModified, item.sizeBytes, useComposeDragSource) {
+            MediaDragAndDropHelper.findCachedThumbnailBitmap(context, item)?.asImageBitmap()
+        }
+    } else {
+        null
+    }
+
+    val dragSourceModifier = if (useComposeDragSource) {
+        Modifier.glimpseMediaDragSource(
+            items = dragItems.ifEmpty { listOf(item) },
+            previewBitmap = dragPreviewImage,
+            enabled = true
+        )
+    } else {
+        Modifier
+    }
+
+    val interactionModifier = if (enableLongClickGesture && !useComposeDragSource) {
+        Modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onLongClick()
+            }
+        )
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
+
     Box(
         modifier = modifier
-            .aspectRatio(1f)
+            .aspectRatio(tileAspectRatio)
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) {
+                    boundsRegistry?.updateMediaBounds(item.id, coords.boundsInRoot())
+                }
+            }
             .clip(RoundedCornerShape(cornerRadius))
-            .background(colors.cardFill)
+            .background(if (isSelected) Color(0xFF121214) else colors.cardFill)
             .border(
-                width = if (isSelected) 2.dp else 1.dp,
-                color = if (isSelected) colors.textPrimary else colors.border,
+                width = if (isSelected) 1.5.dp else 1.dp,
+                color = if (isSelected) Color(0x55FFFFFF) else colors.border,
                 shape = RoundedCornerShape(cornerRadius)
             )
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
+            .then(dragSourceModifier)
+            .then(interactionModifier)
     ) {
         AsyncImage(
             model = imageRequest,
             imageLoader = AppImageLoader.get(context),
             contentDescription = item.filename,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(scaleX = scale, scaleY = scale)
+                .clip(RoundedCornerShape(animatedCorner))
         )
 
         // Favorite Badge
@@ -245,13 +328,53 @@ fun ScreenshotGridItem(
             }
         }
 
+        // Video Duration Pill Badge (`01:22 ▶` — 591014ba...jpg / 100520.jpg)
+        if (item.isVideo) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 6.dp, vertical = 2.5.dp)
+            ) {
+                Text(
+                    text = "${TimelineGrouper.formatVideoDurationClock(item.durationMs)} ▶",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = Color.White,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                )
+            }
+        } else if (burstCount > 1) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                    .padding(horizontal = 7.dp, vertical = 2.5.dp)
+            ) {
+                Text(
+                    text = "$burstCount shots",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = Color.White,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                )
+            }
+        }
+
         // Selection Checkmark Overlay
         if (isSelectionMode) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        if (isSelected) colors.textPrimary.copy(alpha = 0.2f)
+                        if (isSelected) Color.White.copy(alpha = 0.14f)
                         else Color.Transparent
                     )
             )
@@ -259,18 +382,25 @@ fun ScreenshotGridItem(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(6.dp)
-                    .size(22.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
-                    .background(if (isSelected) colors.textPrimary else colors.background.copy(alpha = 0.6f))
-                    .border(1.dp, colors.textPrimary, CircleShape),
+                    .background(
+                        if (isSelected) Color.White.copy(alpha = 0.94f)
+                        else Color(0x55000000)
+                    )
+                    .border(
+                        width = if (isSelected) 1.dp else 1.5.dp,
+                        color = if (isSelected) Color.White else Color(0x99FFFFFF),
+                        shape = CircleShape
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 if (isSelected) {
                     Icon(
                         imageVector = AppIcons.Check,
                         contentDescription = "Selected",
-                        tint = colors.background,
-                        modifier = Modifier.size(13.dp)
+                        tint = Color.Black,
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }

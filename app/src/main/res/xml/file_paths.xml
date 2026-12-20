@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="hidden_vault" path="hidden_vault/" />
+    <files-path name="app_backups" path="app_backups/" />
+    <files-path name="backups" path="backups/" />
+    <cache-path name="cloud_share" path="cloud_share/" />
+    <cache-path name="shared_backups" path="shared_backups/" />
+    <cache-path name="shared_exports" path="shared_exports/" />
+    <cache-path name="shared_clean" path="shared_clean/" />
+    <cache-path name="ghost_clipboard" path="ghost_clipboard/" />
     <external-files-path name="apk_updates" path="Download/" />
 </paths>

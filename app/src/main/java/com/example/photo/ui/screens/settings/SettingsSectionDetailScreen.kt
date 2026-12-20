@@ -4,12 +4,27 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.outlined.EnhancedEncryption
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.example.photo.engine.vault.EncryptedVaultBackupManager
+import kotlinx.coroutines.launch
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.core.content.ContextCompat
 import com.example.photo.engine.service.NotificationHelper
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +43,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.GpsOff
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PrivacyTip
+import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ScreenLockPortrait
+import androidx.compose.material.icons.rounded.VideocamOff
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,20 +72,38 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.photo.BuildConfig
+import com.example.photo.R
+import com.example.photo.data.GlimpseBackupManager
 import com.example.photo.data.VaultLockTarget
+import com.example.photo.engine.development.DevelopmentRegistry
+import com.example.photo.engine.security.BiometricUnlockHelper
+import com.example.photo.engine.security.VaultAuthMode
+import com.example.photo.engine.security.VaultPromptKind
+import com.example.photo.engine.security.findFragmentActivity
 import com.example.photo.model.ThemeMode
 import com.example.photo.ui.components.ConfirmationDialog
 import com.example.photo.ui.components.GlassPrimaryButton
@@ -60,9 +111,10 @@ import com.example.photo.ui.components.GlassSecondaryButton
 import com.example.photo.ui.components.GlassSettingsCard
 import com.example.photo.ui.components.GlassToggle
 import com.example.photo.ui.components.GlassTopBar
+import com.example.photo.ui.components.VaultCredentialSetupDialog
+import com.example.photo.ui.components.VaultMultiModeConfigSheet
 import com.example.photo.ui.components.VaultPasscodeAction
 import com.example.photo.ui.components.VaultPasscodeActionDialog
-import com.example.photo.ui.components.VaultPasscodeSettingsSheet
 import com.example.photo.ui.components.VaultUnlockDialog
 import com.example.photo.ui.theme.AmoledBackground
 import com.example.photo.ui.theme.AppIcons
@@ -90,6 +142,11 @@ fun SettingsSectionDetailScreen(
     onNavigateToBackup: () -> Unit,
     onNavigateToHiddenFolders: () -> Unit = {},
     onNavigateToHiddenPhotos: () -> Unit = {},
+    onNavigateToHiddenVideos: () -> Unit = {},
+    onNavigateToSpaceManager: () -> Unit = {},
+    onOpenNanoMusicWidgetPreview: () -> Unit = {},
+    onOpenYouTubePlayerSettings: () -> Unit = {},
+    onOpenHeartEffectsSettings: () -> Unit = {},
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -116,6 +173,23 @@ fun SettingsSectionDetailScreen(
     val batterySaver by viewModel.batterySaverMode.collectAsState()
     val chargeOnly by viewModel.analyzeWhileChargingOnly.collectAsState()
     val pauseLowBattery by viewModel.pauseOnLowBattery.collectAsState()
+    val shakeToArrangePeople by viewModel.shakeToArrangePeople.collectAsState()
+    val hasSeenPromptStudioIntro by viewModel.hasSeenPromptStudioIntro.collectAsState()
+    val tripleTapPromptStudioEnabled by viewModel.tripleTapPromptStudioEnabled.collectAsState()
+    val keepScreenOnWhenViewingPhotos by viewModel.keepScreenOnWhenViewingPhotos.collectAsState()
+    val autoRotateWhenViewingPhotos by viewModel.autoRotateWhenViewingPhotos.collectAsState()
+    val ambientLightEffectEnabled by viewModel.ambientLightEffectEnabled.collectAsState()
+    val neonHeartRippleEnabled by viewModel.neonHeartRippleEnabled.collectAsState()
+    val ytVideoExperienceEnabled by viewModel.ytVideoExperienceEnabled.collectAsState()
+    val safeViewLockEnabled by viewModel.safeViewLockEnabled.collectAsState()
+    val hideAppInRecents by viewModel.hideAppInRecents.collectAsState()
+    val autoHideVaultInRecents by viewModel.autoHideVaultInRecents.collectAsState()
+    val defaultStripShareMetadata by viewModel.defaultStripShareMetadata.collectAsState()
+    val smartIntentExpiryEnabled by viewModel.smartIntentExpiryEnabled.collectAsState()
+    val smartIntentExpiryWindowHours by viewModel.smartIntentExpiryWindowHours.collectAsState()
+    val smartIntentExpiryAction by viewModel.smartIntentExpiryAction.collectAsState()
+    val smartIntentEnabledCategories by viewModel.smartIntentEnabledCategories.collectAsState()
+    val isDevelopmentEnabled by viewModel.isDevelopmentEnabled.collectAsState()
 
     val hiddenCategories by viewModel.hiddenCategories.collectAsState()
     val hiddenCollections by viewModel.hiddenCollections.collectAsState()
@@ -127,18 +201,46 @@ fun SettingsSectionDetailScreen(
     val screenshotsCount = remember(activeItems) { activeItems.count { it.isScreenshot } }
     val categoriesCount = remember(categories) { categories.count { !it.isHidden } }
 
+    val vaultPrimaryAuthMode by viewModel.vaultPrimaryAuthMode.collectAsState()
+    val vaultPinLengthPreference by viewModel.vaultPinLengthPreference.collectAsState()
+    val vaultFingerprintEnabled by viewModel.vaultFingerprintEnabled.collectAsState()
+    val vaultFaceScanEnabled by viewModel.vaultFaceScanEnabled.collectAsState()
     val vaultUseSamePassword by viewModel.vaultUseSamePassword.collectAsState()
-    val vaultHasUnifiedPassword by viewModel.vaultHasUnifiedPassword.collectAsState()
-    val vaultHasFoldersPassword by viewModel.vaultHasFoldersPassword.collectAsState()
-    val vaultHasPhotosPassword by viewModel.vaultHasPhotosPassword.collectAsState()
+    val vaultHasDecoyPassword by viewModel.vaultHasDecoyPassword.collectAsState()
     val vaultStatusSummary by viewModel.vaultStatusSummary.collectAsState()
 
+    val hostActivity = remember(context) { context.findFragmentActivity() }
+    val isFingerprintHardwareReady = remember(context) { BiometricUnlockHelper.isFingerprintAvailable(context) }
+    val isFaceHardwareReady = remember(context) { BiometricUnlockHelper.isFaceScanAvailable(context) }
+    val isDeviceSecure = remember(context) { BiometricUnlockHelper.isDeviceSecure(context) }
+
     var showVaultSettingsSheet by remember { mutableStateOf(false) }
+    var setupCredentialMode by remember { mutableStateOf<VaultAuthMode?>(null) }
+    var verifyDisableVaultLock by remember { mutableStateOf(false) }
     var activePasscodeAction by remember { mutableStateOf<VaultPasscodeAction?>(null) }
     var unlockTarget by remember { mutableStateOf<VaultLockTarget?>(null) }
+    var pendingVaultNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val inlineCredentialLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { }
 
     var showDiagnosticDialog by remember { mutableStateOf(false) }
     var showAccuracyDialog by remember { mutableStateOf(false) }
+
+    val vaultBackupScope = rememberCoroutineScope()
+    var showExportVaultDialog by remember { mutableStateOf(false) }
+    var pendingRestoreVaultUri by remember { mutableStateOf<Uri?>(null) }
+    var vaultBackupPassword by remember { mutableStateOf("") }
+    var isVaultBackupBusy by remember { mutableStateOf(false) }
+    val restoreVaultPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            vaultBackupPassword = ""
+            pendingRestoreVaultUri = uri
+        }
+    }
 
     val sectionInfo = remember(sectionKey) {
         settingsSections.find { it.key == sectionKey } ?: settingsSections.first()
@@ -182,6 +284,150 @@ fun SettingsSectionDetailScreen(
                                     leadingIcon = modeIcon
                                 )
                             }
+                        }
+                    }
+
+                    item {
+                        SettingsCard(title = "Photo Viewer") {
+                            ToggleRow(
+                                label = "Keep screen on when viewing photos",
+                                description = "Prevent screen sleep while viewing photos",
+                                checked = keepScreenOnWhenViewingPhotos,
+                                onCheckedChange = { viewModel.setKeepScreenOnWhenViewingPhotos(it) }
+                            )
+                            HorizontalDivider(color = colors.border)
+                            ToggleRow(
+                                label = "Auto-rotate when viewing photos",
+                                description = "Rotate photos on device tilt even if system auto-rotate is off",
+                                checked = autoRotateWhenViewingPhotos,
+                                onCheckedChange = { viewModel.setAutoRotateWhenViewingPhotos(it) }
+                            )
+                            HorizontalDivider(color = colors.border)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            GlassSettingsCard(
+                                title = "Like & Heart Effects",
+                                subtitle = formatHeartEffectsSummary(
+                                    ambientLightEnabled = ambientLightEffectEnabled,
+                                    neonHeartRippleEnabled = neonHeartRippleEnabled
+                                ),
+                                icon = Icons.Outlined.FavoriteBorder,
+                                onClick = onOpenHeartEffectsSettings,
+                                trailingContent = {
+                                    val anyActive = ambientLightEffectEnabled || neonHeartRippleEnabled
+                                    SettingsStatusPillBadge(label = if (anyActive) "On" else "Off", active = anyActive)
+                                }
+                            )
+                        }
+                    }
+
+                    item {
+                        val greetContext = LocalContext.current
+                        var showGreetIcon by remember {
+                            mutableStateOf(
+                                com.example.photo.ui.screens.home.GreetingProvider.isShowGreetingIconEnabled(greetContext)
+                            )
+                        }
+                        var enableGreetAnim by remember {
+                            mutableStateOf(
+                                com.example.photo.ui.screens.home.GreetingProvider.isGreetingAnimationEnabled(greetContext)
+                            )
+                        }
+                        var savedUserName by remember {
+                            mutableStateOf(
+                                com.example.photo.ui.screens.home.GreetingProvider.getUserName(greetContext)
+                            )
+                        }
+                        var savedEmojiMode by remember {
+                            mutableStateOf(
+                                com.example.photo.ui.screens.home.GreetingProvider.getGreetingEmojiMode(greetContext)
+                            )
+                        }
+                        var savedCustomEmoji by remember {
+                            mutableStateOf(
+                                com.example.photo.ui.screens.home.GreetingProvider.getCustomGreetingEmoji(greetContext)
+                            )
+                        }
+                        var showNameDialog by remember { mutableStateOf(false) }
+                        var showEmojiDialog by remember { mutableStateOf(false) }
+
+                        if (showNameDialog) {
+                            com.example.photo.ui.screens.home.GreetingNameEditDialog(
+                                currentName = savedUserName,
+                                onDismiss = { showNameDialog = false },
+                                onSave = { newName ->
+                                    com.example.photo.ui.screens.home.GreetingProvider.setUserName(greetContext, newName)
+                                    savedUserName = newName
+                                    showNameDialog = false
+                                }
+                            )
+                        }
+
+                        if (showEmojiDialog) {
+                            com.example.photo.ui.screens.home.GreetingEmojiPickerDialog(
+                                currentMode = savedEmojiMode,
+                                currentCustomEmoji = savedCustomEmoji,
+                                onDismiss = { showEmojiDialog = false },
+                                onSave = { newMode, newEmoji ->
+                                    com.example.photo.ui.screens.home.GreetingProvider.setGreetingEmojiMode(greetContext, newMode)
+                                    com.example.photo.ui.screens.home.GreetingProvider.setCustomGreetingEmoji(greetContext, newEmoji)
+                                    savedEmojiMode = newMode
+                                    savedCustomEmoji = newEmoji
+                                    showEmojiDialog = false
+                                }
+                            )
+                        }
+
+                        SettingsCard(title = "Home Greeting") {
+                            GlassSettingsCard(
+                                title = "Your Name",
+                                subtitle = savedUserName.ifBlank { "Tap to set your name" },
+                                icon = Icons.Outlined.Person,
+                                onClick = { showNameDialog = true }
+                            )
+                            HorizontalDivider(color = colors.border)
+                            GlassSettingsCard(
+                                title = "Greeting Emoji",
+                                subtitle = if (savedEmojiMode == com.example.photo.ui.screens.home.GreetingProvider.EMOJI_MODE_AUTO) {
+                                    "Auto (Smart)"
+                                } else {
+                                    savedCustomEmoji
+                                },
+                                icon = Icons.Outlined.AutoAwesome,
+                                onClick = { showEmojiDialog = true }
+                            )
+                            HorizontalDivider(color = colors.border)
+                            ToggleRow(
+                                label = "Show Greeting Icon / Image",
+                                description = "Display time & mood illustration next to the greeting",
+                                checked = showGreetIcon,
+                                onCheckedChange = { enabled ->
+                                    showGreetIcon = enabled
+                                    com.example.photo.ui.screens.home.GreetingProvider
+                                        .setShowGreetingIconEnabled(greetContext, enabled)
+                                }
+                            )
+                            HorizontalDivider(color = colors.border)
+                            ToggleRow(
+                                label = "Greeting Expand Animation",
+                                description = "Start with a large welcome greeting before shrinking smoothly",
+                                checked = enableGreetAnim,
+                                onCheckedChange = { enabled ->
+                                    enableGreetAnim = enabled
+                                    com.example.photo.ui.screens.home.GreetingProvider
+                                        .setGreetingAnimationEnabled(greetContext, enabled)
+                                }
+                            )
+                        }
+                    }
+
+                    item {
+                        SettingsCard(title = "Home Screen Media Widget") {
+                            GlassSettingsCard(
+                                title = "Add Nano Music Widget",
+                                subtitle = "Pin the 2×1 Light/Dark stadium pill audio controller to Home",
+                                icon = Icons.Rounded.Widgets,
+                                onClick = onOpenNanoMusicWidgetPreview
+                            )
                         }
                     }
 
@@ -331,9 +577,10 @@ fun SettingsSectionDetailScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             listOf("Quick (Title & OCR)", "Balanced (Standard)", "Deep (Full concepts)").forEach { mode ->
+                                val shortName = mode.substringBefore(" (")
                                 RadioOptionRow(
                                     label = mode,
-                                    selected = analysisDepth == mode,
+                                    selected = analysisDepth == mode || analysisDepth.equals(shortName, ignoreCase = true),
                                     onSelect = { viewModel.setAnalysisDepth(mode) }
                                 )
                             }
@@ -392,6 +639,255 @@ fun SettingsSectionDetailScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Text("Re-evaluate")
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        val helpImproveFaceAccuracy by viewModel.helpImproveFaceAccuracy.collectAsState()
+                        val faceBackupExportLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.CreateDocument("application/json")
+                        ) { uri ->
+                            if (uri != null) {
+                                viewModel.exportFaceLearningBackup(uri) { ok ->
+                                    Toast.makeText(
+                                        context,
+                                        if (ok) "Face learning backup saved (zero photos exported)."
+                                        else "Failed to export face learning backup.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                        val faceBackupRestoreLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.OpenDocument()
+                        ) { uri ->
+                            if (uri != null) {
+                                viewModel.importFaceLearningBackup(uri) { summary ->
+                                    Toast.makeText(context, summary.toUserMessage(), Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                        val anonExportLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.CreateDocument("application/json")
+                        ) { uri ->
+                            if (uri != null) {
+                                viewModel.exportAnonymizedFaceDataset(uri) { count ->
+                                    Toast.makeText(
+                                        context,
+                                        if (count >= 0) "Exported $count anonymized face pairs (no names or photos)."
+                                        else "Failed to export anonymized dataset.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+
+                        SettingsCard(title = "Face Learning Backup & Privacy") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        faceBackupExportLauncher.launch(
+                                            com.example.photo.engine.ai.FaceBackupManager.suggestedBackupFileName()
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Backup Face Data", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        faceBackupRestoreLauncher.launch(arrayOf("application/json", "*/*"))
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Restore Face Data", maxLines = 1)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            HorizontalDivider(color = colors.border)
+                            val autoBackupPrefs = remember(context) {
+                                context.getSharedPreferences(
+                                    com.example.photo.engine.ai.AutoFaceBackupWorker.PREFS_NAME,
+                                    android.content.Context.MODE_PRIVATE
+                                )
+                            }
+                            var autoBackupEnabled by remember {
+                                mutableStateOf(
+                                    autoBackupPrefs.getBoolean(
+                                        com.example.photo.engine.ai.AutoFaceBackupWorker.KEY_ENABLED,
+                                        false
+                                    )
+                                )
+                            }
+                            var autoBackupInterval by remember {
+                                mutableStateOf(
+                                    com.example.photo.engine.ai.AutoFaceBackupInterval.fromRaw(
+                                        autoBackupPrefs.getString(
+                                            com.example.photo.engine.ai.AutoFaceBackupWorker.KEY_INTERVAL,
+                                            null
+                                        )
+                                    )
+                                )
+                            }
+                            var autoBackupFolderUri by remember {
+                                mutableStateOf(
+                                    autoBackupPrefs.getString(
+                                        com.example.photo.engine.ai.AutoFaceBackupWorker.KEY_FOLDER_URI,
+                                        null
+                                    )
+                                )
+                            }
+                            var lastAutoBackupTime by remember {
+                                mutableStateOf(
+                                    autoBackupPrefs.getLong(
+                                        com.example.photo.engine.ai.AutoFaceBackupWorker.KEY_LAST_BACKUP_TIME,
+                                        0L
+                                    )
+                                )
+                            }
+                            val autoBackupFolderLauncher = rememberLauncherForActivityResult(
+                                contract = ActivityResultContracts.OpenDocumentTree()
+                            ) { treeUri ->
+                                if (treeUri != null) {
+                                    runCatching {
+                                        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                        context.contentResolver.takePersistableUriPermission(treeUri, flags)
+                                    }
+                                    val raw = treeUri.toString()
+                                    autoBackupFolderUri = raw
+                                    autoBackupPrefs.edit()
+                                        .putString(com.example.photo.engine.ai.AutoFaceBackupWorker.KEY_FOLDER_URI, raw)
+                                        .apply()
+                                    if (autoBackupEnabled) {
+                                        com.example.photo.engine.ai.AutoFaceBackupWorker.schedule(context, autoBackupInterval)
+                                    }
+                                }
+                            }
+                            ToggleRow(
+                                label = "Auto-Backup Face Data",
+                                description = com.example.photo.engine.ai.AutoFaceBackupWorker.formatStatusSubtitle(
+                                    enabled = autoBackupEnabled,
+                                    lastBackupTimeMs = lastAutoBackupTime
+                                ),
+                                checked = autoBackupEnabled,
+                                onCheckedChange = { enabled ->
+                                    autoBackupEnabled = enabled
+                                    autoBackupPrefs.edit()
+                                        .putBoolean(com.example.photo.engine.ai.AutoFaceBackupWorker.KEY_ENABLED, enabled)
+                                        .apply()
+                                    if (enabled) {
+                                        com.example.photo.engine.ai.AutoFaceBackupWorker.schedule(context, autoBackupInterval)
+                                    } else {
+                                        com.example.photo.engine.ai.AutoFaceBackupWorker.cancel(context)
+                                    }
+                                }
+                            )
+                            if (autoBackupEnabled) {
+                                androidx.compose.foundation.lazy.LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    items(com.example.photo.engine.ai.AutoFaceBackupInterval.entries.size) { idx ->
+                                        val option = com.example.photo.engine.ai.AutoFaceBackupInterval.entries[idx]
+                                        val selected = option == autoBackupInterval
+                                        val accent = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (selected) accent else colors.cardFill)
+                                                .border(1.dp, if (selected) accent else colors.border, CircleShape)
+                                                .clickable {
+                                                    autoBackupInterval = option
+                                                    autoBackupPrefs.edit()
+                                                        .putString(
+                                                            com.example.photo.engine.ai.AutoFaceBackupWorker.KEY_INTERVAL,
+                                                            option.name
+                                                        )
+                                                        .apply()
+                                                    com.example.photo.engine.ai.AutoFaceBackupWorker.schedule(context, option)
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = option.label,
+                                                color = if (selected) Color.White else colors.textPrimary,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Backup Folder",
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                color = colors.textPrimary,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        )
+                                        Text(
+                                            text = if (autoBackupFolderUri.isNullOrBlank()) {
+                                                "No folder selected"
+                                            } else {
+                                                "Rolling file: glimpse_face_backup_auto.json"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall.copy(color = colors.textSecondary),
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    OutlinedButton(
+                                        onClick = { autoBackupFolderLauncher.launch(null) },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+                                    ) {
+                                        Text(if (autoBackupFolderUri.isNullOrBlank()) "Choose" else "Change", maxLines = 1)
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = colors.border)
+                            ToggleRow(
+                                label = "Help Improve Face Accuracy",
+                                description = "Uploads anonymous numerical face pairs only — never photos, names, or paths.",
+                                checked = helpImproveFaceAccuracy,
+                                onCheckedChange = { viewModel.setHelpImproveFaceAccuracy(it) }
+                            )
+                            if (helpImproveFaceAccuracy) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        anonExportLauncher.launch(
+                                            com.example.photo.engine.ai.FaceBackupManager.suggestedAnonymizedFileName()
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Export Anonymized Dataset")
                                 }
                             }
                         }
@@ -524,7 +1020,8 @@ fun SettingsSectionDetailScreen(
 
                     item {
                         val hiddenFoldersCount = hiddenCategories.size + hiddenCollections.size
-                        val hiddenPhotosCount = hiddenPhotos.size
+                        val hiddenPhotosCount = hiddenPhotos.count { !it.isVideo }
+                        val hiddenVideosCount = hiddenPhotos.count { it.isVideo }
 
                         SettingsCard(title = "Hidden Content") {
                             GlassSettingsCard(
@@ -533,6 +1030,7 @@ fun SettingsSectionDetailScreen(
                                 icon = AppIcons.FolderLock,
                                 onClick = {
                                     if (viewModel.isVaultTargetLocked(VaultLockTarget.FOLDERS)) {
+                                        pendingVaultNavigation = onNavigateToHiddenFolders
                                         unlockTarget = VaultLockTarget.FOLDERS
                                     } else {
                                         onNavigateToHiddenFolders()
@@ -542,10 +1040,15 @@ fun SettingsSectionDetailScreen(
                             Spacer(modifier = Modifier.height(AppSpacing.sm))
                             GlassSettingsCard(
                                 title = "Hidden Photos",
-                                subtitle = "$hiddenPhotosCount hidden photos",
+                                subtitle = com.example.photo.engine.vault.VideoHideRepository.formatHiddenCountLabel(
+                                    count = hiddenPhotosCount,
+                                    singular = "hidden photo",
+                                    plural = "hidden photos"
+                                ),
                                 icon = AppIcons.VisibilityOff,
                                 onClick = {
                                     if (viewModel.isVaultTargetLocked(VaultLockTarget.PHOTOS)) {
+                                        pendingVaultNavigation = onNavigateToHiddenPhotos
                                         unlockTarget = VaultLockTarget.PHOTOS
                                     } else {
                                         onNavigateToHiddenPhotos()
@@ -554,10 +1057,195 @@ fun SettingsSectionDetailScreen(
                             )
                             Spacer(modifier = Modifier.height(AppSpacing.sm))
                             GlassSettingsCard(
-                                title = "Vault Passcode Lock",
-                                subtitle = vaultStatusSummary,
+                                title = "Hidden Videos",
+                                subtitle = com.example.photo.engine.vault.VideoHideRepository.formatHiddenCountLabel(
+                                    count = hiddenVideosCount,
+                                    singular = "hidden video",
+                                    plural = "hidden videos"
+                                ),
+                                icon = Icons.Rounded.VideocamOff,
+                                onClick = {
+                                    if (viewModel.isVaultTargetLocked(VaultLockTarget.PHOTOS)) {
+                                        pendingVaultNavigation = onNavigateToHiddenVideos
+                                        unlockTarget = VaultLockTarget.PHOTOS
+                                    } else {
+                                        onNavigateToHiddenVideos()
+                                    }
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            val isVaultProtected =
+                                vaultPrimaryAuthMode != VaultAuthMode.NONE || vaultFingerprintEnabled
+                            GlassSettingsCard(
+                                title = "Vault & App Lock",
+                                subtitle = "$vaultStatusSummary • Screen Lock, Pattern, PIN, Password, Biometric",
                                 icon = AppIcons.Lock,
+                                leadingIconContent = {
+                                    Crossfade(
+                                        targetState = isVaultProtected,
+                                        animationSpec = tween(durationMillis = 200),
+                                        label = "vault_lock_icon"
+                                    ) { protected ->
+                                        if (protected) {
+                                            Icon(
+                                                imageVector = AppIcons.Lock,
+                                                contentDescription = "Protected",
+                                                tint = colors.textPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                painter = painterResource(id = R.drawable.ic_lock_open),
+                                                contentDescription = "Unlocked",
+                                                tint = colors.textPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                },
                                 onClick = { showVaultSettingsSheet = true }
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            PrivacyRecentsStealthToggleCard(
+                                title = "Fingerprint Unlock",
+                                subtitle = if (isFingerprintHardwareReady) {
+                                    "Use Fingerprint via BiometricPrompt alongside Primary Lock"
+                                } else {
+                                    "Enroll a Fingerprint in Android Settings to enable"
+                                },
+                                icon = Icons.Outlined.Fingerprint,
+                                accentColor = Color(0xFF10B981),
+                                checked = vaultFingerprintEnabled,
+                                onCheckedChange = { enable ->
+                                    if (!enable) {
+                                        viewModel.setVaultFingerprintEnabled(false)
+                                    } else if (!isFingerprintHardwareReady) {
+                                        Toast.makeText(context, "No Fingerprint enrolled on this device", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        BiometricUnlockHelper.requestVaultAuthentication(
+                                            context = context,
+                                            activity = hostActivity,
+                                            kind = VaultPromptKind.FINGERPRINT,
+                                            title = "Enable Fingerprint Unlock",
+                                            subtitle = "Touch the fingerprint sensor to confirm",
+                                            fallbackButtonText = "Cancel",
+                                            onLaunchKeyguardCredentialIntent = { inlineCredentialLauncher.launch(it) },
+                                            onFallbackRequested = {},
+                                            onSuccess = {
+                                                viewModel.setVaultFingerprintEnabled(true)
+                                                Toast.makeText(context, "Fingerprint unlock enabled", Toast.LENGTH_SHORT).show()
+                                            },
+                                            onFailure = { err ->
+                                                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            PrivacyRecentsStealthToggleCard(
+                                title = "Face Scan Unlock",
+                                subtitle = if (isFaceHardwareReady || isDeviceSecure) {
+                                    "Use Face Unlock (with graceful fallback to Primary Lock)"
+                                } else {
+                                    "Configure Face Unlock or Screen Lock in Android Settings"
+                                },
+                                icon = Icons.Outlined.Face,
+                                accentColor = Color(0xFF38BDF8),
+                                checked = vaultFaceScanEnabled,
+                                onCheckedChange = { enable ->
+                                    if (!enable) {
+                                        viewModel.setVaultFaceScanEnabled(false)
+                                    } else {
+                                        BiometricUnlockHelper.requestVaultAuthentication(
+                                            context = context,
+                                            activity = hostActivity,
+                                            kind = VaultPromptKind.FACE_SCAN,
+                                            title = "Enable Face Scan Unlock",
+                                            subtitle = "Look at the front camera to confirm Face Unlock",
+                                            fallbackButtonText = "Cancel",
+                                            onLaunchKeyguardCredentialIntent = { inlineCredentialLauncher.launch(it) },
+                                            onFallbackRequested = {},
+                                            onSuccess = {
+                                                viewModel.setVaultFaceScanEnabled(true)
+                                                Toast.makeText(context, "Face Scan unlock enabled", Toast.LENGTH_SHORT).show()
+                                            },
+                                            onFailure = { err ->
+                                                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            SafeViewToggleCard(
+                                checked = safeViewLockEnabled,
+                                onCheckedChange = { viewModel.setSafeViewLockEnabled(it) }
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            PrivacyRecentsStealthToggleCard(
+                                title = "Hide from Recents",
+                                subtitle = "Remove Glimpse from Android Overview / Recents switcher & block Recents thumbnail capture",
+                                icon = AppIcons.VisibilityOff,
+                                accentColor = Color(0xFF10B981),
+                                checked = hideAppInRecents,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setHideAppInRecents(enabled)
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            PrivacyRecentsStealthToggleCard(
+                                title = "Auto-Hide Vault in Recents",
+                                subtitle = "Automatically exclude Glimpse from Recents & lock Vault when leaving Hidden Folders, Photos, or Videos",
+                                icon = AppIcons.FolderLock,
+                                accentColor = Color(0xFFF59E0B),
+                                checked = autoHideVaultInRecents,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setAutoHideVaultInRecents(enabled)
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            PrivacyRecentsStealthToggleCard(
+                                title = "Remove Metadata on Share",
+                                subtitle = "Default 'Remove Metadata' toggle ON in the Share Sheet to strip GPS location, camera info & timestamps",
+                                icon = Icons.Outlined.GpsOff,
+                                accentColor = Color(0xFF10B981),
+                                checked = defaultStripShareMetadata,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setDefaultStripShareMetadata(enabled)
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            SmartIntentExpirySettingsCard(
+                                enabled = smartIntentExpiryEnabled,
+                                windowHours = smartIntentExpiryWindowHours,
+                                actionId = smartIntentExpiryAction,
+                                enabledCategories = smartIntentEnabledCategories,
+                                onToggleEnabled = { viewModel.setSmartIntentExpiryEnabled(it) },
+                                onSelectWindowHours = { viewModel.setSmartIntentExpiryWindowHours(it) },
+                                onSelectAction = { viewModel.setSmartIntentExpiryAction(it) },
+                                onToggleCategory = { catId, checked ->
+                                    viewModel.setSmartIntentCategoryEnabled(catId, checked)
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            GlassSettingsCard(
+                                title = "Export Encrypted Vault (.glimpsevault)",
+                                subtitle = "XChaCha20-Poly1305 AEAD • Documents/Glimpse_Backup",
+                                icon = Icons.Outlined.EnhancedEncryption,
+                                onClick = {
+                                    vaultBackupPassword = ""
+                                    showExportVaultDialog = true
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            GlassSettingsCard(
+                                title = "Restore from .glimpsevault",
+                                subtitle = "Decrypt & restore hidden folders, photos & videos",
+                                icon = Icons.Outlined.Restore,
+                                onClick = {
+                                    restoreVaultPickerLauncher.launch(arrayOf("*/*"))
+                                }
                             )
                         }
                     }
@@ -624,6 +1312,9 @@ fun SettingsSectionDetailScreen(
 
                 "storage" -> {
                     item {
+                        LaunchedEffect(Unit) {
+                            viewModel.refreshSpaceManagerSnapshot()
+                        }
                         val metrics = viewModel.getStorageMetrics()
                         SettingsCard(title = "Actual Storage Breakdown") {
                             StorageRow(label = "Application Metadata & Prefs", size = metrics.formattedMetadataSize)
@@ -635,10 +1326,318 @@ fun SettingsSectionDetailScreen(
                                 icon = AppIcons.Trash,
                                 onClick = {
                                     viewModel.clearThumbnailCache()
+                                    viewModel.refreshSpaceManagerSnapshot()
                                     Toast.makeText(context, "Thumbnail cache cleared", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
+                        }
+                    }
+
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        item {
+                            var hasInstantMedia by remember(context) {
+                                mutableStateOf(
+                                    com.example.photo.engine.storage.MediaStorageManager.canInstantManageMedia(context)
+                                )
+                            }
+                            val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                            DisposableEffect(lifecycleOwner, context) {
+                                val observer = LifecycleEventObserver { _, event ->
+                                    if (event == Lifecycle.Event.ON_RESUME) {
+                                        hasInstantMedia = com.example.photo.engine.storage.MediaStorageManager.canInstantManageMedia(context)
+                                    }
+                                }
+                                lifecycleOwner.lifecycle.addObserver(observer)
+                                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                            }
+                            SettingsCard(title = "Media Trash & Delete") {
+                                GlassSettingsCard(
+                                    title = "Instant Delete Without Popups",
+                                    subtitle = if (hasInstantMedia) {
+                                        "Media management granted — trash & delete run in one tap"
+                                    } else {
+                                        "Grant Android Media Management access to skip repetitive 'Allow Glimpse to trash' prompts"
+                                    },
+                                    icon = AppIcons.Trash,
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(
+                                                com.example.photo.engine.storage.MediaStorageManager.createManageMediaSettingsIntent(context)
+                                            )
+                                        }
+                                    },
+                                    trailingContent = {
+                                        SettingsStatusPillBadge(
+                                            label = if (hasInstantMedia) "On" else "Allow",
+                                            active = hasInstantMedia
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        val spaceSnapshot by viewModel.spaceManagerSnapshot.collectAsState()
+                        val freeableText = com.example.photo.engine.storage.SpaceManagerEngine
+                            .formatSpaceSize(spaceSnapshot.totalFreeableBytes)
+                        val cardShape = RoundedCornerShape(20.dp)
+                        val badgeTint = if (colors.isDark) Color(0xFF6EE7B7) else Color(0xFF059669)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(cardShape)
+                                .background(colors.cardFillBrush)
+                                .border(1.dp, colors.cardBorderBrush, cardShape)
+                                .clickable(onClick = onNavigateToSpaceManager)
+                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(badgeTint.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.DataStorage,
+                                    contentDescription = null,
+                                    tint = badgeTint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Space Manager",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary
+                                    )
+                                )
+                                Text(
+                                    text = "Analyze storage, compress 3+ MB photos & clean duplicates",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = colors.textSecondary)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(badgeTint.copy(alpha = 0.14f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "$freeableText freeable",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = badgeTint
+                                    )
+                                )
+                            }
+                            Icon(
+                                imageVector = AppIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    item {
+                        SmartIntentExpirySettingsCard(
+                            enabled = smartIntentExpiryEnabled,
+                            windowHours = smartIntentExpiryWindowHours,
+                            actionId = smartIntentExpiryAction,
+                            enabledCategories = smartIntentEnabledCategories,
+                            onToggleEnabled = { viewModel.setSmartIntentExpiryEnabled(it) },
+                            onSelectWindowHours = { viewModel.setSmartIntentExpiryWindowHours(it) },
+                            onSelectAction = { viewModel.setSmartIntentExpiryAction(it) },
+                            onToggleCategory = { catId, checked ->
+                                viewModel.setSmartIntentCategoryEnabled(catId, checked)
+                            }
+                        )
+                    }
+
+                    item {
+                        GlassSettingsCard(
+                            title = "Ghost Clipboard Screenshot",
+                            subtitle = "Capture screen straight to Clipboard without cluttering Gallery (also in Quick Settings)",
+                            icon = Icons.Outlined.ContentCopy,
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            context,
+                                            com.example.photo.engine.capture.GhostCaptureActivity::class.java
+                                        )
+                                    )
+                                }
+                            }
+                        )
+                    }
+
+                    item {
+                        LaunchedEffect(Unit) {
+                            viewModel.refreshExternalBackupSummary()
+                        }
+                        val haptics = LocalHapticFeedback.current
+                        val externalBackupSummary by viewModel.externalBackupSummary.collectAsState()
+                        var isExternalBackingUp by remember { mutableStateOf(false) }
+                        var isExternalRestoring by remember { mutableStateOf(false) }
+                        val pickBackupLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.OpenDocument()
+                        ) { uri ->
+                            if (uri != null) {
+                                runCatching {
+                                    context.contentResolver.takePersistableUriPermission(
+                                        uri,
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    )
+                                }
+                                isExternalRestoring = true
+                                viewModel.restoreBackupFromSource(uri.toString()) { success ->
+                                    isExternalRestoring = false
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    Toast.makeText(
+                                        context,
+                                        if (success) "Backup restored (People, albums & settings)"
+                                        else "Invalid or unreadable Glimpse backup file",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+
+                        val amberAccent = if (colors.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+                        val amberBg = if (colors.isDark) Color(0xFFFBBF24).copy(alpha = 0.13f) else Color(0xFFFEF3C7)
+                        val amberBorder = if (colors.isDark) Color(0xFFFBBF24).copy(alpha = 0.32f) else Color(0xFFF59E0B).copy(alpha = 0.40f)
+                        val noticeShape = RoundedCornerShape(14.dp)
+
+                        SettingsCard(title = "Backup & Uninstall Protection") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(noticeShape)
+                                    .background(amberBg)
+                                    .border(1.dp, amberBorder, noticeShape)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.InfoSquare,
+                                    contentDescription = null,
+                                    tint = amberAccent,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(18.dp)
+                                )
+                                Text(
+                                    text = "Uninstalling Glimpse clears private app data unless you keep app data or save a backup first.",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = colors.textPrimary,
+                                        lineHeight = 18.sp
+                                    )
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(AppSpacing.md))
+
+                            val summary = externalBackupSummary
+                            val lastBackupLabel = if (summary != null && summary.exists && summary.timestampMs > 0L) {
+                                "${summary.formattedDate} • ${GlimpseBackupManager.formatByteSize(summary.sizeBytes)}"
+                            } else {
+                                "No backup saved yet"
+                            }
+                            StorageRow(label = "Last Backup", size = lastBackupLabel)
+                            StorageRow(
+                                label = "Uninstall-Safe Location",
+                                size = summary?.displayPath ?: GlimpseBackupManager.EXTERNAL_BACKUP_DISPLAY_PATH
+                            )
+                            if (summary != null && summary.exists && summary.hasRestorableContent) {
+                                StorageRow(
+                                    label = "Saved Snapshot",
+                                    size = "${summary.namedPeopleCount} named people · ${summary.customCollectionsCount} albums"
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(AppSpacing.md))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
+                            ) {
+                                GlassPrimaryButton(
+                                    text = if (isExternalBackingUp) "Backing Up..." else "Back Up Now",
+                                    icon = AppIcons.BackupRestore,
+                                    enabled = !isExternalBackingUp && !isExternalRestoring,
+                                    onClick = {
+                                        isExternalBackingUp = true
+                                        viewModel.createExternalBackupNow { result ->
+                                            isExternalBackingUp = false
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val sizeTxt = GlimpseBackupManager.formatByteSize(result.sizeBytes)
+                                            Toast.makeText(
+                                                context,
+                                                if (result.success) "Backup saved ($sizeTxt) to ${result.displayPath}"
+                                                else "Failed to write external backup",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                GlassSecondaryButton(
+                                    text = if (isExternalRestoring) "Restoring..." else "Restore Backup",
+                                    icon = AppIcons.Refresh,
+                                    enabled = !isExternalBackingUp && !isExternalRestoring,
+                                    onClick = {
+                                        if (summary?.exists == true) {
+                                            isExternalRestoring = true
+                                            viewModel.restoreBackupFromSource(summary.sourceUriString) { success ->
+                                                isExternalRestoring = false
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                if (success) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Backup restored successfully",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                } else {
+                                                    pickBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                                                }
+                                            }
+                                        } else {
+                                            pickBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+                            GlassSecondaryButton(
+                                text = "Encrypted .glimpsebackup & Selective Restore",
+                                icon = AppIcons.BackupRestore,
+                                onClick = { viewModel.navigateTo(com.example.photo.navigation.Screen.BackupRestore) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            TextButton(
+                                onClick = {
+                                    pickBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                                },
+                                enabled = !isExternalBackingUp && !isExternalRestoring,
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text(
+                                    text = "Choose Backup File (.json)",
+                                    style = MaterialTheme.typography.labelMedium.copy(color = colors.textSecondary)
+                                )
+                            }
                         }
                     }
                 }
@@ -663,8 +1662,58 @@ fun SettingsSectionDetailScreen(
 
                 "about" -> {
                     item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(80.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(Color.White)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (!colors.isDark) Color(0x1A000000) else colors.border,
+                                        shape = RoundedCornerShape(22.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.splash_logo_custom),
+                                    contentDescription = "Glimpse",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(76.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Text(
+                                text = "Glimpse",
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary
+                                )
+                            )
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Text(
+                                text = "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 13.sp,
+                                    color = colors.textSecondary
+                                )
+                            )
+
+                            Spacer(modifier = Modifier.height(20.dp))
+                        }
+
                         SettingsCard(title = "System & Engine Info") {
-                            StorageRow(label = "Application Version", size = "1.0.0 (Build 1)")
+                            StorageRow(label = "Application Version", size = "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
                             StorageRow(label = "Android SDK Level", size = "API ${Build.VERSION.SDK_INT}")
                             StorageRow(label = "Intelligence Pipeline", size = "Local On-Device Engine")
                             StorageRow(label = "Privacy Guarantee", size = "Local Only (No Cloud AI)")
@@ -675,6 +1724,380 @@ fun SettingsSectionDetailScreen(
                                 icon = AppIcons.AboutDiagnostics,
                                 onClick = { showDiagnosticDialog = true },
                                 modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        val haptic = LocalHapticFeedback.current
+                        var buildTapCount by remember { mutableIntStateOf(0) }
+                        var lastBuildTapMs by remember { mutableLongStateOf(0L) }
+                        var buildFeedbackMessage by remember { mutableStateOf<String?>(null) }
+
+                        LaunchedEffect(buildFeedbackMessage) {
+                            if (buildFeedbackMessage != null) {
+                                kotlinx.coroutines.delay(2200L)
+                                buildFeedbackMessage = null
+                            }
+                        }
+
+                        val buildCardShape = RoundedCornerShape(20.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(buildCardShape)
+                                .background(colors.cardFillBrush)
+                                .border(1.dp, colors.cardBorderBrush, buildCardShape)
+                                .clickable {
+                                    val nowMs = SystemClock.elapsedRealtime()
+                                    val outcome = DevelopmentRegistry.evaluateBuildTap(
+                                        currentTapCount = buildTapCount,
+                                        lastTapElapsedMs = lastBuildTapMs,
+                                        nowElapsedMs = nowMs,
+                                        isAlreadyEnabled = isDevelopmentEnabled
+                                    )
+                                    buildTapCount = outcome.newTapCount
+                                    lastBuildTapMs = nowMs
+                                    if (outcome.unlockedNow) {
+                                        viewModel.setDevelopmentEnabled(true)
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    } else if (outcome.newTapCount in 3..5) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    outcome.feedbackMessage?.let { msg ->
+                                        buildFeedbackMessage = msg
+                                    }
+                                }
+                                .padding(horizontal = AppSpacing.lg, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Build no.",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textPrimary
+                                )
+                            )
+                            Text(
+                                text = DevelopmentRegistry.ENGINE_BUILD_NUMBER,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isDevelopmentEnabled) Color(0xFF22C55E) else colors.textSecondary
+                                )
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = buildFeedbackMessage != null,
+                            enter = fadeIn(),
+                            exit = fadeOut()
+                        ) {
+                            val unlockedAccent = isDevelopmentEnabled
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (unlockedAccent) Color(0xFF16A34A).copy(alpha = 0.16f)
+                                            else colors.surfaceElevated
+                                        )
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (unlockedAccent) Color(0xFF22C55E).copy(alpha = 0.45f) else colors.border,
+                                            shape = CircleShape
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = buildFeedbackMessage.orEmpty(),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (unlockedAccent) Color(0xFF22C55E) else colors.textPrimary
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        // Legal & Privacy, Connect, and centered dynamic footer
+                        val aboutContext = LocalContext.current
+                        var activeLegalDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+                        activeLegalDialog?.let { (dialogTitle, dialogBody) ->
+                            AlertDialog(
+                                onDismissRequest = { activeLegalDialog = null },
+                                containerColor = colors.surfaceElevated,
+                                title = {
+                                    Text(
+                                        text = dialogTitle,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = dialogBody,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = colors.textSecondary,
+                                            lineHeight = 20.sp
+                                        )
+                                    )
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = { activeLegalDialog = null },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colors.primaryButtonFill,
+                                            contentColor = colors.primaryButtonContent
+                                        )
+                                    ) {
+                                        Text("Close")
+                                    }
+                                }
+                            )
+                        }
+
+                        fun openAboutExternalUrl(url: String, label: String) {
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                aboutContext.startActivity(intent)
+                            } catch (_: Exception) {
+                                Toast.makeText(
+                                    aboutContext,
+                                    "$label link is unavailable right now.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        SettingsCard(title = "Legal & Privacy") {
+                            AboutActionRow(
+                                icon = Icons.Outlined.PrivacyTip,
+                                title = "Privacy Policy",
+                                trailingIcon = Icons.Rounded.ChevronRight,
+                                onClick = {
+                                    activeLegalDialog = "Privacy Policy" to
+                                        "Glimpse processes photos, videos, OCR text, and face recognition 100% on-device. No personal media is uploaded to cloud servers unless you explicitly connect your own cloud vault."
+                                }
+                            )
+                            HorizontalDivider(color = colors.border)
+                            AboutActionRow(
+                                icon = Icons.Outlined.Description,
+                                title = "Terms & Conditions",
+                                trailingIcon = Icons.Rounded.ChevronRight,
+                                onClick = {
+                                    activeLegalDialog = "Terms & Conditions" to
+                                        "Glimpse is provided as a local-first media gallery and assistant. You retain full ownership and control over all photos, videos, and backups stored on your device."
+                                }
+                            )
+                            HorizontalDivider(color = colors.border)
+                            AboutActionRow(
+                                icon = Icons.Outlined.Code,
+                                title = "Open Source Licenses",
+                                trailingIcon = Icons.Rounded.ChevronRight,
+                                onClick = {
+                                    activeLegalDialog = "Open Source Licenses" to
+                                        "Glimpse uses Jetpack Compose, AndroidX Media3, Coil, ML Kit, ONNX Runtime, and Material Icons under their respective Apache 2.0 / MIT licenses."
+                                }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        SettingsCard(title = "Connect") {
+                            AboutActionRow(
+                                icon = Icons.Outlined.Language,
+                                title = "Official Website",
+                                trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                onClick = {
+                                    openAboutExternalUrl("https://github.com/sudesh44-ss", "Official Website")
+                                }
+                            )
+                            HorizontalDivider(color = colors.border)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Social Media",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textSecondary
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            // 3x2 grid: Insta, X, GitHub | YT, LinkedIn, Pinterest
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                AboutSocialTile(
+                                    label = "Insta",
+                                    iconRes = com.example.photo.R.drawable.ic_social_instagram,
+                                    onClick = { openAboutExternalUrl("https://www.instagram.com/", "Instagram") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AboutSocialTile(
+                                    label = "X",
+                                    iconRes = com.example.photo.R.drawable.ic_social_x,
+                                    onClick = { openAboutExternalUrl("https://x.com/", "X") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AboutSocialTile(
+                                    label = "GitHub",
+                                    iconRes = com.example.photo.R.drawable.ic_social_github,
+                                    onClick = { openAboutExternalUrl("https://github.com/sudesh44-ss", "GitHub") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                AboutSocialTile(
+                                    label = "YT",
+                                    iconRes = com.example.photo.R.drawable.ic_social_youtube,
+                                    onClick = { openAboutExternalUrl("https://www.youtube.com/", "YouTube") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AboutSocialTile(
+                                    label = "LinkedIn",
+                                    iconRes = com.example.photo.R.drawable.ic_social_linkedin,
+                                    onClick = { openAboutExternalUrl("https://www.linkedin.com/", "LinkedIn") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AboutSocialTile(
+                                    label = "Pinterest",
+                                    iconRes = com.example.photo.R.drawable.ic_social_pinterest,
+                                    onClick = { openAboutExternalUrl("https://www.pinterest.com/", "Pinterest") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            HorizontalDivider(color = colors.border)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Community",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textSecondary
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                AboutSocialTile(
+                                    label = "Telegram",
+                                    iconRes = com.example.photo.R.drawable.ic_social_telegram,
+                                    onClick = { openAboutExternalUrl("https://telegram.org/", "Telegram") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AboutSocialTile(
+                                    label = "Discord",
+                                    iconRes = com.example.photo.R.drawable.ic_social_discord,
+                                    onClick = { openAboutExternalUrl("https://discord.com/", "Discord") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+
+                        Spacer(modifier = Modifier.height(22.dp))
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Glimpse",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textSecondary
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 12.sp,
+                                    color = colors.textSecondary.copy(alpha = 0.8f)
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Made with ❤️ by Sudesh",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 12.sp,
+                                    color = colors.textSecondary.copy(alpha = 0.9f)
+                                )
+                            )
+                        }
+                    }
+                }
+
+                "accessibility" -> {
+                    item {
+                        SettingsCard(title = "Video Player Experience") {
+                            GlassSettingsCard(
+                                title = "YouTube-style video player & mini-window",
+                                subtitle = "Collapsible watch screen, floating mini-player & Up Next queue",
+                                icon = Icons.Outlined.SmartDisplay,
+                                onClick = onOpenYouTubePlayerSettings,
+                                trailingContent = {
+                                    SettingsStatusPillBadge(
+                                        label = if (ytVideoExperienceEnabled) "On" else "Off",
+                                        active = ytVideoExperienceEnabled
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    item {
+                        SettingsCard(title = "Gestures & Quick Actions") {
+                            ToggleRow(
+                                label = "Shake to Arrange",
+                                description = "Shake device on the People screen to sort faces alphabetically by name",
+                                checked = shakeToArrangePeople,
+                                onCheckedChange = { viewModel.setShakeToArrangePeople(it) }
+                            )
+                            HorizontalDivider(color = colors.border)
+                            ToggleRow(
+                                label = "Triple-Tap Image to Extract AI Prompt",
+                                description = if (hasSeenPromptStudioIntro) {
+                                    "Quickly triple-tap any photo in the viewer to extract its style prompt in Prompt Studio"
+                                } else {
+                                    "Visit Prompt Studio once from Discover or More ⋮ to unlock this quick-send gesture"
+                                },
+                                checked = tripleTapPromptStudioEnabled && hasSeenPromptStudioIntro,
+                                onCheckedChange = { enabled ->
+                                    if (hasSeenPromptStudioIntro) {
+                                        viewModel.setTripleTapPromptStudioEnabled(enabled)
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            "Open Prompt Studio once first to enable Triple-Tap Quick-Send",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
                             )
                         }
                     }
@@ -698,7 +2121,7 @@ fun SettingsSectionDetailScreen(
     if (showDiagnosticDialog) {
         val report = remember { viewModel.generateDiagnosticReport() }
         val colors = LocalAppColors.current
-        AlertDialog(
+        com.example.photo.ui.components.GlimpseAlertDialog(
             onDismissRequest = { showDiagnosticDialog = false },
             title = { Text("Diagnostic Report", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary) },
             text = {
@@ -758,7 +2181,7 @@ fun SettingsSectionDetailScreen(
     if (showAccuracyDialog) {
         val metrics = remember { viewModel.getAccuracyMetrics() }
         val colors = LocalAppColors.current
-        AlertDialog(
+        com.example.photo.ui.components.GlimpseAlertDialog(
             onDismissRequest = { showAccuracyDialog = false },
             title = { Text("Local AI Accuracy Metrics", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary) },
             text = {
@@ -784,27 +2207,95 @@ fun SettingsSectionDetailScreen(
     }
 
     if (showVaultSettingsSheet) {
-        VaultPasscodeSettingsSheet(
+        VaultMultiModeConfigSheet(
+            primaryAuthMode = vaultPrimaryAuthMode,
+            pinLengthPreference = vaultPinLengthPreference,
+            fingerprintEnabled = vaultFingerprintEnabled,
+            faceScanEnabled = vaultFaceScanEnabled,
             useSamePassword = vaultUseSamePassword,
-            hasUnifiedPassword = vaultHasUnifiedPassword,
-            hasFoldersPassword = vaultHasFoldersPassword,
-            hasPhotosPassword = vaultHasPhotosPassword,
+            hasDecoyPassword = vaultHasDecoyPassword,
+            onSelectScreenLock = {
+                viewModel.enableVaultScreenLock()
+            },
+            onOpenSetupMode = { targetMode ->
+                showVaultSettingsSheet = false
+                setupCredentialMode = targetMode
+            },
+            onVerifyCurrentBeforeDisable = {
+                showVaultSettingsSheet = false
+                if (vaultPrimaryAuthMode.requiresCustomCredential) {
+                    verifyDisableVaultLock = true
+                } else {
+                    viewModel.disableAllVaultLocks()
+                    Toast.makeText(context, "Vault Lock disabled", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onToggleFingerprint = { enabled ->
+                viewModel.setVaultFingerprintEnabled(enabled)
+            },
+            onToggleFaceScan = { enabled ->
+                viewModel.setVaultFaceScanEnabled(enabled)
+            },
             onToggleUseSamePassword = { viewModel.setVaultUseSamePassword(it) },
-            onActionClick = { action ->
-                activePasscodeAction = action
+            onOpenDecoyAction = {
+                showVaultSettingsSheet = false
+                activePasscodeAction = if (vaultHasDecoyPassword) {
+                    VaultPasscodeAction.CHANGE_DECOY
+                } else {
+                    VaultPasscodeAction.SET_DECOY
+                }
             },
             onDismiss = { showVaultSettingsSheet = false }
+        )
+    }
+
+    setupCredentialMode?.let { targetMode ->
+        VaultCredentialSetupDialog(
+            mode = targetMode,
+            initialPinLength = vaultPinLengthPreference,
+            requiresCurrentVerification = vaultPrimaryAuthMode.requiresCustomCredential,
+            onVerifyCurrent = { current ->
+                viewModel.matchesAnyPrimaryVaultPassword(current)
+            },
+            onSaveCredential = { secret, savedMode ->
+                viewModel.setVaultCredential(secret, savedMode)
+                Toast.makeText(context, "${savedMode.displayName} saved", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { setupCredentialMode = null }
+        )
+    }
+
+    if (verifyDisableVaultLock) {
+        VaultUnlockDialog(
+            target = VaultLockTarget.FOLDERS,
+            onUnlockAttempt = { attempt ->
+                viewModel.matchesAnyPrimaryVaultPassword(attempt)
+            },
+            onUnlockSuccess = {
+                verifyDisableVaultLock = false
+                viewModel.disableAllVaultLocks()
+                Toast.makeText(context, "Vault Lock disabled", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { verifyDisableVaultLock = false }
         )
     }
 
     activePasscodeAction?.let { action ->
         VaultPasscodeActionDialog(
             action = action,
+            onValidateNewPasscode = { act, candidate ->
+                if (act == VaultPasscodeAction.SET_DECOY || act == VaultPasscodeAction.CHANGE_DECOY) {
+                    if (viewModel.matchesAnyPrimaryVaultPassword(candidate)) {
+                        "Decoy PIN must differ from Primary Vault PIN"
+                    } else null
+                } else null
+            },
             onConfirmSet = { newPasscode ->
                 when (action) {
                     VaultPasscodeAction.SET_UNIFIED -> viewModel.setVaultUnifiedPassword(newPasscode)
                     VaultPasscodeAction.SET_FOLDERS -> viewModel.setVaultFoldersPassword(newPasscode)
                     VaultPasscodeAction.SET_PHOTOS -> viewModel.setVaultPhotosPassword(newPasscode)
+                    VaultPasscodeAction.SET_DECOY -> viewModel.setVaultDecoyPassword(newPasscode)
                     else -> {}
                 }
                 Toast.makeText(context, "Passcode saved", Toast.LENGTH_SHORT).show()
@@ -829,6 +2320,11 @@ fun SettingsSectionDetailScreen(
                             true
                         } else false
                     }
+                    VaultPasscodeAction.CHANGE_DECOY -> {
+                        if (viewModel.removeVaultDecoyPassword(current)) {
+                            viewModel.setVaultDecoyPassword(newPasscode)
+                        } else false
+                    }
                     else -> false
                 }
                 if (success) {
@@ -841,6 +2337,7 @@ fun SettingsSectionDetailScreen(
                     VaultPasscodeAction.REMOVE_UNIFIED -> viewModel.removeVaultUnifiedPassword(current)
                     VaultPasscodeAction.REMOVE_FOLDERS -> viewModel.removeVaultFoldersPassword(current)
                     VaultPasscodeAction.REMOVE_PHOTOS -> viewModel.removeVaultPhotosPassword(current)
+                    VaultPasscodeAction.REMOVE_DECOY -> viewModel.removeVaultDecoyPassword(current)
                     else -> false
                 }
                 if (success) {
@@ -859,13 +2356,138 @@ fun SettingsSectionDetailScreen(
                 viewModel.unlockVaultTarget(target, attempt)
             },
             onUnlockSuccess = {
+                val targetNav = pendingVaultNavigation
                 unlockTarget = null
-                when (target) {
-                    VaultLockTarget.FOLDERS -> onNavigateToHiddenFolders()
-                    VaultLockTarget.PHOTOS -> onNavigateToHiddenPhotos()
+                pendingVaultNavigation = null
+                if (targetNav != null) {
+                    targetNav()
+                } else {
+                    when (target) {
+                        VaultLockTarget.FOLDERS -> onNavigateToHiddenFolders()
+                        VaultLockTarget.PHOTOS -> onNavigateToHiddenPhotos()
+                    }
                 }
             },
-            onDismiss = { unlockTarget = null }
+            onDismiss = {
+                unlockTarget = null
+                pendingVaultNavigation = null
+            }
+        )
+    }
+
+    if (showExportVaultDialog) {
+        com.example.photo.ui.components.GlimpseAlertDialog(
+            onDismissRequest = { if (!isVaultBackupBusy) showExportVaultDialog = false },
+            containerColor = colors.surfaceElevated,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            title = { Text("Export Encrypted Vault") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Enter a backup password (4+ chars). Encrypted with PBKDF2-HMAC-SHA256 + XChaCha20-Poly1305.",
+                        fontSize = 13.sp
+                    )
+                    OutlinedTextField(
+                        value = vaultBackupPassword,
+                        onValueChange = { vaultBackupPassword = it },
+                        label = { Text("Backup Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = vaultBackupPassword.length >= 4 && !isVaultBackupBusy,
+                    onClick = {
+                        isVaultBackupBusy = true
+                        val pw = vaultBackupPassword
+                        vaultBackupScope.launch {
+                            val res = EncryptedVaultBackupManager.exportEncryptedVault(context, pw)
+                            isVaultBackupBusy = false
+                            showExportVaultDialog = false
+                            vaultBackupPassword = ""
+                            res.onSuccess { info ->
+                                Toast.makeText(
+                                    context,
+                                    "Saved ${info.fileName} (${info.itemCount} items, ${info.folderCount} folders)",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Export failed", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (isVaultBackupBusy) "Encrypting..." else "Export .glimpsevault")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !isVaultBackupBusy, onClick = { showExportVaultDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    val restoreUri = pendingRestoreVaultUri
+    if (restoreUri != null) {
+        com.example.photo.ui.components.GlimpseAlertDialog(
+            onDismissRequest = { if (!isVaultBackupBusy) pendingRestoreVaultUri = null },
+            containerColor = colors.surfaceElevated,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            title = { Text("Restore Encrypted Vault") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Enter the password used to encrypt this .glimpsevault archive.",
+                        fontSize = 13.sp
+                    )
+                    OutlinedTextField(
+                        value = vaultBackupPassword,
+                        onValueChange = { vaultBackupPassword = it },
+                        label = { Text("Archive Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = vaultBackupPassword.isNotBlank() && !isVaultBackupBusy,
+                    onClick = {
+                        isVaultBackupBusy = true
+                        val pw = vaultBackupPassword
+                        vaultBackupScope.launch {
+                            val res = EncryptedVaultBackupManager.restoreEncryptedVault(context, restoreUri, pw)
+                            isVaultBackupBusy = false
+                            pendingRestoreVaultUri = null
+                            vaultBackupPassword = ""
+                            res.onSuccess { info ->
+                                viewModel.refreshLibrary()
+                                Toast.makeText(
+                                    context,
+                                    "Restored ${info.restoredItemsCount} vault items & ${info.restoredFoldersCount} hidden folders",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Wrong password or invalid file", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (isVaultBackupBusy) "Decrypting..." else "Restore Vault")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !isVaultBackupBusy, onClick = { pendingRestoreVaultUri = null }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }
@@ -889,17 +2511,139 @@ private fun SettingsCard(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)
         ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            )
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        content()
+    }
+}
+}
+
+@Composable
+private fun PrivacyRecentsStealthToggleCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accentColor: Color,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val colors = LocalAppColors.current
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (!colors.isDark) Color(0xFFF8F9FA) else Color(0x14FFFFFF))
+            .border(1.dp, if (!colors.isDark) Color(0x14000000) else Color(0x26FFFFFF), shape)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (checked) accentColor.copy(alpha = 0.18f) else colors.cardFill)
+                .border(
+                    1.dp,
+                    if (checked) accentColor.copy(alpha = 0.45f) else colors.border,
+                    RoundedCornerShape(14.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (checked) accentColor else colors.textPrimary,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 15.sp,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    color = colors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.textPrimary
+                    fontSize = 14.5.sp
                 )
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            content()
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = colors.textSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp
+                )
+            )
         }
+        GlassToggle(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun SafeViewToggleCard(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val colors = LocalAppColors.current
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (!colors.isDark) Color(0xFFF8F9FA) else Color(0x14FFFFFF))
+            .border(1.dp, if (!colors.isDark) Color(0x14000000) else Color(0x26FFFFFF), shape)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (checked) Color(0xFF0284C7).copy(alpha = 0.18f) else colors.cardFill)
+                .border(
+                    1.dp,
+                    if (checked) Color(0xFF38BDF8).copy(alpha = 0.45f) else colors.border,
+                    RoundedCornerShape(14.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ScreenLockPortrait,
+                contentDescription = null,
+                tint = if (checked) Color(0xFF38BDF8) else colors.textPrimary,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Safe-View Screen Lock",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.5.sp
+                )
+            )
+            Text(
+                text = "Show lock button in media viewer header to block swiping & app exit until unlocked",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = colors.textSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp
+                )
+            )
+        }
+        GlassToggle(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -1018,6 +2762,114 @@ private fun StorageRow(label: String, size: String) {
                 color = colors.textPrimary,
                 fontWeight = FontWeight.Medium
             )
+        )
+    }
+}
+
+@Composable
+private fun SettingsStatusPillBadge(label: String, active: Boolean) {
+    val colors = LocalAppColors.current
+    val pillBg = if (active) Color(0xFF0EA5E9).copy(alpha = 0.22f) else colors.surfaceElevated
+    val pillBorder = if (active) Color(0xFF38BDF8).copy(alpha = 0.55f) else colors.border
+    val pillText = if (active) Color(0xFF38BDF8) else colors.textMuted
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(pillBg)
+            .border(1.dp, pillBorder, CircleShape)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = pillText
+            )
+        )
+    }
+}
+
+@Composable
+private fun AboutActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    trailingIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.textPrimary
+            ),
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = trailingIcon,
+            contentDescription = null,
+            tint = colors.textSecondary.copy(alpha = 0.7f),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun AboutSocialTile(
+    label: String,
+    @androidx.annotation.DrawableRes iconRes: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    val circleBg = if (colors.isDark) Color.White.copy(alpha = 0.92f) else colors.surfaceElevated
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(circleBg)
+                .border(1.dp, colors.border.copy(alpha = 0.65f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = iconRes),
+                contentDescription = label,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.textSecondary
+            ),
+            maxLines = 1
         )
     }
 }

@@ -18,7 +18,12 @@ data class ScreenshotItem(
     val isScreenshot: Boolean = true,
     val isFavorite: Boolean = false,
     val isHidden: Boolean = false,
+    val isArchived: Boolean = false,
     val isRecycled: Boolean = false,
+    val isDuplicate: Boolean = false,
+    val isFailed: Boolean = false,
+    val sharpnessScore: Float? = null,
+    val isBlurry: Boolean = false,
     val recycledAt: Long? = null,
     val categoryId: String? = null,
     val additionalCategoryIds: List<String> = emptyList(),
@@ -54,7 +59,23 @@ data class ScreenshotItem(
     val hiddenByFolderId: String? = null,
     val thumbnailPath: String? = null,
     val cachedSourceModified: Long = 0L,
-    val cachedSourceSize: Long = 0L
+    val cachedSourceSize: Long = 0L,
+    val locationName: String? = null,
+    val isVideo: Boolean = false,
+    val durationMs: Long = 0L,
+    val bucketId: String? = null,
+    val bucketName: String? = null,
+    val similarGroupId: Long? = null,
+    val isSelfie: Boolean = false,
+    val hasCameraExif: Boolean = false,
+    val ephemeralCategory: String? = null,
+    val autoExpireEnabled: Boolean = false,
+    val expiresAtTimestampMs: Long? = null,
+    val isEmergencyIce: Boolean = false,
+    val authenticitySealStatus: String? = null,
+    val authenticitySealSignature: String? = null,
+    val authenticitySealedSha256: String? = null,
+    val authenticitySealedAtMs: Long? = null
 ) {
     val resolutionString: String
         get() = if (width > 0 && height > 0) "${width} × ${height}" else "Unknown"
@@ -68,8 +89,10 @@ data class ScreenshotItem(
 
     val daysRemainingInRecycleBin: Int
         get() {
-            if (!isRecycled || recycledAt == null) return 30
-            val elapsedDays = ((System.currentTimeMillis() - recycledAt) / (1000 * 60 * 60 * 24)).toInt()
-            return (30 - elapsedDays).coerceAtLeast(0)
+            if (!isRecycled) return 30
+            return com.example.photo.engine.storage.SystemTrashRepository.computeDaysRemaining(
+                expiresAtMs = expiresAtTimestampMs,
+                recycledAtMs = recycledAt
+            )
         }
 }

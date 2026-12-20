@@ -12,8 +12,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.photo.MainActivity
 import com.example.photo.R
+import com.example.photo.data.BadgeMode
 import com.example.photo.engine.update.UpdateConfig
 import com.example.photo.model.CategoryItem
+
+data class LauncherBadgeSpec(
+    val showChannelBadge: Boolean,
+    val notificationNumber: Int,
+    val badgeIconType: Int
+)
 
 /**
  * Centralized Android Notification Channel & Smart Organization Notification Dispatcher.
@@ -53,9 +60,64 @@ object NotificationHelper {
         }
     }
 
-    fun ensureAllChannels(context: Context) {
+    fun resolveLauncherBadgeSpec(
+        badgeMode: BadgeMode,
+        unreadCount: Int
+    ): LauncherBadgeSpec = when (badgeMode) {
+        BadgeMode.DOT -> LauncherBadgeSpec(
+            showChannelBadge = true,
+            notificationNumber = 0,
+            badgeIconType = NotificationCompat.BADGE_ICON_SMALL
+        )
+        BadgeMode.COUNT -> LauncherBadgeSpec(
+            showChannelBadge = true,
+            notificationNumber = unreadCount.coerceAtLeast(1),
+            badgeIconType = NotificationCompat.BADGE_ICON_SMALL
+        )
+        BadgeMode.OFF -> LauncherBadgeSpec(
+            showChannelBadge = false,
+            notificationNumber = 0,
+            badgeIconType = NotificationCompat.BADGE_ICON_NONE
+        )
+    }
+
+    fun applyLauncherBadge(
+        builder: NotificationCompat.Builder,
+        badgeMode: BadgeMode,
+        unreadCount: Int
+    ): NotificationCompat.Builder {
+        val spec = resolveLauncherBadgeSpec(badgeMode, unreadCount)
+        return builder
+            .setBadgeIconType(spec.badgeIconType)
+            .setNumber(spec.notificationNumber)
+    }
+
+    fun syncChannelBadges(context: Context, badgeMode: BadgeMode) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val showBadge = badgeMode != BadgeMode.OFF
+        listOf(
+            CHANNEL_SMART_ORGANIZATION,
+            CHANNEL_NEW_CATEGORIES,
+            CHANNEL_APP_UPDATES,
+            AppNotificationRouter.CHANNEL_GLIMPSE_ACTIVITY
+        ).forEach { channelId ->
+            val existing = manager.getNotificationChannel(channelId)
+            if (existing != null && existing.canShowBadge() != showBadge) {
+                existing.setShowBadge(showBadge)
+                manager.createNotificationChannel(existing)
+            }
+        }
+        if (!showBadge) {
+            // Suppress active launcher icon badges immediately when set to Off
+            runCatching { manager.cancel(NOTIFICATION_ID_ORGANIZED_BATCH) }
+        }
+    }
+
+    fun ensureAllChannels(context: Context, badgeMode: BadgeMode = BadgeMode.DOT) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val showBadge = badgeMode != BadgeMode.OFF
 
         val organizationChannel = NotificationChannel(
             CHANNEL_SMART_ORGANIZATION,
@@ -63,6 +125,7 @@ object NotificationHelper {
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = "Alerts when new screenshots are indexed and assigned to categories"
+            setShowBadge(showBadge)
         }
 
         val categoriesChannel = NotificationChannel(
@@ -71,6 +134,7 @@ object NotificationHelper {
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = "Highlights newly auto-discovered smart categories and folders"
+            setShowBadge(showBadge)
         }
 
         val updatesChannel = NotificationChannel(
@@ -78,23 +142,28 @@ object NotificationHelper {
             CHANNEL_APP_UPDATES_NAME,
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Notifications when a new Intelligence release is published on GitHub"
+            description = "Notifications when a new Glimpse release is published on GitHub"
+            setShowBadge(showBadge)
         }
 
         manager.createNotificationChannels(
             listOf(organizationChannel, categoriesChannel, updatesChannel)
         )
+        AppNotificationRouter.ensureActivityChannel(context, showBadge = showBadge)
+        ScanNotificationHelper.createNotificationChannel(context)
     }
 
     /**
-     * Pure helper formatting a concise grouped summary for newly indexed screenshots.
+     * Pure helper formatting a concise grouped summary for newly indexed images/screenshots.
      */
     fun formatOrganizedSummary(
         newlyIndexedCount: Int,
-        updatedCategoryCounts: Map<String, Int>
+        updatedCategoryCounts: Map<String, Int>,
+        screenshotCount: Int = newlyIndexedCount
     ): Pair<String, String> {
         val plural = if (newlyIndexedCount == 1) "" else "s"
-        val title = "$newlyIndexedCount new screenshot$plural organized"
+        val noun = if (screenshotCount == newlyIndexedCount && screenshotCount > 0) "screenshot" else "image"
+        val title = "$newlyIndexedCount new $noun$plural organized"
         val sortedCats = updatedCategoryCounts.entries
             .filter { it.key.isNotBlank() && it.value > 0 }
             .sortedByDescending { it.value }
@@ -103,13 +172,13 @@ object NotificationHelper {
             sortedCats.size == 1 -> {
                 val (catName, count) = sortedCats.first()
                 val catPlural = if (count == 1) "" else "s"
-                "$count new screenshot$catPlural added to $catName"
+                "$count new $noun$catPlural added to $catName"
             }
             sortedCats.size >= 2 -> {
                 val topTwo = sortedCats.take(2)
                 "Added to ${topTwo[0].key} (${topTwo[0].value}) & ${topTwo[1].key} (${topTwo[1].value})"
             }
-            else -> "$newlyIndexedCount new screenshot$plural indexed and organized"
+            else -> "$newlyIndexedCount new $noun$plural indexed and organized"
         }
         return title to body
     }
@@ -118,10 +187,12 @@ object NotificationHelper {
         context: Context,
         categoryId: String,
         categoryName: String,
-        itemCount: Int
+        itemCount: Int,
+        badgeMode: BadgeMode = BadgeMode.DOT,
+        unreadCount: Int = 1
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
-        ensureAllChannels(context)
+        ensureAllChannels(context, badgeMode)
 
         val plural = if (itemCount == 1) "" else "s"
         val title = "New Category Discovered"
@@ -139,16 +210,19 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_NEW_CATEGORIES)
-            .setSmallIcon(R.drawable.ic_scan_notification)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
+        val notification = applyLauncherBadge(
+            NotificationCompat.Builder(context, CHANNEL_NEW_CATEGORIES)
+                .setSmallIcon(R.drawable.ic_scan_notification)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent),
+            badgeMode = badgeMode,
+            unreadCount = unreadCount
+        ).build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return false
@@ -159,11 +233,13 @@ object NotificationHelper {
     fun notifyIndexedScreenshots(
         context: Context,
         newlyIndexedCount: Int,
-        updatedCategoryCounts: Map<String, Int>
+        updatedCategoryCounts: Map<String, Int>,
+        badgeMode: BadgeMode = BadgeMode.DOT,
+        unreadCount: Int = 1
     ): Boolean {
         if (newlyIndexedCount <= 0) return false
         if (!hasNotificationPermission(context)) return false
-        ensureAllChannels(context)
+        ensureAllChannels(context, badgeMode)
 
         val (title, body) = formatOrganizedSummary(newlyIndexedCount, updatedCategoryCounts)
         val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -177,16 +253,19 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_SMART_ORGANIZATION)
-            .setSmallIcon(R.drawable.ic_scan_notification)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
+        val notification = applyLauncherBadge(
+            NotificationCompat.Builder(context, CHANNEL_SMART_ORGANIZATION)
+                .setSmallIcon(R.drawable.ic_scan_notification)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent),
+            badgeMode = badgeMode,
+            unreadCount = unreadCount
+        ).build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return false

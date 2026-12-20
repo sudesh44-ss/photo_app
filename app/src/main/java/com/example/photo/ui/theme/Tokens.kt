@@ -63,7 +63,7 @@ object AppSpacing {
     val xl: Dp = 20.dp
     val xxl: Dp = 24.dp
     val xxxl: Dp = 32.dp
-    val bottomNavHeight: Dp = 64.dp
+    val bottomNavHeight: Dp = 56.dp
     val bottomNavMargin: Dp = 12.dp
     val bottomScrollPadding: Dp = 156.dp
     val subScreenBottomPadding: Dp = 32.dp

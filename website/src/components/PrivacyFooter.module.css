@@ -1,0 +1,81 @@
+.footer {
+  border-top: 1px solid var(--glass-border-subtle);
+  padding: 56px 0 112px;
+  background: linear-gradient(180deg, transparent 0%, rgba(107, 140, 255, 0.04) 100%);
+}
+
+.manifestoCard {
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-bottom: 36px;
+}
+
+.manifestoTitle {
+  font-size: clamp(1.3rem, 2.6vw, 1.8rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+}
+
+.manifestoPledge {
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+  max-width: 68ch;
+  line-height: 1.65;
+}
+
+.guaranteePillars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pillar {
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  border: 1px solid var(--glass-border-subtle);
+  color: var(--accent-sky);
+}
+
+.bottomBar {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  justify-content: space-between;
+  align-items: flex-start;
+  color: var(--text-muted);
+  font-size: 0.84rem;
+}
+
+.brandRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.footerLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+
+.footerLinks a:hover {
+  color: var(--text-primary);
+}
+
+@media (min-width: 768px) {
+  .footer {
+    padding: 64px 0 56px;
+  }
+  .bottomBar {
+    flex-direction: row;
+    align-items: center;
+  }
+}

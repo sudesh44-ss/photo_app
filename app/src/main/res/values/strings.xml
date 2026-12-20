@@ -1,3 +1,5 @@
 <resources>
-    <string name="app_name">Photo</string>
+    <string name="app_name">Glimpse</string>
+    <string name="nano_music_widget_label">Nano Music Player</string>
+    <string name="nano_music_widget_description">Compact stadium pill controller for Glimpse audio playback and instant play/pause</string>
 </resources>

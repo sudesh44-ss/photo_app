@@ -140,6 +140,10 @@ class OfflineOcrEngine(private val ocrDao: OcrDao? = null) {
                 ocrQuality = ocrQuality
             )
         )
+        ocrDao?.let { dao ->
+            val shield = com.example.photo.engine.security.SensitiveDocShieldScanner.scanVisionText(visionText)
+            dao.saveSensitiveStatus(imageId, shield)
+        }
 
         return@withContext result
     }

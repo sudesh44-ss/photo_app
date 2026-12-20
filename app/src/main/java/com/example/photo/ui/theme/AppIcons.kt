@@ -725,5 +725,79 @@ object AppIcons {
             PathSpec("M12 14v4", strokeWidth = 1.5f)
         )
     }
+
+    val AlertCircle: ImageVector by lazy {
+        icon(
+            "AlertCircle",
+            PathSpec("M12 7.25C12.4142 7.25 12.75 7.58579 12.75 8V13C12.75 13.4142 12.4142 13.75 12 13.75C11.5858 13.75 11.25 13.4142 11.25 13V8C11.25 7.58579 11.5858 7.25 12 7.25Z", isFill = true, isEvenOdd = false, strokeWidth = 1.5f),
+            PathSpec("M12 15.25C12.5523 15.25 13 15.6977 13 16.25C13 16.8023 12.5523 17.25 12 17.25C11.4477 17.25 11 16.8023 11 16.25C11 15.6977 11.4477 15.25 12 15.25Z", isFill = true, isEvenOdd = false, strokeWidth = 1.5f),
+            PathSpec("M1.25 12C1.25 6.06294 6.06294 1.25 12 1.25C17.9371 1.25 22.75 6.06294 22.75 12C22.75 17.9371 17.9371 22.75 12 22.75C6.06294 22.75 1.25 17.9371 1.25 12ZM12 2.75C6.89137 2.75 2.75 6.89137 2.75 12C2.75 17.1086 6.89137 21.25 12 21.25C17.1086 21.25 21.25 17.1086 21.25 12C21.25 6.89137 17.1086 2.75 12 2.75Z", isFill = true, isEvenOdd = true, strokeWidth = 1.5f)
+        )
+    }
+
+    val Person: ImageVector by lazy {
+        icon(
+            "Person",
+            PathSpec("M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z", strokeWidth = 1.5f),
+            PathSpec("M5 20.5c0-3.5 3.134-6 7-6s7 2.5 7 6", strokeWidth = 1.5f)
+        )
+    }
+
+    val LocationPin: ImageVector by lazy {
+        icon(
+            "LocationPin",
+            PathSpec("M12 21s-6-5.686-6-11a6 6 0 1 1 12 0c0 5.314-6 11-6 11Z", strokeWidth = 1.5f),
+            PathSpec("M12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z", strokeWidth = 1.5f)
+        )
+    }
+
+    val VideoPlay: ImageVector by lazy {
+        icon(
+            "VideoPlay",
+            PathSpec("M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10Z", strokeWidth = 1.5f),
+            PathSpec("M10 8.5l6 3.5-6 3.5V8.5Z", isFill = true)
+        )
+    }
+
+    val Archive: ImageVector by lazy {
+        icon(
+            "Archive",
+            PathSpec("M4 4h16a1 1 0 0 1 1 1v3H3V5a1 1 0 0 1 1-1Z", strokeWidth = 1.5f),
+            PathSpec("M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8", strokeWidth = 1.5f),
+            PathSpec("M10 12h4", strokeWidth = 1.5f)
+        )
+    }
+
+    val Document: ImageVector by lazy {
+        icon(
+            "Document",
+            PathSpec("M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7l-5-5Z", strokeWidth = 1.5f),
+            PathSpec("M14 2v5h5 M9 12h6 M9 16h4", strokeWidth = 1.5f)
+        )
+    }
+
+    val CloudPhotos: ImageVector by lazy {
+        icon(
+            "CloudPhotos",
+            PathSpec(
+                "M6.5 19H17.5C20 19 21.5 17.5 21.5 15.2C21.5 13.1 20.1 11.4 18.1 11.1C17.4 7.8 14.5 5.5 11.2 5.5C7.6 5.5 4.8 8.3 4.8 11.8C4.8 12.1 4.8 12.3 4.9 12.6C3.3 13.1 2.5 14.4 2.5 15.9C2.5 17.7 4 19 6.5 19Z",
+                strokeWidth = 1.5f
+            )
+        )
+    }
+
+    val Bell: ImageVector by lazy {
+        icon(
+            "Bell",
+            PathSpec(
+                "M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9",
+                strokeWidth = 1.5f
+            ),
+            PathSpec(
+                "M13.73 21a2 2 0 0 1-3.46 0",
+                strokeWidth = 1.5f
+            )
+        )
+    }
 }
 

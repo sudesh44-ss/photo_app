@@ -70,6 +70,7 @@ import com.example.photo.model.FolderSortOrder
 import com.example.photo.ui.components.CategoryCard
 import com.example.photo.ui.components.ConfirmationDialog
 import com.example.photo.ui.components.EmptyState
+import com.example.photo.ui.components.rememberAdaptiveCardColumns
 import com.example.photo.ui.components.FolderOption
 import com.example.photo.ui.components.FolderSelectionToolbar
 import com.example.photo.ui.components.FolderSortSheet
@@ -259,9 +260,10 @@ fun CategoriesScreen(
             } else {
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (isGridView) {
+                        val adaptiveCardColumns = rememberAdaptiveCardColumns(2)
                         LazyVerticalGrid(
                             state = gridState,
-                            columns = GridCells.Fixed(2),
+                            columns = GridCells.Fixed(adaptiveCardColumns),
                             contentPadding = PaddingValues(
                                 start = AppSpacing.lg,
                                 end = AppSpacing.lg,
@@ -521,7 +523,7 @@ fun CategoriesScreen(
                 .padding(start = 16.dp, end = 16.dp, bottom = 92.dp)
         )
 
-        SnackbarHost(
+        com.example.photo.ui.components.GlimpseGlassToastHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -533,25 +535,17 @@ fun CategoriesScreen(
     // Create Category Dialog
     if (showCreateDialog) {
         var nameInput by remember { mutableStateOf("") }
-        AlertDialog(
+        com.example.photo.ui.components.GlimpseAlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            title = { Text("New Category", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("New Category", color = colors.textPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 OutlinedTextField(
                     value = nameInput,
                     onValueChange = { nameInput = it },
-                    label = { Text("Category Name", color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary) },
+                    label = { Text("Category Name", color = colors.textSecondary) },
                     singleLine = true,
                     shape = RoundedCornerShape(AppRadii.card),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                        unfocusedTextColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                        focusedBorderColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                        unfocusedBorderColor = if (!colors.isDark) Color(0x1F000000) else colors.border,
-                        focusedContainerColor = if (!colors.isDark) Color(0x0A000000) else colors.cardFill,
-                        unfocusedContainerColor = if (!colors.isDark) Color(0x0A000000) else colors.cardFill,
-                        cursorColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary
-                    ),
+                    colors = com.example.photo.ui.components.glimpseGlassTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -573,38 +567,29 @@ fun CategoriesScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateDialog = false }) {
-                    Text("Cancel", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textSecondary)
-                }
+                com.example.photo.ui.components.GlimpseSecondaryDialogButton(
+                    text = "Cancel",
+                    onClick = { showCreateDialog = false }
+                )
             },
-            shape = RoundedCornerShape(AppRadii.cardLarge),
-            containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.surfaceElevated,
-            modifier = Modifier.border(1.dp, if (!colors.isDark) Color(0x1F000000) else colors.border, RoundedCornerShape(AppRadii.cardLarge))
+            shape = RoundedCornerShape(AppRadii.cardLarge)
         )
     }
 
     // Rename Category Dialog
     categoryToRename?.let { category ->
         var renameInput by remember { mutableStateOf(category.name) }
-        AlertDialog(
+        com.example.photo.ui.components.GlimpseAlertDialog(
             onDismissRequest = { categoryToRename = null },
-            title = { Text("Rename Category", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Rename Category", color = colors.textPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 OutlinedTextField(
                     value = renameInput,
                     onValueChange = { renameInput = it },
-                    label = { Text("New Name", color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary) },
+                    label = { Text("New Name", color = colors.textSecondary) },
                     singleLine = true,
                     shape = RoundedCornerShape(AppRadii.card),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                        unfocusedTextColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                        focusedBorderColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                        unfocusedBorderColor = if (!colors.isDark) Color(0x1F000000) else colors.border,
-                        focusedContainerColor = if (!colors.isDark) Color(0x0A000000) else colors.cardFill,
-                        unfocusedContainerColor = if (!colors.isDark) Color(0x0A000000) else colors.cardFill,
-                        cursorColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary
-                    ),
+                    colors = com.example.photo.ui.components.glimpseGlassTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -626,13 +611,12 @@ fun CategoriesScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { categoryToRename = null }) {
-                    Text("Cancel", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textSecondary)
-                }
+                com.example.photo.ui.components.GlimpseSecondaryDialogButton(
+                    text = "Cancel",
+                    onClick = { categoryToRename = null }
+                )
             },
-            shape = RoundedCornerShape(AppRadii.cardLarge),
-            containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.surfaceElevated,
-            modifier = Modifier.border(1.dp, if (!colors.isDark) Color(0x1F000000) else colors.border, RoundedCornerShape(AppRadii.cardLarge))
+            shape = RoundedCornerShape(AppRadii.cardLarge)
         )
     }
 

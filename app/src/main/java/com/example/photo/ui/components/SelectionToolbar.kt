@@ -47,6 +47,7 @@ fun SelectionToolbar(
     onAssignCategoryClick: () -> Unit,
     onHideClick: (() -> Unit)? = null,
     onUnhideClick: (() -> Unit)? = null,
+    onArchiveClick: (() -> Unit)? = null,
     onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -164,6 +165,17 @@ fun SelectionToolbar(
                                 Icon(
                                     imageVector = AppIcons.VisibilityOff,
                                     contentDescription = "Hide Photos",
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        if (onArchiveClick != null) {
+                            IconButton(onClick = onArchiveClick) {
+                                Icon(
+                                    imageVector = AppIcons.Archive,
+                                    contentDescription = "Archive Photos",
                                     tint = colors.textPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )

@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome Adaptive Layer for Android 13+ Themed Icons (64% safe-zone centered) -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M38.5,22 L69.5,22 A8.5,8.5 0 0,1 78,30.5 L78,77.5 A8.5,8.5 0 0,1 69.5,86 L38.5,86 A8.5,8.5 0 0,1 30,77.5 L30,30.5 A8.5,8.5 0 0,1 38.5,22 Z M54,37.5 L57.8,50.2 L70.5,54 L57.8,57.8 L54,70.5 L50.2,57.8 L37.5,54 L50.2,50.2 Z" />
+</vector>

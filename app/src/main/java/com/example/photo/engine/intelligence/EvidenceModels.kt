@@ -45,6 +45,7 @@ enum class ImageStructuralType(val displayName: String) {
     SCREENSHOT_DESKTOP("Desktop/Web Capture"),
     DOCUMENT_RECEIPT("Document / Receipt"),
     CAMERA_PHOTO("Camera Photo"),
+    WHATSAPP_MEDIA("WhatsApp Media"),
     MEME_GRAPHIC("Meme / Digital Graphic"),
     UNKNOWN("Unknown Image")
 }

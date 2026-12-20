@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,7 +49,7 @@ fun ExpandableSection(
     title: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    trailingIcon: ImageVector = AppIcons.ArrowToDownLeft,
+    trailingIcon: ImageVector = Icons.Rounded.KeyboardArrowDown,
     initialExpanded: Boolean = false,
     expanded: Boolean? = null,
     onExpandedChange: ((Boolean) -> Unit)? = null,
@@ -112,8 +114,8 @@ fun ExpandableSection(
                     Icon(
                         imageVector = trailingIcon,
                         contentDescription = if (isExpanded) "Collapse" else "Expand",
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(18.dp)
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }

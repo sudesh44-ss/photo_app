@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
@@ -28,14 +29,16 @@ data class GitHubReleaseInfo(
     val apkAssetName: String,
     val apkSizeBytes: Long,
     val htmlUrl: String,
-    val publishedAt: String? = null
+    val publishedAt: String? = null,
+    val isPreRelease: Boolean = false
 )
 
 data class UpdateCheckResult(
     val currentVersion: String,
     val release: GitHubReleaseInfo?,
     val hasUpdate: Boolean,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val noPublishedReleases: Boolean = false
 )
 
 sealed class UpdateUiState {
@@ -43,7 +46,8 @@ sealed class UpdateUiState {
     data class Checking(val currentVersion: String) : UpdateUiState()
     data class UpToDate(
         val currentVersion: String,
-        val release: GitHubReleaseInfo? = null
+        val release: GitHubReleaseInfo? = null,
+        val noPublishedReleases: Boolean = false
     ) : UpdateUiState()
     data class UpdateAvailable(
         val currentVersion: String,
@@ -54,7 +58,8 @@ sealed class UpdateUiState {
         val release: GitHubReleaseInfo,
         val progressPercent: Int,
         val downloadedBytes: Long,
-        val totalBytes: Long
+        val totalBytes: Long,
+        val speedBytesPerSec: Long = 0L
     ) : UpdateUiState()
     data class ReadyToInstall(
         val currentVersion: String,
@@ -130,6 +135,26 @@ object GitHubUpdateManager {
     fun parseReleaseJson(jsonString: String): GitHubReleaseInfo? {
         if (jsonString.isBlank()) return null
         val json = JSONObject(jsonString)
+        return parseReleaseObject(json)
+    }
+
+    fun parseFirstEligibleReleaseFromList(
+        jsonArrayString: String,
+        includePreRelease: Boolean
+    ): GitHubReleaseInfo? {
+        if (jsonArrayString.isBlank()) return null
+        val arr = JSONArray(jsonArrayString)
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val isPre = obj.optBoolean("prerelease", false)
+            if (!includePreRelease && isPre) continue
+            val parsed = parseReleaseObject(obj)
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    private fun parseReleaseObject(json: JSONObject): GitHubReleaseInfo? {
         if (json.optBoolean("draft", false)) return null
 
         val rawTag = json.optString("tag_name", "").trim()
@@ -145,6 +170,7 @@ object GitHubUpdateManager {
         }
         val htmlUrl = json.optString("html_url", UpdateConfig.RELEASES_PAGE_URL)
         val publishedAt = json.optString("published_at", "").ifBlank { null }
+        val isPreRelease = json.optBoolean("prerelease", false)
 
         var apkUrl = ""
         var apkName = UpdateConfig.UPDATE_APK_FILENAME
@@ -174,24 +200,31 @@ object GitHubUpdateManager {
             apkAssetName = apkName,
             apkSizeBytes = apkSize,
             htmlUrl = htmlUrl,
-            publishedAt = publishedAt
+            publishedAt = publishedAt,
+            isPreRelease = isPreRelease
         )
     }
 
     suspend fun checkLatestRelease(
         currentVersion: String = UpdateConfig.currentVersionName,
-        apiUrl: String = UpdateConfig.LATEST_RELEASE_API_URL
+        apiUrl: String = UpdateConfig.LATEST_RELEASE_API_URL,
+        includePreRelease: Boolean = false
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
+        val targetUrl = if (includePreRelease && apiUrl == UpdateConfig.LATEST_RELEASE_API_URL) {
+            UpdateConfig.ALL_RELEASES_API_URL
+        } else {
+            apiUrl
+        }
         var conn: HttpURLConnection? = null
         try {
-            conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+            conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 instanceFollowRedirects = true
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                setRequestProperty("User-Agent", "Intelligence-Android-Updater")
+                setRequestProperty("User-Agent", "Glimpse-Android-Updater")
             }
 
             val code = conn.responseCode
@@ -200,7 +233,8 @@ object GitHubUpdateManager {
                     currentVersion = stripVersionPrefix(currentVersion),
                     release = null,
                     hasUpdate = false,
-                    errorMessage = "No published releases found on GitHub yet."
+                    errorMessage = null,
+                    noPublishedReleases = true
                 )
             }
             if (code !in 200..299) {
@@ -213,13 +247,26 @@ object GitHubUpdateManager {
             }
 
             val responseBody = conn.inputStream.bufferedReader().use { it.readText() }
-            val release = parseReleaseJson(responseBody)
-                ?: return@withContext UpdateCheckResult(
-                    currentVersion = stripVersionPrefix(currentVersion),
-                    release = null,
-                    hasUpdate = false,
-                    errorMessage = "Invalid release metadata received."
-                )
+            val trimmed = responseBody.trim()
+            val release = if (trimmed.startsWith("[")) {
+                parseFirstEligibleReleaseFromList(trimmed, includePreRelease = includePreRelease)
+                    ?: return@withContext UpdateCheckResult(
+                        currentVersion = stripVersionPrefix(currentVersion),
+                        release = null,
+                        hasUpdate = false,
+                        errorMessage = null,
+                        noPublishedReleases = true
+                    )
+            } else {
+                parseReleaseJson(trimmed)
+                    ?: return@withContext UpdateCheckResult(
+                        currentVersion = stripVersionPrefix(currentVersion),
+                        release = null,
+                        hasUpdate = false,
+                        errorMessage = null,
+                        noPublishedReleases = true
+                    )
+            }
 
             val hasUpdate = compareSemanticVersions(release.versionName, currentVersion) > 0 &&
                 release.apkDownloadUrl.isNotBlank()
@@ -247,7 +294,7 @@ object GitHubUpdateManager {
     suspend fun downloadApk(
         context: Context,
         release: GitHubReleaseInfo,
-        onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
+        onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: File(context.filesDir, "downloads").apply { mkdirs() }
@@ -269,7 +316,10 @@ object GitHubUpdateManager {
 
             var downloaded = 0L
             var lastReportedPercent = -1
-            onProgress(0, 0L, totalBytes)
+            var lastSpeedWindowMs = System.currentTimeMillis()
+            var lastSpeedWindowBytes = 0L
+            var currentSpeedBytesPerSec = 0L
+            onProgress(0, 0L, totalBytes, 0L)
 
             BufferedInputStream(connection.inputStream, 8192).use { input ->
                 FileOutputStream(tempFile).use { output ->
@@ -280,6 +330,14 @@ object GitHubUpdateManager {
                         if (read == -1) break
                         output.write(buffer, 0, read)
                         downloaded += read
+                        val nowMs = System.currentTimeMillis()
+                        val elapsedMs = nowMs - lastSpeedWindowMs
+                        if (elapsedMs >= 300L) {
+                            val deltaBytes = (downloaded - lastSpeedWindowBytes).coerceAtLeast(0L)
+                            currentSpeedBytesPerSec = (deltaBytes * 1000L) / elapsedMs.coerceAtLeast(1L)
+                            lastSpeedWindowMs = nowMs
+                            lastSpeedWindowBytes = downloaded
+                        }
                         val percent = if (totalBytes > 0L) {
                             ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
                         } else {
@@ -287,7 +345,7 @@ object GitHubUpdateManager {
                         }
                         if (percent != lastReportedPercent || downloaded == totalBytes) {
                             lastReportedPercent = percent
-                            onProgress(percent, downloaded, totalBytes)
+                            onProgress(percent, downloaded, totalBytes, currentSpeedBytesPerSec)
                         }
                     }
                     output.flush()
@@ -300,7 +358,7 @@ object GitHubUpdateManager {
                 tempFile.delete()
             }
 
-            onProgress(100, downloaded, if (totalBytes > 0L) totalBytes else downloaded)
+            onProgress(100, downloaded, if (totalBytes > 0L) totalBytes else downloaded, currentSpeedBytesPerSec)
             targetFile
         } finally {
             connection.disconnect()
@@ -316,7 +374,7 @@ object GitHubUpdateManager {
                 readTimeout = READ_TIMEOUT_MS
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/octet-stream")
-                setRequestProperty("User-Agent", "Intelligence-Android-Updater")
+                setRequestProperty("User-Agent", "Glimpse-Android-Updater")
             }
             val code = conn.responseCode
             if (code in listOf(

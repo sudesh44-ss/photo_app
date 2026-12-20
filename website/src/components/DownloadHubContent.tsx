@@ -1,0 +1,195 @@
+"use client";
+
+import { useState } from "react";
+import {
+  INSTALL_STEPS,
+  MIN_ANDROID_VERSION,
+  RELEASE_ASSETS,
+  RELEASE_DATE,
+  RELEASE_VERSION,
+  type AbiVariant,
+} from "@/data/releases";
+import type { DeviceInfo } from "@/hooks/useDeviceDetector";
+import { QrCodeCard } from "./QrCodeCard";
+import styles from "./DownloadHubContent.module.css";
+
+interface DownloadHubContentProps {
+  device: DeviceInfo;
+}
+
+export function DownloadHubContent({ device }: DownloadHubContentProps) {
+  const [copiedId, setCopiedId] = useState<AbiVariant | null>(null);
+  const [qrAbi, setQrAbi] = useState<AbiVariant>("arm64-v8a");
+  const [guideOpen, setGuideOpen] = useState(false);
+
+  const qrAsset =
+    RELEASE_ASSETS.find((a) => a.id === qrAbi) ?? RELEASE_ASSETS[0];
+
+  const showQrOnDesktop = device.ready && !device.isMobile;
+
+  const handleCopySha = async (abi: AbiVariant, sha256: string) => {
+    try {
+      await navigator.clipboard.writeText(sha256);
+      setCopiedId(abi);
+      window.setTimeout(() => {
+        setCopiedId((curr) => (curr === abi ? null : curr));
+      }, 2200);
+    } catch {
+      // Clipboard blocked in non-HTTPS contexts
+    }
+  };
+
+  return (
+    <div className={styles.hubWrap}>
+      {/* Smart Device Banner + Desktop QR Code */}
+      <div
+        className={`${styles.topBanner} ${
+          showQrOnDesktop ? styles.topBannerDesktop : ""
+        }`}
+      >
+        <div className={styles.bannerCopy}>
+          <span className={styles.detectedPill}>
+            <span>
+              {device.ready
+                ? `Detected: ${device.deviceLabel}`
+                : "Multi-ABI Release Hub"}
+            </span>
+          </span>
+          <h3 className={styles.bannerTitle}>
+            {device.platform === "android"
+              ? `Best Match: ${device.recommendedAbi} (${RELEASE_VERSION})`
+              : "Scan QR on Android or Download Signed APK Directly"}
+          </h3>
+          <p className={styles.bannerText}>
+            Signed release builds for {MIN_ANDROID_VERSION} ({RELEASE_DATE}).
+            Every APK is R8-minified, Play-Protect clean, and verifiable via its
+            SHA-256 checksum below.
+          </p>
+        </div>
+
+        {showQrOnDesktop && (
+          <div className={styles.qrSlot}>
+            <QrCodeCard url={qrAsset.downloadUrl} label={qrAsset.label} />
+          </div>
+        )}
+      </div>
+
+      {/* 5 Multi-ABI Release Builds */}
+      <div className={styles.abiList}>
+        {RELEASE_ASSETS.map((asset) => {
+          const isDeviceRecommended = device.ready
+            ? asset.id === device.recommendedAbi
+            : Boolean(asset.recommended);
+
+          return (
+            <div
+              key={asset.id}
+              className={`${styles.abiCard} ${
+                isDeviceRecommended ? styles.abiCardRecommended : ""
+              }`}
+            >
+              <div className={styles.abiInfo}>
+                <div className={styles.abiTitleRow}>
+                  <span className={styles.abiTitle}>{asset.label}</span>
+                  {(isDeviceRecommended || asset.badge) && (
+                    <span
+                      className={`${styles.abiBadge} ${
+                        isDeviceRecommended ? styles.abiBadgeRec : ""
+                      }`}
+                    >
+                      {isDeviceRecommended ? "Recommended for You" : asset.badge}
+                    </span>
+                  )}
+                </div>
+
+                <div className={styles.abiMeta}>
+                  <code className={styles.fileCode}>{asset.fileName}</code>
+                  <span>• {RELEASE_VERSION}</span>
+                  <span>• {asset.sizeLabel}</span>
+                </div>
+
+                <p className={styles.abiDesc}>{asset.architectureNote}</p>
+
+                <div className={styles.shaRow}>
+                  <code className={styles.shaHash} title={asset.sha256}>
+                    SHA-256: {asset.sha256.slice(0, 16)}…{asset.sha256.slice(-10)}
+                  </code>
+                  <button
+                    type="button"
+                    className={styles.copyBtn}
+                    onClick={() => handleCopySha(asset.id, asset.sha256)}
+                  >
+                    {copiedId === asset.id ? "✓ Copied" : "Copy SHA-256"}
+                  </button>
+                </div>
+              </div>
+
+              <div className={styles.abiActions}>
+                {showQrOnDesktop && (
+                  <button
+                    type="button"
+                    className={`${styles.qrSelectBtn} ${
+                      qrAbi === asset.id ? styles.qrSelectBtnActive : ""
+                    }`}
+                    onClick={() => setQrAbi(asset.id)}
+                  >
+                    {qrAbi === asset.id ? "QR Active" : "Show QR"}
+                  </button>
+                )}
+
+                <a
+                  href={asset.downloadUrl}
+                  download={asset.fileName}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={styles.downloadLinkBtn}
+                >
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 3v12m0 0-4-4m4 4 4-4" />
+                    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                  </svg>
+                  <span>Download</span>
+                </a>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Collapsible 3-Step Quick Install Guide */}
+      <div className={styles.guideCard}>
+        <button
+          type="button"
+          className={styles.guideToggle}
+          onClick={() => setGuideOpen((prev) => !prev)}
+          aria-expanded={guideOpen}
+        >
+          <span>3-Step Quick Install Guide (“Allow from this source”)</span>
+          <span aria-hidden="true">{guideOpen ? "−" : "+"}</span>
+        </button>
+
+        {guideOpen && (
+          <div className={styles.guideSteps}>
+            {INSTALL_STEPS.map((item) => (
+              <div key={item.step} className={styles.stepItem}>
+                <span className={styles.stepNum}>STEP {item.step}</span>
+                <span className={styles.stepTitle}>{item.title}</span>
+                <p className={styles.stepDesc}>{item.description}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

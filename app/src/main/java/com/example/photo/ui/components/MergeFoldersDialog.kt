@@ -60,7 +60,7 @@ fun MergeFoldersDialog(
 
     val canMerge = (isNewFolderSelected && newFolderName.isNotBlank()) || (!isNewFolderSelected && selectedTargetId != null)
 
-    AlertDialog(
+    GlimpseAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -248,11 +248,11 @@ fun MergeFoldersDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary)
-            }
+            GlimpseSecondaryDialogButton(
+                text = "Cancel",
+                onClick = onDismiss
+            )
         },
-        shape = RoundedCornerShape(24.dp),
-        containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else if (colors.isAmoled) Color(0xFF121214) else Color(0xFF1A1D21)
+        shape = RoundedCornerShape(24.dp)
     )
 }

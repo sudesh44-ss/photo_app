@@ -1,0 +1,291 @@
+.hubWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.topBanner {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+  padding: 20px;
+  border-radius: 20px;
+  background: var(--pill-bg);
+  border: 1px solid var(--glass-border-specular);
+  align-items: center;
+}
+
+.bannerCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.detectedPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(107, 140, 255, 0.16);
+  border: 1px solid rgba(167, 199, 255, 0.34);
+  color: var(--accent-sky);
+}
+
+.bannerTitle {
+  font-size: 1.18rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.bannerText {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.qrSlot {
+  display: flex;
+  justify-content: center;
+}
+
+.abiList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.abiCard {
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--pill-bg);
+  border: 1px solid var(--glass-border-subtle);
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  align-items: center;
+  transition: border-color 0.25s ease, background-color 0.25s ease, transform 0.2s ease;
+}
+
+.abiCard:hover {
+  border-color: rgba(167, 199, 255, 0.38);
+}
+
+.abiCardRecommended {
+  border-color: rgba(107, 140, 255, 0.45);
+  background: linear-gradient(
+    135deg,
+    rgba(107, 140, 255, 0.12) 0%,
+    var(--pill-bg) 100%
+  );
+}
+
+.abiInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.abiTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.abiTitle {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.abiBadge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(107, 140, 255, 0.2);
+  color: var(--accent-sky);
+  border: 1px solid rgba(167, 199, 255, 0.3);
+}
+
+.abiBadgeRec {
+  background: var(--cta-primary-bg);
+  color: var(--cta-primary-text);
+  border-color: transparent;
+}
+
+.abiMeta {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.fileCode {
+  font-size: 0.74rem;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: var(--code-bg);
+  color: var(--text-secondary);
+}
+
+.abiDesc {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.shaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.shaHash {
+  font-size: 0.72rem;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--text-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copyBtn {
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--pill-bg-hover);
+  border: 1px solid var(--glass-border-specular);
+  color: var(--text-primary);
+  transition: transform 0.15s ease;
+}
+
+.copyBtn:hover {
+  transform: translateY(-1px);
+}
+
+.abiActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.downloadLinkBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 11px 18px;
+  border-radius: 999px;
+  background: var(--cta-primary-bg);
+  color: var(--cta-primary-text);
+  font-size: 0.84rem;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: var(--cta-primary-shadow);
+  transition: transform 0.2s ease, filter 0.2s ease;
+}
+
+.downloadLinkBtn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.qrSelectBtn {
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 9px 12px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  border: 1px solid var(--glass-border-subtle);
+  color: var(--text-secondary);
+}
+
+.qrSelectBtnActive {
+  color: var(--accent-sky);
+  border-color: rgba(167, 199, 255, 0.45);
+}
+
+/* Install Guide Accordion */
+.guideCard {
+  border-radius: 18px;
+  background: var(--pill-bg);
+  border: 1px solid var(--glass-border-subtle);
+  overflow: hidden;
+}
+
+.guideToggle {
+  width: 100%;
+  padding: 15px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.guideSteps {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  padding: 0 18px 18px;
+}
+
+.stepItem {
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: var(--code-bg);
+  border: 1px solid var(--glass-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stepNum {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--accent-sky);
+}
+
+.stepTitle {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.stepDesc {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+@media (min-width: 768px) {
+  .topBannerDesktop {
+    grid-template-columns: 1fr auto;
+  }
+  .abiCard {
+    grid-template-columns: 1fr auto;
+  }
+  .abiActions {
+    justify-content: flex-end;
+  }
+  .guideSteps {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}

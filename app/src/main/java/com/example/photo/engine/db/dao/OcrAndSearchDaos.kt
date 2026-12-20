@@ -93,6 +93,47 @@ class OcrDao(private val db: SQLiteDatabase) {
             db.endTransaction()
         }
     }
+
+    fun saveSensitiveStatus(
+        imageId: Long,
+        scanResult: com.example.photo.engine.security.SensitiveDocScanResult
+    ) {
+        if (imageId <= 0L) return
+        runCatching {
+            val cv = ContentValues().apply {
+                put("is_sensitive_doc", if (scanResult.isSensitiveDoc) 1 else 0)
+                put("sensitive_doc_reasons", scanResult.reasonsSummary)
+                put(
+                    "sensitive_boxes_json",
+                    com.example.photo.engine.security.SensitiveDocShieldScanner.serializeRegionsJson(scanResult.boundingRegions)
+                )
+            }
+            db.update("images", cv, "id = ?", arrayOf(imageId.toString()))
+        }
+    }
+
+    fun getSensitiveStatus(
+        imageId: Long
+    ): com.example.photo.engine.security.SensitiveDocScanResult? {
+        if (imageId <= 0L) return null
+        return runCatching {
+            db.rawQuery(
+                "SELECT is_sensitive_doc, sensitive_doc_reasons, sensitive_boxes_json FROM images WHERE id = ? LIMIT 1",
+                arrayOf(imageId.toString())
+            ).use { c ->
+                if (!c.moveToFirst()) return@use null
+                val flagged = c.getInt(0) == 1
+                val reasons = c.getString(1).orEmpty()
+                val regions = com.example.photo.engine.security.SensitiveDocShieldScanner.parseRegionsJson(c.getString(2))
+                com.example.photo.engine.security.SensitiveDocScanResult(
+                    isSensitiveDoc = flagged,
+                    categories = regions.map { it.category }.distinct(),
+                    reasonsSummary = reasons,
+                    boundingRegions = regions
+                )
+            }
+        }.getOrNull()
+    }
 }
 
 open class AnalysisDao(private val db: SQLiteDatabase) {
@@ -257,9 +298,11 @@ open class AnalysisDao(private val db: SQLiteDatabase) {
             while (c.moveToNext()) {
                 val csv = c.getString(0)
                 if (!csv.isNullOrBlank()) {
-                    csv.split(",").forEach {
-                        val trimmed = it.trim()
-                        if (trimmed.isNotEmpty()) tags.add(trimmed)
+                    csv.split(",").forEach { raw ->
+                        val cleaned = raw.trim().trimStart('#').trim()
+                        if (cleaned.isNotEmpty() && com.example.photo.engine.intelligence.OcrTagCleaner.isPlausibleTag(cleaned)) {
+                            tags.add(cleaned)
+                        }
                     }
                 }
             }

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.Intelligence" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/black</item>
+        <item name="android:textColorPrimary">#F5F5F7</item>
+        <item name="android:textColorSecondary">#B4B4BE</item>
+        <item name="android:alertDialogTheme">@style/Theme.Intelligence.AlertDialog</item>
+        <item name="android:dialogTheme">@style/Theme.Intelligence.AlertDialog</item>
+    </style>
+
+    <style name="Theme.Intelligence.AlertDialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorBackground">#1C1C20</item>
+        <item name="android:textColorPrimary">#F5F5F7</item>
+        <item name="android:textColorSecondary">#B4B4BE</item>
+        <item name="android:colorAccent">#38BDF8</item>
+    </style>
+
+    <style name="Theme.Photo" parent="Theme.Intelligence" />
+
+    <style name="Theme.Intelligence.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/black</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_inset</item>
+        <item name="postSplashScreenTheme">@style/Theme.Intelligence</item>
+    </style>
+</resources>

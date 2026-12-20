@@ -1,14 +1,28 @@
 package com.example.photo
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.example.photo.data.AppPreferences
 import com.example.photo.data.StorageMetrics
+import com.example.photo.data.UserPreferencesRepository
+import com.example.photo.engine.development.DevelopmentRegistry
 import com.example.photo.model.ScreenshotItem
 import com.example.photo.model.ThemeMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 /**
  * Comprehensive automated verification of settings persistence, defaults,
@@ -18,6 +32,9 @@ class SettingsFunctionalityTest {
 
     private lateinit var fakePrefs: FakeSharedPreferences
     private lateinit var preferences: AppPreferences
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Before
     fun setUp() {
@@ -75,13 +92,13 @@ class SettingsFunctionalityTest {
         var restarted = AppPreferences(fakePrefs)
         assertFalse(restarted.autoDetectScreenshots.value)
 
-        // Include non-screenshots default false
-        assertFalse(preferences.includeNonScreenshots.value)
-        preferences.setIncludeNonScreenshots(true)
+        // Include non-screenshots default true (out-of-box full library coverage)
         assertTrue(preferences.includeNonScreenshots.value)
+        preferences.setIncludeNonScreenshots(false)
+        assertFalse(preferences.includeNonScreenshots.value)
 
         restarted = AppPreferences(fakePrefs)
-        assertTrue(restarted.includeNonScreenshots.value)
+        assertFalse(restarted.includeNonScreenshots.value)
     }
 
     @Test
@@ -131,11 +148,12 @@ class SettingsFunctionalityTest {
 
     @Test
     fun testIntelligenceAndBatteryPreferencesPersistence() {
-        // Analysis Depth
-        assertEquals("Balanced", preferences.analysisDepth.value)
-        preferences.setAnalysisDepth("Deep")
-        assertEquals("Deep", preferences.analysisDepth.value)
-        assertEquals("Deep", AppPreferences(fakePrefs).analysisDepth.value)
+        // Scanning & Intelligence out-of-box defaults
+        assertTrue(preferences.includeNonScreenshots.value)
+        assertEquals(AppPreferences.DEFAULT_ANALYSIS_DEPTH, preferences.analysisDepth.value)
+        preferences.setAnalysisDepth("Balanced (Standard)")
+        assertEquals("Balanced (Standard)", preferences.analysisDepth.value)
+        assertEquals("Balanced (Standard)", AppPreferences(fakePrefs).analysisDepth.value)
 
         // Multi category
         assertTrue(preferences.multiCategoryEnabled.value)
@@ -193,5 +211,76 @@ class SettingsFunctionalityTest {
 
         val mbMetric = StorageMetrics(15728640L, 0L, 0L)
         assertEquals("15.0 MB", mbMetric.formattedMetadataSize)
+    }
+
+    @Test
+    fun testSixTapBuildUnlockRegistryAndPersistence() = runBlocking {
+        assertEquals("5.6.0", DevelopmentRegistry.ENGINE_BUILD_NUMBER)
+        assertTrue(DevelopmentRegistry.aiModels.any { it.name == "GhostFaceNetV2" })
+        assertTrue(DevelopmentRegistry.aiModels.any { it.name == "MobileCLIP" })
+        assertTrue(DevelopmentRegistry.extractionPipelines.isNotEmpty())
+        assertTrue(DevelopmentRegistry.recentAdditions.isNotEmpty())
+        assertTrue(DevelopmentRegistry.exportTechnicalSpec().contains("Build 5.6.0"))
+
+        // Verify continuous 6-tap state machine
+        var taps = 0
+        var lastTapMs = 0L
+        for (step in 1..2) {
+            val nowMs = 1_000L + step * 200L
+            val outcome = DevelopmentRegistry.evaluateBuildTap(taps, lastTapMs, nowMs, isAlreadyEnabled = false)
+            taps = outcome.newTapCount
+            lastTapMs = nowMs
+            assertFalse(outcome.unlockedNow)
+            assertNull(outcome.feedbackMessage)
+        }
+        val tap3 = DevelopmentRegistry.evaluateBuildTap(taps, lastTapMs, 1_600L, isAlreadyEnabled = false)
+        assertEquals(3, tap3.newTapCount)
+        assertEquals("You are 3 steps away from enabling Development", tap3.feedbackMessage)
+
+        val tap4 = DevelopmentRegistry.evaluateBuildTap(tap3.newTapCount, 1_600L, 1_800L, isAlreadyEnabled = false)
+        assertEquals("You are 2 steps away from enabling Development", tap4.feedbackMessage)
+
+        val tap5 = DevelopmentRegistry.evaluateBuildTap(tap4.newTapCount, 1_800L, 2_000L, isAlreadyEnabled = false)
+        assertEquals("You are 1 step away from enabling Development", tap5.feedbackMessage)
+
+        // Timeout reset after > 1.5s resets counter back to 1
+        val timedOut = DevelopmentRegistry.evaluateBuildTap(tap5.newTapCount, 2_000L, 4_000L, isAlreadyEnabled = false)
+        assertEquals(1, timedOut.newTapCount)
+        assertFalse(timedOut.unlockedNow)
+
+        // Complete 6 rapid taps to unlock
+        var cur = timedOut.newTapCount
+        var ts = 4_000L
+        for (i in 2..5) {
+            ts += 200L
+            val res = DevelopmentRegistry.evaluateBuildTap(cur, ts - 200L, ts, isAlreadyEnabled = false)
+            cur = res.newTapCount
+            assertFalse(res.unlockedNow)
+        }
+        val tap6 = DevelopmentRegistry.evaluateBuildTap(cur, ts, ts + 200L, isAlreadyEnabled = false)
+        assertTrue(tap6.unlockedNow)
+        assertEquals("Development option unlocked in Settings!", tap6.feedbackMessage)
+
+        // Verify already-enabled message when unlocked
+        val already = DevelopmentRegistry.evaluateBuildTap(0, ts, ts + 500L, isAlreadyEnabled = true)
+        assertFalse(already.unlockedNow)
+        assertEquals("Development mode is already enabled", already.feedbackMessage)
+
+        // Verify DataStore persistence defaults to false and persists unlock
+        val prefsFile = File(tempFolder.root, "dev_prefs.preferences_pb")
+        val job = Job()
+        val ds = PreferenceDataStoreFactory.create(
+            scope = CoroutineScope(job + Dispatchers.IO),
+            produceFile = { prefsFile }
+        )
+        val userPrefs = UserPreferencesRepository(ds)
+        assertFalse(userPrefs.isDevelopmentEnabledFlow.first())
+        userPrefs.setDevelopmentEnabled(true)
+        assertTrue(userPrefs.isDevelopmentEnabledFlow.first())
+        userPrefs.setDevelopmentEnabled(false)
+        assertFalse(userPrefs.isDevelopmentEnabledFlow.first())
+
+        job.cancelAndJoin()
+        delay(50)
     }
 }

@@ -12,14 +12,40 @@ open class CollectionDao(private val db: SQLiteDatabase) {
             put("id", collection.id)
             put("name", collection.name.trim())
             put("description", collection.description.trim())
+            if (collection.coverScreenshotId != null) {
+                put("cover_screenshot_id", collection.coverScreenshotId)
+            } else {
+                putNull("cover_screenshot_id")
+            }
             put("is_auto", if (collection.isAuto) 1 else 0)
             put("is_favorite", if (collection.isFavoriteCollection) 1 else 0)
             put("is_hidden", if (collection.isHidden) 1 else 0)
             put("is_new", if (collection.isNew) 1 else 0)
+            put("is_pinned", if (collection.isPinned) 1 else 0)
             put("created_at", collection.createdAt)
             put("updated_at", collection.updatedAt)
         }
         db.insertWithOnConflict("collections", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    open fun setCollectionPinned(collectionId: String, isPinned: Boolean) {
+        val cv = ContentValues().apply {
+            put("is_pinned", if (isPinned) 1 else 0)
+            put("updated_at", System.currentTimeMillis())
+        }
+        db.update("collections", cv, "id = ?", arrayOf(collectionId))
+    }
+
+    open fun setCollectionCover(collectionId: String, coverScreenshotId: Long?) {
+        val cv = ContentValues().apply {
+            if (coverScreenshotId != null) {
+                put("cover_screenshot_id", coverScreenshotId)
+            } else {
+                putNull("cover_screenshot_id")
+            }
+            put("updated_at", System.currentTimeMillis())
+        }
+        db.update("collections", cv, "id = ?", arrayOf(collectionId))
     }
 
     private fun readCollectionList(cursor: Cursor): List<CollectionItem> {
@@ -28,10 +54,12 @@ open class CollectionDao(private val db: SQLiteDatabase) {
             val idCol = c.getColumnIndexOrThrow("id")
             val nameCol = c.getColumnIndexOrThrow("name")
             val descCol = c.getColumnIndexOrThrow("description")
+            val coverCol = c.getColumnIndex("cover_screenshot_id")
             val autoCol = c.getColumnIndexOrThrow("is_auto")
             val favCol = c.getColumnIndexOrThrow("is_favorite")
             val hiddenCol = c.getColumnIndex("is_hidden")
             val newCol = c.getColumnIndex("is_new")
+            val pinnedCol = c.getColumnIndex("is_pinned")
             val createdCol = c.getColumnIndexOrThrow("created_at")
             val updatedCol = c.getColumnIndexOrThrow("updated_at")
             val countCol = c.getColumnIndexOrThrow("item_count")
@@ -41,12 +69,15 @@ open class CollectionDao(private val db: SQLiteDatabase) {
                 val isFav = c.getInt(favCol) == 1
                 val isHidden = if (hiddenCol != -1 && !c.isNull(hiddenCol)) c.getInt(hiddenCol) == 1 else false
                 val isNew = if (newCol != -1 && !c.isNull(newCol)) c.getInt(newCol) == 1 else false
+                val isPinned = if (pinnedCol != -1 && !c.isNull(pinnedCol)) c.getInt(pinnedCol) == 1 else false
+                val coverId = if (coverCol != -1 && !c.isNull(coverCol)) c.getLong(coverCol) else null
                 val id = c.getString(idCol)
                 list.add(
                     CollectionItem(
                         id = id,
                         name = c.getString(nameCol),
                         description = c.getString(descCol),
+                        coverScreenshotId = coverId,
                         isAuto = isAuto,
                         isFavoriteCollection = isFav,
                         isSavedCollection = id == "col_saved",
@@ -55,7 +86,8 @@ open class CollectionDao(private val db: SQLiteDatabase) {
                         createdAt = c.getLong(createdCol),
                         updatedAt = c.getLong(updatedCol),
                         imageCount = c.getInt(countCol),
-                        isNew = isNew
+                        isNew = isNew,
+                        isPinned = isPinned
                     )
                 )
             }

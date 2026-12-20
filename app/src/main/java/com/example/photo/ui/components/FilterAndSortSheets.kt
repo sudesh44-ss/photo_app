@@ -10,11 +10,17 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.photo.engine.intelligence.OcrTagCleaner
 import com.example.photo.model.CategoryItem
 import com.example.photo.model.CollectionItem
 import com.example.photo.model.DatePreset
@@ -88,19 +95,43 @@ fun FilterSheet(
     var selectedTag by remember { mutableStateOf(currentFilter.tag) }
 
     val colors = LocalAppColors.current
+    val sheetBg = if (!colors.isDark) Color(0xFFFFFFFF) else Color(0xFF14141A).copy(alpha = 0.97f)
+    val sheetScrim = if (!colors.isDark) Color.Black.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.68f)
+    val sheetTopRim = if (!colors.isDark) Color(0x14000000) else Color.White.copy(alpha = 0.16f)
+    val sheetTitleColor = if (!colors.isDark) Color(0xFF0A0A0A) else Color(0xFFF4F4F6)
+    val sectionLabelColor = if (!colors.isDark) Color(0xFF4B5563) else Color(0xFFA1A1AA)
+    val cleanDisplayTags = remember(availableTags) {
+        OcrTagCleaner.sanitizeTags(availableTags, limit = 15)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = AppRadii.xl, topEnd = AppRadii.xl),
-        containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.cardFill,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = sheetBg,
+        scrimColor = sheetScrim,
         dragHandle = {
-            BottomSheetDefaults.DragHandle(color = if (!colors.isDark) Color(0x26000000) else colors.border)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(sheetTopRim)
+                )
+                BottomSheetDefaults.DragHandle(
+                    color = if (!colors.isDark) Color(0x26000000) else Color.White.copy(alpha = 0.24f)
+                )
+            }
         }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                 .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.sm)
                 .verticalScroll(rememberScrollState())
         ) {
@@ -114,14 +145,14 @@ fun FilterSheet(
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
+                        color = sheetTitleColor
                     )
                 )
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = AppIcons.Close,
                         contentDescription = "Close",
-                        tint = colors.textPrimary,
+                        tint = sheetTitleColor,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -132,7 +163,7 @@ fun FilterSheet(
             // 1. Date Range Presets
             Text(
                 text = "Time Period",
-                style = MaterialTheme.typography.labelLarge.copy(color = colors.textSecondary)
+                style = MaterialTheme.typography.labelLarge.copy(color = sectionLabelColor)
             )
             Spacer(modifier = Modifier.height(AppSpacing.xs))
             FlowRow(
@@ -154,7 +185,7 @@ fun FilterSheet(
             // 2. Image Types
             Text(
                 text = "Image Type",
-                style = MaterialTheme.typography.labelLarge.copy(color = colors.textSecondary)
+                style = MaterialTheme.typography.labelLarge.copy(color = sectionLabelColor)
             )
             Spacer(modifier = Modifier.height(AppSpacing.xs))
             FlowRow(
@@ -176,7 +207,7 @@ fun FilterSheet(
             // 3. Favorites & Attributes
             Text(
                 text = "Attributes",
-                style = MaterialTheme.typography.labelLarge.copy(color = colors.textSecondary)
+                style = MaterialTheme.typography.labelLarge.copy(color = sectionLabelColor)
             )
             Spacer(modifier = Modifier.height(AppSpacing.xs))
             GlassFilterChip(
@@ -190,7 +221,7 @@ fun FilterSheet(
                 Spacer(modifier = Modifier.height(AppSpacing.lg))
                 Text(
                     text = "Categories",
-                    style = MaterialTheme.typography.labelLarge.copy(color = colors.textSecondary)
+                    style = MaterialTheme.typography.labelLarge.copy(color = sectionLabelColor)
                 )
                 Spacer(modifier = Modifier.height(AppSpacing.xs))
                 FlowRow(
@@ -215,7 +246,7 @@ fun FilterSheet(
                 Spacer(modifier = Modifier.height(AppSpacing.lg))
                 Text(
                     text = "Collections",
-                    style = MaterialTheme.typography.labelLarge.copy(color = colors.textSecondary)
+                    style = MaterialTheme.typography.labelLarge.copy(color = sectionLabelColor)
                 )
                 Spacer(modifier = Modifier.height(AppSpacing.xs))
                 FlowRow(
@@ -235,19 +266,19 @@ fun FilterSheet(
                 }
             }
 
-            // 6. Tags
-            if (availableTags.isNotEmpty()) {
+            // 6. Clean Semantic Tags (OCR noise filtered out)
+            if (cleanDisplayTags.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(AppSpacing.lg))
                 Text(
                     text = "Tags",
-                    style = MaterialTheme.typography.labelLarge.copy(color = colors.textSecondary)
+                    style = MaterialTheme.typography.labelLarge.copy(color = sectionLabelColor)
                 )
                 Spacer(modifier = Modifier.height(AppSpacing.xs))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    availableTags.take(15).forEach { tag ->
+                    cleanDisplayTags.forEach { tag ->
                         val isSelected = selectedTag == tag
                         GlassFilterChip(
                             selected = isSelected,
@@ -327,19 +358,40 @@ fun SortSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val colors = LocalAppColors.current
+    val sheetBg = if (!colors.isDark) Color(0xFFFFFFFF) else Color(0xFF14141A).copy(alpha = 0.97f)
+    val sheetScrim = if (!colors.isDark) Color.Black.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.68f)
+    val sheetTopRim = if (!colors.isDark) Color(0x14000000) else Color.White.copy(alpha = 0.16f)
+    val sheetTitleColor = if (!colors.isDark) Color(0xFF0A0A0A) else Color(0xFFF4F4F6)
+    val unselectedOptionColor = if (!colors.isDark) Color(0xFF4B5563) else Color(0xFFA1A1AA)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = AppRadii.xl, topEnd = AppRadii.xl),
-        containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.cardFill,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = sheetBg,
+        scrimColor = sheetScrim,
         dragHandle = {
-            BottomSheetDefaults.DragHandle(color = if (!colors.isDark) Color(0x26000000) else colors.border)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(sheetTopRim)
+                )
+                BottomSheetDefaults.DragHandle(
+                    color = if (!colors.isDark) Color(0x26000000) else Color.White.copy(alpha = 0.24f)
+                )
+            }
         }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                 .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.sm)
         ) {
             Row(
@@ -352,14 +404,14 @@ fun SortSheet(
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
+                        color = sheetTitleColor
                     )
                 )
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = AppIcons.Close,
                         contentDescription = "Close",
-                        tint = colors.textPrimary,
+                        tint = sheetTitleColor,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -384,8 +436,8 @@ fun SortSheet(
                         modifier = Modifier
                             .size(18.dp)
                             .clip(CircleShape)
-                            .border(1.dp, if (isSelected) colors.textPrimary else colors.border, CircleShape)
-                            .background(if (isSelected) colors.textPrimary else Color.Transparent),
+                            .border(1.dp, if (isSelected) sheetTitleColor else colors.border, CircleShape)
+                            .background(if (isSelected) sheetTitleColor else Color.Transparent),
                         contentAlignment = Alignment.Center
                     ) {
                         if (isSelected) {
@@ -393,7 +445,7 @@ fun SortSheet(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(if (!colors.isDark) Color(0xFFFFFFFF) else colors.background)
+                                    .background(if (!colors.isDark) Color(0xFFFFFFFF) else Color(0xFF14141A))
                             )
                         }
                     }
@@ -401,7 +453,7 @@ fun SortSheet(
                     Text(
                         text = order.displayName,
                         style = MaterialTheme.typography.bodyLarge.copy(
-                            color = if (isSelected) (if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary) else (if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary),
+                            color = if (isSelected) sheetTitleColor else unselectedOptionColor,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                         )
                     )
@@ -427,19 +479,40 @@ fun FolderSortSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = LocalAppColors.current
+    val sheetBg = if (!colors.isDark) Color(0xFFFFFFFF) else Color(0xFF14141A).copy(alpha = 0.97f)
+    val sheetScrim = if (!colors.isDark) Color.Black.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.68f)
+    val sheetTopRim = if (!colors.isDark) Color(0x14000000) else Color.White.copy(alpha = 0.16f)
+    val sheetTitleColor = if (!colors.isDark) Color(0xFF0A0A0A) else Color(0xFFF4F4F6)
+    val unselectedOptionColor = if (!colors.isDark) Color(0xFF4B5563) else Color(0xFFA1A1AA)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = AppRadii.xl, topEnd = AppRadii.xl),
-        containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.cardFill,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = sheetBg,
+        scrimColor = sheetScrim,
         dragHandle = {
-            BottomSheetDefaults.DragHandle(color = if (!colors.isDark) Color(0x26000000) else colors.border)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(sheetTopRim)
+                )
+                BottomSheetDefaults.DragHandle(
+                    color = if (!colors.isDark) Color(0x26000000) else Color.White.copy(alpha = 0.24f)
+                )
+            }
         }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                 .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.sm)
         ) {
             Row(
@@ -452,14 +525,14 @@ fun FolderSortSheet(
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
+                        color = sheetTitleColor
                     )
                 )
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = AppIcons.Close,
                         contentDescription = "Close",
-                        tint = colors.textPrimary,
+                        tint = sheetTitleColor,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -484,8 +557,8 @@ fun FolderSortSheet(
                         modifier = Modifier
                             .size(18.dp)
                             .clip(CircleShape)
-                            .border(1.dp, if (isSelected) colors.textPrimary else colors.border, CircleShape)
-                            .background(if (isSelected) colors.textPrimary else Color.Transparent),
+                            .border(1.dp, if (isSelected) sheetTitleColor else colors.border, CircleShape)
+                            .background(if (isSelected) sheetTitleColor else Color.Transparent),
                         contentAlignment = Alignment.Center
                     ) {
                         if (isSelected) {
@@ -493,7 +566,7 @@ fun FolderSortSheet(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(if (!colors.isDark) Color(0xFFFFFFFF) else colors.background)
+                                    .background(if (!colors.isDark) Color(0xFFFFFFFF) else Color(0xFF14141A))
                             )
                         }
                     }
@@ -501,7 +574,7 @@ fun FolderSortSheet(
                     Text(
                         text = order.displayName,
                         style = MaterialTheme.typography.bodyLarge.copy(
-                            color = if (isSelected) (if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary) else (if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary),
+                            color = if (isSelected) sheetTitleColor else unselectedOptionColor,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                         )
                     )
@@ -521,9 +594,9 @@ private fun GlassFilterChip(
     onClick: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val bg = if (selected) colors.primaryButtonFill else (if (!colors.isDark) Color(0x0A000000) else colors.cardFill)
-    val fg = if (selected) colors.primaryButtonContent else (if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary)
-    val border = if (selected) colors.primaryButtonFill else (if (!colors.isDark) Color(0x1F000000) else colors.border)
+    val bg = if (selected) colors.primaryButtonFill else (if (!colors.isDark) Color(0x0A000000) else Color(0xFF22222B))
+    val fg = if (selected) colors.primaryButtonContent else (if (!colors.isDark) Color(0xFF0A0A0A) else Color(0xFFF4F4F6))
+    val border = if (selected) colors.primaryButtonFill else (if (!colors.isDark) Color(0x1F000000) else Color.White.copy(alpha = 0.14f))
 
     Row(
         modifier = Modifier

@@ -74,7 +74,7 @@ class ScreenshotScanWorker(
             )
 
             val delta = ingestionEngine.syncDelta(
-                includeNonScreenshots = preferences.includeNonScreenshots.value,
+                includeNonScreenshots = true,
                 emitProgress = false
             )
 

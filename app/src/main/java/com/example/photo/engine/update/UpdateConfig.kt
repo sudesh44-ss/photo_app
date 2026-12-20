@@ -12,10 +12,13 @@ object UpdateConfig {
     val LATEST_RELEASE_API_URL: String
         get() = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
 
+    val ALL_RELEASES_API_URL: String
+        get() = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=10"
+
     val RELEASES_PAGE_URL: String
         get() = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
 
-    const val UPDATE_APK_FILENAME = "Intelligence-update.apk"
+    const val UPDATE_APK_FILENAME = "Glimpse-update.apk"
 
     const val UPDATE_NOTIFICATION_CHANNEL_ID = "app_updates"
     const val UPDATE_NOTIFICATION_CHANNEL_NAME = "App Updates"

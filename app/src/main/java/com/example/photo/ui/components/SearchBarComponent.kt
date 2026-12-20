@@ -25,10 +25,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -51,9 +54,12 @@ fun SearchBarComponent(
     placeholderText: String = "Search text, topics, categories...",
     isFilterActive: Boolean = false,
     onFilterClick: (() -> Unit)? = null,
-    onFocusChanged: ((Boolean) -> Unit)? = null
+    onFocusChanged: ((Boolean) -> Unit)? = null,
+    focusRequester: FocusRequester? = null,
+    isSearchFocused: Boolean = false
 ) {
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val colors = LocalAppColors.current
 
     val containerFill = if (!colors.isDark) Color(0xFFFFFFFF) else Color(0x12FFFFFF)
@@ -66,6 +72,7 @@ fun SearchBarComponent(
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp)
+            .geminiFocusLighting(isFocused = isSearchFocused, cornerRadius = 24.dp)
             .clip(CircleShape)
             .background(containerFill)
             .border(1.dp, containerBorder, CircleShape)
@@ -111,10 +118,12 @@ fun SearchBarComponent(
                         onSearch = {
                             onSearch(query)
                             focusManager.clearFocus()
+                            keyboardController?.hide()
                         }
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
                         .onFocusChanged { focusState ->
                             onFocusChanged?.invoke(focusState.isFocused)
                         }

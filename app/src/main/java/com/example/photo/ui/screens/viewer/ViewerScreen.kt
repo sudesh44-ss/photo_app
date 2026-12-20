@@ -1,20 +1,36 @@
 package com.example.photo.ui.screens.viewer
 
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.runtime.mutableStateListOf
+
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -31,10 +47,38 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Deblur
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EditCalendar
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.Slideshow
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import com.example.photo.engine.ingestion.MediaRenameRepository
+import com.example.photo.engine.security.findFragmentActivity
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.rounded.FaceRetouchingNatural
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -52,6 +96,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarDuration
@@ -63,33 +108,77 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.example.photo.engine.ai.BurstStack
+import com.example.photo.engine.ai.BurstStackManager
+import com.example.photo.engine.editor.PhotoUnblurUpscaler
+import com.example.photo.engine.viewer.DocumentAndSlidesExportEngine
+import com.example.photo.engine.viewer.DocumentScannerProcessor
+import com.example.photo.ui.screens.editor.UnblurRestoreModal
+import com.example.photo.engine.viewer.GlimpseLensResult
+import com.example.photo.engine.viewer.LensBarcodeKind
+import com.example.photo.engine.viewer.MediaExifDetails
+import com.example.photo.engine.viewer.SubjectCutoutEngine
+import com.example.photo.engine.viewer.SubjectCutoutResult
+import com.example.photo.engine.viewer.ViewerUtilities
+import com.example.photo.data.MediaRepository
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import com.example.photo.ui.components.MediaDragAndDropHelper
+import kotlinx.coroutines.withTimeoutOrNull
+import com.example.photo.engine.editor.RotationGestureMath
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Scale
+import com.example.photo.data.PersonCluster
+import com.example.photo.data.findDuplicateNamedCluster
+import com.example.photo.engine.ai.NormalizedFaceBounds
+import com.example.photo.engine.db.dao.DetectedPersonInImage
+import com.example.photo.engine.db.dao.LowConfidenceFaceNudge
+import com.example.photo.ui.screens.collections.DuplicatePersonNameMergeDialog
+import com.example.photo.ui.screens.collections.PersonCircularAvatar
 import com.example.photo.util.AppImageLoader
+import com.example.photo.util.PersistentThumbModel
+import com.example.photo.util.ThumbnailCacheManager
+import kotlin.math.roundToInt
 import java.io.File
 import com.example.photo.model.CategoryItem
 import com.example.photo.model.CollectionItem
@@ -99,6 +188,8 @@ import com.example.photo.ui.components.ConfirmationDialog
 import com.example.photo.ui.components.ExpandableSection
 import com.example.photo.ui.components.GlassIconRing
 import com.example.photo.ui.components.GlassPill
+import com.example.photo.ui.components.SwipeToDismissMediaContainer
+import com.example.photo.ui.components.ThumbnailBoundsRegistry
 import com.example.photo.ui.components.ThumbnailCache
 import com.example.photo.ui.theme.AmoledBackground
 import com.example.photo.ui.theme.GlassBorder
@@ -113,6 +204,8 @@ import com.example.photo.ui.theme.AppIcons
 import com.example.photo.ui.theme.AppRadii
 import com.example.photo.ui.theme.AppSpacing
 import com.example.photo.util.ShareHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -147,6 +240,38 @@ fun ViewerScreen(
     onMarkUncertain: (Long) -> Unit = {},
     onFindSimilar: ((Long) -> Unit)? = null,
     onToggleHide: ((Long, Boolean) -> Unit)? = null,
+    onToggleArchive: ((Long, Boolean) -> Unit)? = null,
+    onRestoreFromRecycleBin: ((Long) -> Unit)? = null,
+    onPermanentlyDelete: ((Long) -> Unit)? = null,
+    onLoadPeopleInImage: (suspend (Long) -> List<DetectedPersonInImage>)? = null,
+    allPeople: List<PersonCluster> = emptyList(),
+    onRenamePerson: ((Long, String?) -> Unit)? = null,
+    onMergePeople: ((Long, Long) -> Unit)? = null,
+    onPersonClick: ((Long) -> Unit)? = null,
+    onAlbumClick: ((String) -> Unit)? = null,
+    onLocationClick: ((placeTitle: String?, latitude: Double?, longitude: Double?) -> Unit)? = null,
+    collectionCoverItems: Map<String, ScreenshotItem> = emptyMap(),
+    onEditClick: ((Long) -> Unit)? = null,
+    onRenameMedia: ((Long, String, Boolean) -> MediaRepository.MediaRenameResult)? = null,
+    onJumpToDateInTimeline: ((ScreenshotItem) -> Unit)? = null,
+    onEnsureImageAnalyzed: (suspend (ScreenshotItem) -> Unit)? = null,
+    onOpenFaceFeedback: ((Long) -> Unit)? = null,
+    onRescanFaces: (suspend (ScreenshotItem) -> Int)? = null,
+    onSaveManualFaceRegion: (suspend (ScreenshotItem, com.example.photo.engine.ai.NormalizedFaceBounds) -> Boolean)? = null,
+    onLoadLowConfidenceFace: (suspend (Long) -> LowConfidenceFaceNudge?)? = null,
+    onDismissLowConfidenceNudge: ((Long) -> Unit)? = null,
+    onSetAutoExpire: ((Long, Boolean) -> Unit)? = null,
+    smartIntentExpiryAction: String = "RECYCLE_BIN",
+    emergencyIceItems: List<ScreenshotItem> = emptyList(),
+    onToggleEmergencyIce: ((Long, Boolean) -> Unit)? = null,
+    onVerifyAuthenticity: (suspend (ScreenshotItem, Boolean) -> com.example.photo.engine.security.AuthenticityVerificationReport)? = null,
+    onCompareAdjacent: ((Long, Long) -> Unit)? = null,
+    onExtractAiPrompt: ((Long, Boolean) -> Unit)? = null,
+    hasSeenPromptStudioIntro: Boolean = false,
+    isTripleTapPromptEnabled: Boolean = false,
+    keepScreenOnWhenViewingPhotos: Boolean = false,
+    autoRotateWhenViewingPhotos: Boolean = true,
+    onWatermarkCleanedSaved: ((Uri, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAppColors.current
@@ -170,15 +295,48 @@ fun ViewerScreen(
     }
 
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var optimisticRemovedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var optimisticIceOverrides by remember { mutableStateOf<Map<Long, Boolean>>(emptyMap()) }
 
-    val pagerItems = remember(items, item.id) {
-        if (items.any { it.id == item.id }) items else listOf(item)
+    val pagerItems = remember(items, item.id, optimisticRemovedIds) {
+        val visible = items.filterNot { it.id in optimisticRemovedIds }
+        when {
+            visible.isNotEmpty() -> visible
+            item.id !in optimisticRemovedIds -> listOf(item)
+            else -> emptyList()
+        }
     }
     val resolvedInitialIndex = remember(pagerItems, item.id, initialIndex) {
         val byId = pagerItems.indexOfFirst { it.id == item.id }
         if (byId >= 0) byId else initialIndex.coerceIn(0, (pagerItems.size - 1).coerceAtLeast(0))
     }
-    val pagerState = rememberPagerState(initialPage = resolvedInitialIndex) { pagerItems.size }
+    val pagerState = rememberPagerState(initialPage = resolvedInitialIndex) { pagerItems.size.coerceAtLeast(1) }
+
+    com.example.photo.engine.performance.ObserveUiScrollInteraction(
+        isInteracting = pagerState.isScrollInProgress,
+        sourceKey = "viewer_horizontal_pager"
+    )
+
+    // Pre-warm settledPage - 1 and settledPage + 1 frames on Dispatchers.IO for 0-jank 120FPS swiping
+    LaunchedEffect(pagerState.settledPage, pagerItems) {
+        val settled = pagerState.settledPage
+        val neighborModels = listOf(settled - 1, settled + 1)
+            .filter { it in pagerItems.indices }
+            .map { idx ->
+                val neighbor = pagerItems[idx]
+                neighbor.vaultFilePath?.let { java.io.File(it) } ?: neighbor.uri
+            }
+        if (neighborModels.isNotEmpty()) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                AppImageLoader.prewarmViewerModels(context, neighborModels)
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        com.example.photo.engine.cloud.ShareTargetRepository.prewarmShareTargets(context)
+    }
 
     LaunchedEffect(item.id) {
         val targetIdx = pagerItems.indexOfFirst { it.id == item.id }
@@ -187,18 +345,256 @@ fun ViewerScreen(
         }
     }
 
-    val currentImage = pagerItems.getOrElse(pagerState.currentPage) { item }
+    val rawCurrentImage = pagerItems.getOrElse(pagerState.currentPage) { item }
+    val currentImage = remember(rawCurrentImage, optimisticIceOverrides) {
+        val iceOverride = optimisticIceOverrides[rawCurrentImage.id]
+        if (iceOverride != null && iceOverride != rawCurrentImage.isEmergencyIce) {
+            rawCurrentImage.copy(isEmergencyIce = iceOverride)
+        } else {
+            rawCurrentImage
+        }
+    }
 
-    // Zoom, Pan & Scroll state
+    // Zoom, Pan, Rotate & Scroll state
     var scale by remember { mutableFloatStateOf(1f) }
+    var isMomentaryZoomActive by remember { mutableStateOf(false) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    var rawRotationDegrees by remember { mutableFloatStateOf(0f) }
+    var rotationDegrees by remember { mutableFloatStateOf(0f) }
+    var lastSnappedCardinal by remember { mutableStateOf<Float?>(null) }
+    var isRotatingGesture by remember { mutableStateOf(false) }
     var isFullScreen by remember { mutableStateOf(false) }
+    var detectedPeople by remember(currentImage.id) { mutableStateOf<List<DetectedPersonInImage>>(emptyList()) }
+    var showFaceHighlights by remember(currentImage.id) { mutableStateOf(false) }
+    var isSlideshowActive by remember { mutableStateOf(false) }
+    var showAboutSheet by remember { mutableStateOf(false) }
+    var exifDetails by remember(currentImage.id) { mutableStateOf<MediaExifDetails?>(null) }
+    var showGlimpseLensSheet by remember { mutableStateOf(false) }
+    var glimpseLensResult by remember(currentImage.id) { mutableStateOf<GlimpseLensResult?>(null) }
+    var isScanningLens by remember(currentImage.id) { mutableStateOf(false) }
+    var isAnalyzingIntelligence by remember(currentImage.id) { mutableStateOf(false) }
+    var showMatchingVibesSheet by remember { mutableStateOf(false) }
+    var showWatermarkDialog by remember { mutableStateOf(false) }
+    var isApplyingWatermark by remember { mutableStateOf(false) }
+    var showSuperDocumentSheet by remember { mutableStateOf(false) }
+    var pendingSuperDocPdfBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingPdfPptExportConfig by remember {
+        mutableStateOf<Pair<com.example.photo.engine.viewer.ViewerExportFormat, String>?>(null)
+    }
+    var showWatermarkRemoverSheet by remember { mutableStateOf(false) }
+    var detectedWatermark by remember(currentImage.id) {
+        mutableStateOf<com.example.photo.engine.editor.WatermarkMaskSpec?>(null)
+    }
+    var sensitiveShieldStatus by remember(currentImage.id) {
+        mutableStateOf<com.example.photo.engine.security.SensitiveDocScanResult?>(null)
+    }
+    var sensitiveBannerDismissed by remember(currentImage.id) { mutableStateOf(false) }
+    var isRedactingSensitiveCopy by remember { mutableStateOf(false) }
+    val safeViewLockFeatureEnabled by MediaRepository.getInstance(context)
+        .userPreferencesRepository
+        .safeViewLockEnabledFlow
+        .collectAsState(initial = false)
+    val ambientLightEffectEnabled by MediaRepository.getInstance(context)
+        .userPreferencesRepository
+        .ambientLightEffectEnabledFlow
+        .collectAsState(initial = true)
+    val neonHeartRippleEnabled by MediaRepository.getInstance(context)
+        .userPreferencesRepository
+        .neonHeartRippleEnabledFlow
+        .collectAsState(initial = true)
+    var heartBurstToken by remember { mutableIntStateOf(0) }
+    var heartBurstOriginInRoot by remember { mutableStateOf<Offset?>(null) }
+    val heartCollectorState = rememberHeartCollectorState()
+    var rootViewerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var favoriteButtonAnchorInRoot by remember { mutableStateOf<Offset?>(null) }
+    var lastObservedFavMediaId by remember { mutableStateOf(currentImage.id) }
+    var lastObservedFavState by remember { mutableStateOf(currentImage.isFavorite) }
+    LaunchedEffect(currentImage.id, currentImage.isFavorite) {
+        if (lastObservedFavMediaId == currentImage.id && !lastObservedFavState && currentImage.isFavorite) {
+            heartBurstToken += 1
+        }
+        lastObservedFavMediaId = currentImage.id
+        lastObservedFavState = currentImage.isFavorite
+    }
+    var isViewerLocked by remember { mutableStateOf(false) }
+    var showEmergencyIceDialog by remember { mutableStateOf(false) }
+    var lockPillRevealToken by remember { mutableStateOf(0) }
+    var showLockedBackPrompt by remember { mutableStateOf(false) }
+    val viewerActivity = remember(context) {
+        context.findFragmentActivity() ?: (context as? Activity)
+    }
+    val promptKeyStore = remember(context) { com.example.photo.engine.ai.AiStudioKeyStore(context) }
+    var tripleTapPulseToken by remember { mutableStateOf(0) }
+    val lockConstraints = SafeViewLockPolicy.resolveLockConstraints(isViewerLocked)
+
+    val unlockViewerSuccess: () -> Unit = {
+        isViewerLocked = false
+        showEmergencyIceDialog = false
+        showLockedBackPrompt = false
+        SafeViewLockController.stopLockTaskSafe(viewerActivity)
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        Toast.makeText(context, "Safe-View unlocked", Toast.LENGTH_SHORT).show()
+    }
+
+    val safeViewKeyguardLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            unlockViewerSuccess()
+        } else {
+            lockPillRevealToken += 1
+        }
+    }
+
+    val requestSafeViewUnlock: () -> Unit = {
+        lockPillRevealToken += 1
+        com.example.photo.engine.security.BiometricUnlockHelper.requestViewerUnlock(
+            context = context,
+            activity = viewerActivity,
+            onLaunchKeyguardCredentialIntent = { intent ->
+                runCatching { safeViewKeyguardLauncher.launch(intent) }
+                    .onFailure { Toast.makeText(context, "Device credential prompt unavailable", Toast.LENGTH_SHORT).show() }
+            },
+            onSuccess = unlockViewerSuccess,
+            onFailure = { msg ->
+                lockPillRevealToken += 1
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    LaunchedEffect(showLockedBackPrompt) {
+        if (showLockedBackPrompt) {
+            delay(1_800L)
+            showLockedBackPrompt = false
+        }
+    }
+
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            SafeViewLockController.stopLockTaskSafe(viewerActivity)
+        }
+    }
+
+    val previousActivityOrientation = remember(viewerActivity) {
+        viewerActivity?.requestedOrientation ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    val isViewingActivePhoto = !currentImage.isVideo
+    val shouldKeepScreenOn = com.example.photo.engine.viewer.ViewerDisplayPolicy.shouldKeepScreenOn(
+        keepScreenOnEnabled = keepScreenOnWhenViewingPhotos,
+        isViewingPhoto = isViewingActivePhoto
+    )
+
+    androidx.compose.runtime.DisposableEffect(viewerActivity, shouldKeepScreenOn) {
+        val ownedWakeLock = com.example.photo.engine.viewer.ViewerDisplayPolicy.applyWakeLock(
+            activity = viewerActivity,
+            shouldKeepOn = shouldKeepScreenOn
+        )
+        onDispose {
+            com.example.photo.engine.viewer.ViewerDisplayPolicy.releaseWakeLockIfOwned(
+                activity = viewerActivity,
+                ownedByViewer = ownedWakeLock
+            )
+        }
+    }
+
+    androidx.compose.runtime.DisposableEffect(viewerActivity, autoRotateWhenViewingPhotos, isViewingActivePhoto) {
+        val targetOrientation = com.example.photo.engine.viewer.ViewerDisplayPolicy.resolveRequestedOrientation(
+            autoRotateEnabled = autoRotateWhenViewingPhotos,
+            isViewingPhoto = isViewingActivePhoto,
+            previousOrientation = previousActivityOrientation
+        )
+        viewerActivity?.requestedOrientation = targetOrientation
+        onDispose {
+            viewerActivity?.requestedOrientation = previousActivityOrientation
+        }
+    }
+    var activeIntrinsicImageSize by remember(currentImage.id) {
+        mutableStateOf(
+            if (currentImage.width > 0 && currentImage.height > 0) {
+                Size(currentImage.width.toFloat(), currentImage.height.toFloat())
+            } else {
+                Size.Zero
+            }
+        )
+    }
     val scrollState = rememberScrollState()
 
     LaunchedEffect(currentImage.id) {
         scale = 1f
         offset = Offset.Zero
+        rawRotationDegrees = 0f
+        rotationDegrees = 0f
+        lastSnappedCardinal = null
+        isRotatingGesture = false
         scrollState.scrollTo(0)
+        detectedPeople = onLoadPeopleInImage?.invoke(currentImage.id).orEmpty()
+        exifDetails = ViewerUtilities.readExifDetails(context, currentImage)
+        detectedWatermark = if (!currentImage.isVideo && !currentImage.isRecycled) {
+            com.example.photo.engine.editor.AiWatermarkDetector.detectForMedia(
+                context = context,
+                imageId = currentImage.id,
+                uri = currentImage.uri,
+                filePath = currentImage.filePath,
+                naturalWidth = currentImage.width,
+                naturalHeight = currentImage.height
+            )
+        } else {
+            null
+        }
+        sensitiveShieldStatus = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val repo = MediaRepository.getInstance(context)
+            val persisted = repo.ocrDao.getSensitiveStatus(currentImage.id)
+            if (persisted != null && persisted.isSensitiveDoc) {
+                persisted
+            } else if (!currentImage.ocrText.isNullOrBlank()) {
+                val liveScan = com.example.photo.engine.security.SensitiveDocShieldScanner.scanText(currentImage.ocrText.orEmpty())
+                if (liveScan.isSensitiveDoc) {
+                    repo.ocrDao.saveSensitiveStatus(currentImage.id, liveScan)
+                    liveScan
+                } else null
+            } else {
+                null
+            }
+        }
+
+        val needsAnalysis = onEnsureImageAnalyzed != null && !currentImage.isVideo && (
+            currentImage.analysisTimestamp == null ||
+                currentImage.aiTitle == null ||
+                (!currentImage.isScreenshot && currentImage.contentType in setOf("Mobile Screenshot", "Desktop/Web Capture"))
+            )
+        if (needsAnalysis) {
+            isAnalyzingIntelligence = true
+            try {
+                onEnsureImageAnalyzed?.invoke(currentImage)
+                detectedPeople = onLoadPeopleInImage?.invoke(currentImage.id).orEmpty()
+            } finally {
+                isAnalyzingIntelligence = false
+            }
+        }
+    }
+
+    LaunchedEffect(isSlideshowActive, pagerState.currentPage, pagerItems.size) {
+        if (isSlideshowActive && pagerItems.size > 1) {
+            delay(3500L)
+            val nextPage = (pagerState.currentPage + 1) % pagerItems.size
+            pagerState.animateScrollToPage(nextPage)
+        }
+    }
+
+    LaunchedEffect(showAboutSheet, currentImage.id) {
+        if (showAboutSheet && exifDetails == null) {
+            exifDetails = ViewerUtilities.readExifDetails(context, currentImage)
+        }
+    }
+
+    LaunchedEffect(showGlimpseLensSheet, currentImage.id) {
+        if (showGlimpseLensSheet && glimpseLensResult == null) {
+            isScanningLens = true
+            glimpseLensResult = ViewerUtilities.runGlimpseLens(context, currentImage)
+            isScanningLens = false
+            if (detectedPeople.isNotEmpty()) showFaceHighlights = true
+        }
     }
 
     // Collapsible metadata panel states: always collapsed by default and reset per image ID
@@ -209,26 +605,202 @@ fun ViewerScreen(
 
     // Dialog States
     var showMenu by remember { mutableStateOf(false) }
+    var showBottomMoreMenu by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showPermanentDeleteConfirm by remember { mutableStateOf(false) }
     var showCategoryDialog by remember { mutableStateOf(false) }
     var showCollectionDialog by remember { mutableStateOf(false) }
+    var initialCollectionMoveMode by remember { mutableStateOf(false) }
     var showTagsDialog by remember { mutableStateOf(false) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
+    var showPdfPptDialog by remember { mutableStateOf(false) }
+    var isExportingDoc by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var isRescanningFaces by remember(currentImage.id) { mutableStateOf(false) }
+    var isManualFaceTagMode by remember(currentImage.id) { mutableStateOf(false) }
+    var manualFaceBounds by remember(currentImage.id) {
+        mutableStateOf<com.example.photo.engine.ai.NormalizedFaceBounds?>(null)
+    }
+    var pendingRenameBaseName by remember { mutableStateOf<String?>(null) }
+    var showAllFilesRenamePrompt by remember { mutableStateOf(false) }
+    var pendingRenameAfterPrompt by remember { mutableStateOf<String?>(null) }
+    val appPrefs = remember(context) { com.example.photo.data.AppPreferences(context) }
+    var isSuperDocProcessing by remember { mutableStateOf(false) }
+    var namingPersonTarget by remember { mutableStateOf<DetectedPersonInImage?>(null) }
 
-    val hasOpenOverlay = scale > 1.01f || isFullScreen || showMenu || showDeleteConfirm ||
-        showCategoryDialog || showCollectionDialog || showTagsDialog || showFeedbackDialog
+    // Batch 1 Pro Suite states (Subject Cutout, Burst Stack Best-Shot, Document Scanner)
+    var showSubjectCutoutOverlay by remember { mutableStateOf(false) }
+    var isCutoutExtracting by remember { mutableStateOf(false) }
+    var cutoutResult by remember { mutableStateOf<SubjectCutoutResult?>(null) }
+    var showDocumentScannerModal by remember { mutableStateOf(false) }
+    var activeBurstSheetStack by remember { mutableStateOf<BurstStack?>(null) }
+    var shareBundleGroup by remember { mutableStateOf<Pair<String, List<ScreenshotItem>>?>(null) }
+    var showUnblurRestoreModal by remember { mutableStateOf(false) }
+    var showExifEditorSheet by remember { mutableStateOf(false) }
+    var isLoupeActive by remember(currentImage.id) { mutableStateOf(false) }
 
-    BackHandler(enabled = hasOpenOverlay) {
+    val activateSafeViewLock: () -> Unit = {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        showMenu = false
+        showBottomMoreMenu = false
+        isLoupeActive = false
+        isSlideshowActive = false
+        isViewerLocked = true
+        lockPillRevealToken += 1
+    }
+    var loupeBitmap by remember(currentImage.id) { mutableStateOf<Bitmap?>(null) }
+    var cachedDragPreviewBitmap by remember(currentImage.id) { mutableStateOf<Bitmap?>(null) }
+    var exifRefreshToken by remember(currentImage.id) { mutableStateOf(0) }
+
+    LaunchedEffect(currentImage.id, currentImage.isHidden, currentImage.isRecycled) {
+        if (!currentImage.isHidden && !currentImage.isRecycled) {
+            cachedDragPreviewBitmap = ThumbnailCache.loadThumbnail(
+                context = context,
+                uri = currentImage.uri,
+                targetSize = 300,
+                vaultFilePath = currentImage.vaultFilePath
+            )
+        } else {
+            cachedDragPreviewBitmap = null
+        }
+    }
+
+    LaunchedEffect(exifRefreshToken, currentImage.id) {
+        if (exifRefreshToken > 0) {
+            exifDetails = ViewerUtilities.readExifDetails(context, currentImage)
+        }
+    }
+
+    LaunchedEffect(isLoupeActive, currentImage.id) {
+        if (isLoupeActive && loupeBitmap == null) {
+            loupeBitmap = DocumentScannerProcessor.loadSourceBitmap(context, currentImage, maxDim = 1600)
+        }
+    }
+
+    val isDocumentCandidate = remember(currentImage.id, currentImage.categoryId, currentImage.contentType, currentImage.ocrText) {
+        !currentImage.isRecycled && DocumentScannerProcessor.isDocumentCandidate(currentImage)
+    }
+    val isUnblurCandidate = remember(currentImage.id, currentImage.width, currentImage.height, currentImage.ocrQuality) {
+        !currentImage.isRecycled && PhotoUnblurUpscaler.isLowResolutionOrLikelyBlurry(currentImage)
+    }
+    val activeBurstStack = remember(currentImage.id, pagerItems) {
+        if (currentImage.isRecycled) null else BurstStackManager.findBurstStackForMedia(currentImage.id, pagerItems)
+    }
+
+    val renamePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingRenameBaseName
+        pendingRenameBaseName = null
+        if (result.resultCode == Activity.RESULT_OK && pending != null && onRenameMedia != null) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    onRenameMedia(currentImage.id, pending, true)
+                }
+                when (res) {
+                    is MediaRepository.MediaRenameResult.Success -> {
+                        Toast.makeText(context, "Renamed to ${res.newFilename}", Toast.LENGTH_SHORT).show()
+                        snackbarHostState.showSnackbar("Renamed to ${res.newFilename}", duration = SnackbarDuration.Short)
+                    }
+                    is MediaRepository.MediaRenameResult.Failed -> {
+                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    val performRenameAsync: (String) -> Unit = { requestedBase ->
+        val renFn = onRenameMedia
+        if (renFn == null) {
+            Toast.makeText(context, "Rename unavailable", Toast.LENGTH_SHORT).show()
+        } else {
+            scope.launch {
+                when (val res = withContext(Dispatchers.IO) { renFn(currentImage.id, requestedBase, false) }) {
+                    is MediaRepository.MediaRenameResult.Success -> {
+                        Toast.makeText(context, "Renamed to ${res.newFilename}", Toast.LENGTH_SHORT).show()
+                        snackbarHostState.showSnackbar("Renamed to ${res.newFilename}", duration = SnackbarDuration.Short)
+                    }
+                    is MediaRepository.MediaRenameResult.RequiresWritePermission -> {
+                        pendingRenameBaseName = requestedBase
+                        renamePermissionLauncher.launch(IntentSenderRequest.Builder(res.intentSender).build())
+                    }
+                    is MediaRepository.MediaRenameResult.Failed -> {
+                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    val allFilesAccessRenameLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        val pending = pendingRenameAfterPrompt
+        pendingRenameAfterPrompt = null
+        if (pending != null) {
+            performRenameAsync(pending)
+        }
+    }
+
+    val isTransformed = scale > 1.01f || RotationGestureMath.isRotated(rotationDegrees)
+    val hasOpenOverlay = isTransformed || isFullScreen || isSlideshowActive || showMenu || showBottomMoreMenu ||
+        showDeleteConfirm || showPermanentDeleteConfirm || showCategoryDialog || showCollectionDialog ||
+        showTagsDialog || showFeedbackDialog || showAboutSheet || showGlimpseLensSheet ||
+        showPdfPptDialog || pendingPdfPptExportConfig != null || showSuperDocumentSheet ||
+        pendingSuperDocPdfBitmap != null || showRenameDialog || namingPersonTarget != null ||
+        showSubjectCutoutOverlay || showDocumentScannerModal || activeBurstSheetStack != null ||
+        showUnblurRestoreModal || showExifEditorSheet || isLoupeActive
+
+    BackHandler(enabled = isViewerLocked || hasOpenOverlay) {
+        if (isViewerLocked) {
+            lockPillRevealToken += 1
+            showLockedBackPrompt = true
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            return@BackHandler
+        }
         when {
+            isLoupeActive -> isLoupeActive = false
+            showUnblurRestoreModal -> showUnblurRestoreModal = false
+            showExifEditorSheet -> showExifEditorSheet = false
+            showSubjectCutoutOverlay -> {
+                showSubjectCutoutOverlay = false
+                cutoutResult = null
+                isCutoutExtracting = false
+            }
+            showDocumentScannerModal -> showDocumentScannerModal = false
+            pendingSuperDocPdfBitmap != null -> {
+                pendingSuperDocPdfBitmap?.takeIf { !it.isRecycled }?.recycle()
+                pendingSuperDocPdfBitmap = null
+            }
+            showSuperDocumentSheet -> showSuperDocumentSheet = false
+            pendingPdfPptExportConfig != null -> pendingPdfPptExportConfig = null
+            activeBurstSheetStack != null -> activeBurstSheetStack = null
+            namingPersonTarget != null -> namingPersonTarget = null
+            showPdfPptDialog -> if (!isExportingDoc) showPdfPptDialog = false
+            showRenameDialog -> showRenameDialog = false
+            showGlimpseLensSheet -> showGlimpseLensSheet = false
+            showAboutSheet -> showAboutSheet = false
+            showPermanentDeleteConfirm -> showPermanentDeleteConfirm = false
             showDeleteConfirm -> showDeleteConfirm = false
             showCategoryDialog -> showCategoryDialog = false
             showCollectionDialog -> showCollectionDialog = false
             showTagsDialog -> showTagsDialog = false
             showFeedbackDialog -> showFeedbackDialog = false
             showMenu -> showMenu = false
-            scale > 1.01f -> {
+            showBottomMoreMenu -> showBottomMoreMenu = false
+            isSlideshowActive -> {
+                isSlideshowActive = false
+                isFullScreen = false
+            }
+            isTransformed -> {
                 scale = 1f
                 offset = Offset.Zero
+                rawRotationDegrees = 0f
+                rotationDegrees = 0f
+                lastSnappedCardinal = null
+                isRotatingGesture = false
             }
             isFullScreen -> isFullScreen = false
         }
@@ -239,17 +811,58 @@ fun ViewerScreen(
         sdf.format(Date(currentImage.dateAdded))
     }
 
-    Box(
+    val activeModelForDismiss = remember(currentImage.id, currentImage.vaultFilePath, currentImage.uri) {
+        currentImage.vaultFilePath?.let { File(it) } ?: currentImage.uri
+    }
+
+    SwipeToDismissMediaContainer(
+        backdropColor = colors.background,
+        isGestureAllowed = {
+            lockConstraints.allowDismissGesture &&
+                scale <= 1.02f &&
+                !RotationGestureMath.isRotated(rotationDegrees) &&
+                scrollState.value == 0 &&
+                !isSlideshowActive &&
+                !showMenu &&
+                !showBottomMoreMenu &&
+                !showDeleteConfirm &&
+                !showPermanentDeleteConfirm &&
+                !showCategoryDialog &&
+                !showCollectionDialog &&
+                !showTagsDialog &&
+                !showFeedbackDialog &&
+                !showAboutSheet &&
+                !showGlimpseLensSheet &&
+                !showPdfPptDialog &&
+                !showRenameDialog &&
+                !showSubjectCutoutOverlay &&
+                !showDocumentScannerModal &&
+                !showUnblurRestoreModal &&
+                !showExifEditorSheet &&
+                !isLoupeActive &&
+                activeBurstSheetStack == null &&
+                namingPersonTarget == null
+        },
+        getActiveMediaKey = { ThumbnailBoundsRegistry.localMediaKey(currentImage.id) },
+        getActiveMediaModel = { activeModelForDismiss },
+        getActiveMediaDescription = { currentImage.filename },
+        getActiveIntrinsicSize = { activeIntrinsicImageSize },
+        onDismissComplete = onBackClick,
         modifier = modifier
+    ) { dismissController, dismissGestureModifier, viewportTrackerModifier ->
+    Box(
+        modifier = Modifier
             .fillMaxSize()
-            .background(colors.background)
+            .onGloballyPositioned { rootViewerCoordinates = it }
+            .then(dismissGestureModifier)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Top App Bar with subtle scrim gradient for crisp contrast
-            if (!isFullScreen) {
+            if (!isFullScreen && lockConstraints.showStandardChrome) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .graphicsLayer { alpha = dismissController.chromeAlpha }
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
@@ -277,6 +890,9 @@ fun ViewerScreen(
                             )
                         }
 
+                        val counterPrefix = if (pagerItems.size > 1) {
+                            "${java.text.NumberFormat.getIntegerInstance().format(pagerState.currentPage + 1)}/${java.text.NumberFormat.getIntegerInstance().format(pagerItems.size)} · "
+                        } else ""
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -289,28 +905,54 @@ fun ViewerScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.textPrimary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = !isViewerLocked && !currentImage.isRecycled) {
+                                        showRenameDialog = true
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
                             )
-                            Text(
-                                text = formattedDate,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = colors.textSecondary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier
+                                    .heightIn(min = 28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .combinedClickable(
+                                        enabled = !isViewerLocked && !currentImage.isRecycled,
+                                        onClick = {
+                                            if (onJumpToDateInTimeline != null) {
+                                                onJumpToDateInTimeline(currentImage)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            showExifEditorSheet = true
+                                        }
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "$counterPrefix$formattedDate${if (onJumpToDateInTimeline != null) " ›" else ""}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (onFindSimilar != null) {
-                                AppTooltipIconButton(
-                                    onClick = { onFindSimilar(currentImage.id) },
-                                    tooltipText = "Find Similar Images"
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.IntelligenceClassification,
-                                        contentDescription = "Find Similar Images",
-                                        tint = colors.textPrimary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                            AppTooltipIconButton(
+                                onClick = { isLoupeActive = !isLoupeActive },
+                                tooltipText = if (isLoupeActive) "Exit 2.5x Magnifier" else "2.5x Magnifier Loupe"
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ZoomIn,
+                                    contentDescription = "2.5x Magnifier Loupe",
+                                    tint = if (isLoupeActive) Color(0xFF38BDF8) else colors.textPrimary,
+                                    modifier = Modifier.size(21.dp)
+                                )
                             }
                             AppTooltipIconButton(
                                 onClick = { isFullScreen = true },
@@ -323,180 +965,51 @@ fun ViewerScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                            AppTooltipIconButton(
-                                onClick = { showCollectionDialog = true },
-                                tooltipText = "Saved Items"
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.SavedItems,
-                                    contentDescription = "Saved Items",
-                                    tint = colors.textPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            AppTooltipIconButton(
-                                onClick = { showMenu = true },
-                                tooltipText = "More Options"
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.MoreVert,
-                                    contentDescription = "More Options",
-                                    tint = colors.textPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-
-                            val menuContainerColor = if (!colors.isDark) Color(0xFFFFFFFF) else if (colors.isAmoled) Color(0xFF141416) else Color(0xFF1C1F24)
-
-                            DropdownMenu(
-                                expanded = showMenu,
-                                onDismissRequest = { showMenu = false },
-                                containerColor = menuContainerColor,
-                                shape = RoundedCornerShape(AppRadii.cardLarge),
-                                border = BorderStroke(1.dp, colors.border),
-                                modifier = Modifier.background(menuContainerColor, RoundedCornerShape(AppRadii.cardLarge))
-                            ) {
-                                if (onFindSimilar != null) {
-                                    DropdownMenuItem(
-                                        text = { Text("Find Similar Images", color = colors.textPrimary) },
-                                        leadingIcon = {
-                                            Icon(
-                                                AppIcons.IntelligenceClassification,
-                                                contentDescription = null,
-                                                tint = colors.textPrimary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        },
-                                        colors = MenuDefaults.itemColors(
-                                            textColor = colors.textPrimary,
-                                            leadingIconColor = colors.textPrimary
-                                        ),
-                                        onClick = {
-                                            showMenu = false
-                                            onFindSimilar(currentImage.id)
-                                        }
-                                    )
-                                    HorizontalDivider(color = colors.borderSubtle)
-                                }
-                                DropdownMenuItem(
-                                    text = { Text("Share", color = colors.textPrimary) },
-                                    leadingIcon = { Icon(AppIcons.Share, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(20.dp)) },
-                                    colors = MenuDefaults.itemColors(
-                                        textColor = colors.textPrimary,
-                                        leadingIconColor = colors.textPrimary
-                                    ),
-                                    onClick = {
-                                        showMenu = false
-                                        ShareHelper.shareImages(context, listOf(currentImage))
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Assign Category", color = colors.textPrimary) },
-                                    leadingIcon = { Icon(AppIcons.Categories, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(20.dp)) },
-                                    colors = MenuDefaults.itemColors(
-                                        textColor = colors.textPrimary,
-                                        leadingIconColor = colors.textPrimary
-                                    ),
-                                    onClick = {
-                                        showMenu = false
-                                        showCategoryDialog = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Add to Collection", color = colors.textPrimary) },
-                                    leadingIcon = { Icon(AppIcons.Collections, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(20.dp)) },
-                                    colors = MenuDefaults.itemColors(
-                                        textColor = colors.textPrimary,
-                                        leadingIconColor = colors.textPrimary
-                                    ),
-                                    onClick = {
-                                        showMenu = false
-                                        showCollectionDialog = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Provide Feedback", color = colors.textPrimary) },
-                                    leadingIcon = { Icon(AppIcons.AboutDiagnostics, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(20.dp)) },
-                                    colors = MenuDefaults.itemColors(
-                                        textColor = colors.textPrimary,
-                                        leadingIconColor = colors.textPrimary
-                                    ),
-                                    onClick = {
-                                        showMenu = false
-                                        showFeedbackDialog = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (currentImage.isHidden) "Unhide Photo" else "Hide Photo", color = colors.textPrimary) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (currentImage.isHidden) AppIcons.Visibility else AppIcons.VisibilityOff,
-                                            contentDescription = if (currentImage.isHidden) "Unhide Photo" else "Hide Photo",
-                                            tint = colors.textPrimary,
-                                            modifier = Modifier.size(20.dp)
+                            val launchClipPin: () -> Unit = {
+                                if (!isViewerLocked && !currentImage.isRecycled) {
+                                    if (com.example.photo.engine.service.FloatingClipPinService.canDrawOverlay(context)) {
+                                        com.example.photo.engine.service.FloatingClipPinService.pinImage(
+                                            context = context,
+                                            imageUri = ViewerUtilities.resolveShareableUri(context, currentImage),
+                                            title = currentImage.filename
                                         )
-                                    },
-                                    colors = MenuDefaults.itemColors(
-                                        textColor = colors.textPrimary,
-                                        leadingIconColor = colors.textPrimary
-                                    ),
-                                    onClick = {
-                                        showMenu = false
-                                        if (currentImage.isHidden) {
-                                            onToggleHide?.invoke(currentImage.id, false)
-                                            scope.launch {
-                                                val result = snackbarHostState.showSnackbar(
-                                                    message = "Photo restored from Hidden Photos",
-                                                    actionLabel = "Undo",
-                                                    duration = SnackbarDuration.Short
-                                                )
-                                                if (result == SnackbarResult.ActionPerformed) {
-                                                    onToggleHide?.invoke(currentImage.id, true)
-                                                }
-                                            }
-                                        } else {
-                                            val currentIndex = pagerItems.indexOfFirst { it.id == currentImage.id }
-                                            val nextItem = if (currentIndex != -1 && currentIndex + 1 < pagerItems.size) {
-                                                pagerItems[currentIndex + 1]
-                                            } else if (currentIndex > 0) {
-                                                pagerItems[currentIndex - 1]
-                                            } else {
-                                                null
-                                            }
-
-                                            onToggleHide?.invoke(currentImage.id, true)
-
-                                            if (nextItem != null && onNavigateToItem != null) {
-                                                onNavigateToItem(nextItem.id)
-                                                scope.launch {
-                                                    val result = snackbarHostState.showSnackbar(
-                                                        message = "Photo moved to Hidden Photos",
-                                                        actionLabel = "Undo",
-                                                        duration = SnackbarDuration.Short
-                                                    )
-                                                    if (result == SnackbarResult.ActionPerformed) {
-                                                        onToggleHide?.invoke(currentImage.id, false)
-                                                        onNavigateToItem(currentImage.id)
-                                                    }
-                                                }
-                                            } else {
-                                                onBackClick()
-                                            }
+                                        Toast.makeText(context, "Pinned floating Clip-Pin bubble", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            "Allow 'Display over other apps' to pin floating bubbles",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        runCatching {
+                                            context.startActivity(
+                                                com.example.photo.engine.service.FloatingClipPinService.createOverlayPermissionIntent(context)
+                                            )
                                         }
                                     }
-                                )
-                                HorizontalDivider(color = colors.borderSubtle)
-                                DropdownMenuItem(
-                                    text = { Text("Move to Recycle Bin", color = Color(0xFFEF4444)) },
-                                    leadingIcon = { Icon(AppIcons.Trash, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(20.dp)) },
-                                    colors = MenuDefaults.itemColors(
-                                        textColor = Color(0xFFEF4444),
-                                        leadingIconColor = Color(0xFFEF4444)
-                                    ),
-                                    onClick = {
-                                        showMenu = false
-                                        showDeleteConfirm = true
-                                    }
+                                }
+                            }
+                            if (!currentImage.isRecycled) {
+                                AppTooltipIconButton(
+                                    onClick = launchClipPin,
+                                    tooltipText = "Pin Floating Bubble"
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PushPin,
+                                        contentDescription = "Pin Floating Bubble",
+                                        tint = colors.textPrimary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            AppTooltipIconButton(
+                                onClick = { showAboutSheet = true },
+                                tooltipText = "Info & Details"
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Info,
+                                    contentDescription = "Info & Details",
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -515,7 +1028,7 @@ fun ViewerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(scrollState)
+                        .verticalScroll(scrollState, enabled = lockConstraints.allowDetailsScroll && !dismissController.isInteractingOrDismissing && !isLoupeActive)
                 ) {
                     // Full-Screen Hero Viewport (Image Canvas + Docked Bottom Action Bar)
                     Column(
@@ -528,61 +1041,286 @@ fun ViewerScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .background(Color.Black),
+                                .then(viewportTrackerModifier),
                             contentAlignment = Alignment.Center
                         ) {
+                            LaunchedEffect(pagerState.currentPage, pagerItems.size) {
+                                if (pagerItems.isEmpty()) return@LaunchedEffect
+                                val loader = AppImageLoader.get(context)
+                                val cur = pagerState.currentPage
+                                for (delta in listOf(1, 2, 3, -1, -2)) {
+                                    val neighbor = pagerItems.getOrNull(cur + delta) ?: continue
+                                    val dataModel: Any = neighbor.vaultFilePath?.let { File(it) } ?: neighbor.uri
+                                    val prewarmReq = ImageRequest.Builder(context)
+                                        .data(dataModel)
+                                        .memoryCacheKey("viewer_${neighbor.id}_${neighbor.dateModified}_${neighbor.sizeBytes}")
+                                        .size(
+                                            AppImageLoader.VIEWER_PREWARM_WIDTH,
+                                            AppImageLoader.VIEWER_PREWARM_HEIGHT
+                                        )
+                                        .allowHardware(true)
+                                        .crossfade(false)
+                                        .build()
+                                    loader.enqueue(prewarmReq)
+                                }
+                            }
                             HorizontalPager(
                                 state = pagerState,
-                                userScrollEnabled = scale <= 1.01f,
-                                key = { page -> pagerItems[page].id },
-                                modifier = Modifier.fillMaxSize()
+                                beyondViewportPageCount = 2,
+                                userScrollEnabled = lockConstraints.allowGallerySwipe && !isTransformed && !dismissController.isInteractingOrDismissing && !isLoupeActive,
+                                key = { page -> pagerItems.getOrNull(page)?.id ?: (-1L - page.toLong()) },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha = if (dismissController.isInteractingOrDismissing) 0f else 1f
+                                    }
                             ) { page ->
-                                val pageItem = pagerItems[page]
+                                val pageItem = pagerItems.getOrNull(page) ?: return@HorizontalPager
                                 val pageModel = remember(pageItem.id, pageItem.vaultFilePath, pageItem.uri) {
                                     pageItem.vaultFilePath?.let { File(it) } ?: pageItem.uri
                                 }
-                                val pageRequest = remember(pageModel) {
+                                val pageRequest = remember(pageModel, pageItem.dateModified, pageItem.sizeBytes) {
                                     ImageRequest.Builder(context)
                                         .data(pageModel)
-                                        .crossfade(150)
+                                        .memoryCacheKey("viewer_${pageItem.id}_${pageItem.dateModified}_${pageItem.sizeBytes}")
+                                        .size(
+                                            AppImageLoader.VIEWER_PREWARM_WIDTH,
+                                            AppImageLoader.VIEWER_PREWARM_HEIGHT
+                                        )
+                                        .allowHardware(true)
+                                        .crossfade(false)
                                         .build()
                                 }
+                                val isSettledPage = page == pagerState.settledPage && !pagerState.isScrollInProgress
                                 val isCurrentPage = page == pagerState.currentPage
-                                val pageScale = if (isCurrentPage) scale else 1f
-                                val pageOffset = if (isCurrentPage) offset else Offset.Zero
+                                val pageScale = if (isSettledPage) scale else 1f
+                                val pageOffset = if (isSettledPage) offset else Offset.Zero
+                                val pageRotation = if (isSettledPage) rotationDegrees else 0f
 
-                                Box(
+                                val viewerCanvasView = LocalView.current
+                                val hasConfiguredAiKey = remember(context, pageItem.id, isSettledPage) {
+                                    promptKeyStore.hasApiKey()
+                                }
+                                val isTripleTapActiveForPage =
+                                    com.example.photo.engine.ai.TripleTapPromptDispatcher.isTripleTapAllowed(
+                                        hasSeenPromptStudioIntro = hasSeenPromptStudioIntro,
+                                        isTripleTapSettingEnabled = isTripleTapPromptEnabled,
+                                        hasConfiguredApiKey = hasConfiguredAiKey,
+                                        isSafeViewLocked = isViewerLocked,
+                                        isVideo = pageItem.isVideo,
+                                        isRecycled = pageItem.isRecycled
+                                    )
+                                var pageCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                                BoxWithConstraints(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .pointerInput(pageItem.id) {
-                                            detectTapGestures(
-                                                onDoubleTap = {
-                                                    if (scale > 1.01f) {
-                                                        scale = 1f
-                                                        offset = Offset.Zero
+                                        .onGloballyPositioned { pageCoordinates = it }
+                                        .viewerMultiTapGesture(
+                                            key1 = pageItem.id,
+                                            key2 = isSettledPage,
+                                            isTripleTapEnabled = isTripleTapActiveForPage,
+                                            onSingleTap = {
+                                                if (!isSettledPage) return@viewerMultiTapGesture
+                                                if (isViewerLocked) {
+                                                    lockPillRevealToken += 1
+                                                } else if (isSlideshowActive) {
+                                                    isSlideshowActive = false
+                                                } else {
+                                                    isFullScreen = !isFullScreen
+                                                }
+                                            },
+                                            onDoubleTap = { tapOffset ->
+                                                if (!isSettledPage || isViewerLocked) return@viewerMultiTapGesture
+                                                if (scale > 1.01f || RotationGestureMath.isRotated(rotationDegrees)) {
+                                                    scale = 1f
+                                                    offset = Offset.Zero
+                                                    rawRotationDegrees = 0f
+                                                    rotationDegrees = 0f
+                                                    lastSnappedCardinal = null
+                                                } else if (!pageItem.isFavorite && !pageItem.isRecycled) {
+                                                    val root = rootViewerCoordinates
+                                                    val pageCoords = pageCoordinates
+                                                    heartBurstOriginInRoot = if (root != null && pageCoords != null && root.isAttached && pageCoords.isAttached) {
+                                                        root.localPositionOf(pageCoords, tapOffset)
                                                     } else {
-                                                        scale = 2.5f
+                                                        null
+                                                    }
+                                                    onToggleFavorite(pageItem.id)
+                                                } else {
+                                                    scale = TripleTapGestureDefaults.DOUBLE_TAP_ZOOM_SCALE
+                                                }
+                                            },
+                                            onTripleTap = {
+                                                if (!isSettledPage) return@viewerMultiTapGesture
+                                                com.example.photo.engine.ai.TripleTapPromptDispatcher.evaluateAndDispatch(
+                                                    hasSeenPromptStudioIntro = hasSeenPromptStudioIntro,
+                                                    isTripleTapSettingEnabled = isTripleTapPromptEnabled,
+                                                    keyStore = promptKeyStore,
+                                                    isSafeViewLocked = isViewerLocked,
+                                                    isVideo = pageItem.isVideo,
+                                                    isRecycled = pageItem.isRecycled
+                                                ) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    tripleTapPulseToken += 1
+                                                    scope.launch {
+                                                        kotlinx.coroutines.delay(140L)
+                                                        onExtractAiPrompt?.invoke(pageItem.id, true)
                                                     }
                                                 }
+                                            },
+                                            onMomentaryZoomStart = {
+                                                if (isSettledPage && !isViewerLocked && !showSubjectCutoutOverlay) {
+                                                    isMomentaryZoomActive = true
+                                                    scale = 2.2f
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                            },
+                                            onMomentaryZoomDrag = { dragDeltaY ->
+                                                if (isMomentaryZoomActive) {
+                                                    scale = (scale - dragDeltaY * 0.008f).coerceIn(1f, 4.5f)
+                                                }
+                                            },
+                                            onMomentaryZoomEnd = {
+                                                if (isMomentaryZoomActive) {
+                                                    isMomentaryZoomActive = false
+                                                    scale = 1f
+                                                    offset = Offset.Zero
+                                                }
+                                            }
+                                        )
+                                        .pointerInput(pageItem.id, isSettledPage, isViewerLocked, isTransformed, isSlideshowActive, isMomentaryZoomActive) {
+                                            if (!isSettledPage || isViewerLocked || isTransformed || isSlideshowActive || isMomentaryZoomActive) {
+                                                return@pointerInput
+                                            }
+                                            if (pageItem.isHidden || pageItem.isRecycled) return@pointerInput
+                                            val densityObj = androidx.compose.ui.unit.Density(density, fontScale)
+                                            val maxStationaryMovePx = kotlin.math.min(
+                                                viewConfiguration.touchSlop,
+                                                with(densityObj) { 8.dp.toPx() }
                                             )
+                                            val stationaryHoldMs = 420L
+
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                                val downPos = down.position
+                                                var cancelledBeforeLongPress = false
+
+                                                val deadlineMs = System.currentTimeMillis() + stationaryHoldMs
+                                                while (true) {
+                                                    if (isMomentaryZoomActive) {
+                                                        cancelledBeforeLongPress = true
+                                                        break
+                                                    }
+                                                    val remaining = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(1L)
+                                                    val event = withTimeoutOrNull(remaining) {
+                                                        awaitPointerEvent(PointerEventPass.Initial)
+                                                    } ?: break
+
+                                                    val activeCount = event.changes.count { it.pressed }
+                                                    val ch = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                                    if (ch == null || !ch.pressed || activeCount >= 2) {
+                                                        cancelledBeforeLongPress = true
+                                                        break
+                                                    }
+                                                    val moveDist = kotlin.math.hypot(
+                                                        (ch.position.x - downPos.x).toDouble(),
+                                                        (ch.position.y - downPos.y).toDouble()
+                                                    ).toFloat()
+                                                    if (moveDist > maxStationaryMovePx) {
+                                                        cancelledBeforeLongPress = true
+                                                        break
+                                                    }
+                                                }
+                                                if (cancelledBeforeLongPress || isMomentaryZoomActive) return@awaitEachGesture
+
+                                                // Stationary single-finger hold (`420ms`, `< 8.dp`) -> Subject Lift / Sticker Cutout (`103444.jpg`)
+                                                if (pageItem.isVideo) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    MediaDragAndDropHelper.launchSystemDrag(
+                                                        view = viewerCanvasView,
+                                                        context = context,
+                                                        items = listOf(pageItem),
+                                                        previewBitmap = cachedDragPreviewBitmap,
+                                                        isViewerLocked = isViewerLocked
+                                                    )
+                                                    return@awaitEachGesture
+                                                }
+
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                showSubjectCutoutOverlay = true
+                                                isCutoutExtracting = true
+                                                cutoutResult = null
+                                                val nx = (downPos.x / size.width.coerceAtLeast(1)).coerceIn(0.1f, 0.9f)
+                                                val ny = (downPos.y / size.height.coerceAtLeast(1)).coerceIn(0.1f, 0.9f)
+                                                scope.launch {
+                                                    val extracted = SubjectCutoutEngine.extractSubjectCutout(
+                                                        context = context,
+                                                        imageUri = pageItem.uri,
+                                                        filePath = pageItem.filePath,
+                                                        imageId = pageItem.id,
+                                                        tapNormX = nx,
+                                                        tapNormY = ny
+                                                    )
+                                                    isCutoutExtracting = false
+                                                    if (extracted != null) {
+                                                        cutoutResult = extracted
+                                                    } else {
+                                                        showSubjectCutoutOverlay = false
+                                                        Toast.makeText(
+                                                            context,
+                                                            "No distinct foreground subject found",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
                                         }
-                                        .pointerInput(pageItem.id) {
+                                        .pointerInput(pageItem.id, isSettledPage) {
+                                            if (!isSettledPage) return@pointerInput
                                             awaitEachGesture {
                                                 awaitFirstDown(requireUnconsumed = false)
                                                 do {
                                                     val event = awaitPointerEvent()
                                                     val pointerCount = event.changes.count { it.pressed }
-                                                    if (pointerCount >= 2 || scale > 1.01f) {
+                                                    val transformedNow = scale > 1.01f || RotationGestureMath.isRotated(rotationDegrees)
+                                                    if (pointerCount >= 2 || transformedNow) {
                                                         val zoomChange = event.calculateZoom()
                                                         val panChange = event.calculatePan()
-                                                        if (zoomChange != 1f || panChange != Offset.Zero) {
+                                                        val rotChange = if (pointerCount >= 2) event.calculateRotation() else 0f
+                                                        if (pointerCount >= 2 && kotlin.math.abs(rotChange) > 0.05f) {
+                                                            isRotatingGesture = true
+                                                        }
+                                                        if (zoomChange != 1f || panChange != Offset.Zero || rotChange != 0f) {
                                                             val newScale = (scale * zoomChange).coerceIn(1f, 5f)
                                                             scale = newScale
-                                                            offset = if (newScale > 1.01f) {
+
+                                                            if (pointerCount >= 2 && rotChange != 0f) {
+                                                                rawRotationDegrees = RotationGestureMath.normalizeDegrees360(
+                                                                    rawRotationDegrees + rotChange
+                                                                )
+                                                                val snap = RotationGestureMath.snapCardinalAngle(
+                                                                    rawDegrees = rawRotationDegrees,
+                                                                    thresholdDeg = RotationGestureMath.CARDINAL_SNAP_THRESHOLD_DEG
+                                                                )
+                                                                if (snap.didSnap) {
+                                                                    if (lastSnappedCardinal != snap.snappedCardinalDeg) {
+                                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                        lastSnappedCardinal = snap.snappedCardinalDeg
+                                                                    }
+                                                                } else {
+                                                                    lastSnappedCardinal = null
+                                                                }
+                                                                rotationDegrees = snap.angleDeg
+                                                            }
+
+                                                            val stillTransformed = newScale > 1.01f ||
+                                                                RotationGestureMath.isRotated(rotationDegrees)
+                                                            offset = if (stillTransformed) {
                                                                 Offset(offset.x + panChange.x, offset.y + panChange.y)
                                                             } else {
                                                                 Offset.Zero
                                                             }
+
                                                             event.changes.forEach { change ->
                                                                 if (change.positionChanged()) {
                                                                     change.consume()
@@ -591,28 +1329,259 @@ fun ViewerScreen(
                                                         }
                                                     }
                                                 } while (event.changes.any { it.pressed })
+                                                isRotatingGesture = false
+                                                lastSnappedCardinal?.let { snapped ->
+                                                    rawRotationDegrees = snapped
+                                                }
                                             }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    AsyncImage(
-                                        model = pageRequest,
-                                        imageLoader = AppImageLoader.get(context),
-                                        contentDescription = pageItem.filename,
-                                        contentScale = ContentScale.Fit,
+                                    var intrinsicImageSize by remember(pageItem.id) {
+                                        mutableStateOf(
+                                            if (pageItem.width > 0 && pageItem.height > 0) {
+                                                Size(pageItem.width.toFloat(), pageItem.height.toFloat())
+                                            } else {
+                                                Size.Zero
+                                            }
+                                        )
+                                    }
+
+                                    val boxW = constraints.maxWidth.toFloat()
+                                    val boxH = constraints.maxHeight.toFloat()
+
+                                    val kenBurnsScale = remember(pageItem.id, isSlideshowActive) { Animatable(1f) }
+                                    val kenBurnsPanX = remember(pageItem.id, isSlideshowActive) { Animatable(0f) }
+                                    LaunchedEffect(isSlideshowActive, isCurrentPage, pageItem.id) {
+                                        if (isSlideshowActive && isCurrentPage) {
+                                            kenBurnsScale.snapTo(1f)
+                                            kenBurnsPanX.snapTo(if (page % 2 == 0) -14f else 14f)
+                                            launch { kenBurnsScale.animateTo(1.10f, tween(3400)) }
+                                            launch { kenBurnsPanX.animateTo(if (page % 2 == 0) 14f else -14f, tween(3400)) }
+                                        } else {
+                                            kenBurnsScale.snapTo(1f)
+                                            kenBurnsPanX.snapTo(0f)
+                                        }
+                                    }
+
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .graphicsLayer(
-                                                scaleX = pageScale,
-                                                scaleY = pageScale,
-                                                translationX = pageOffset.x,
-                                                translationY = pageOffset.y
+                                                scaleX = pageScale * kenBurnsScale.value,
+                                                scaleY = pageScale * kenBurnsScale.value,
+                                                translationX = pageOffset.x + kenBurnsPanX.value,
+                                                translationY = pageOffset.y,
+                                                rotationZ = pageRotation
                                             )
+                                    ) {
+                                        AsyncImage(
+                                            model = pageRequest,
+                                            imageLoader = AppImageLoader.get(context),
+                                            contentDescription = pageItem.filename,
+                                            contentScale = ContentScale.Fit,
+                                            onSuccess = { state ->
+                                                val s = state.painter.intrinsicSize
+                                                if (s.width > 0f && s.height > 0f) {
+                                                    intrinsicImageSize = s
+                                                    if (isCurrentPage) {
+                                                        activeIntrinsicImageSize = s
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+
+                                        if (isCurrentPage && showFaceHighlights && detectedPeople.isNotEmpty() &&
+                                            intrinsicImageSize.width > 0f && intrinsicImageSize.height > 0f
+                                        ) {
+                                            val density = LocalDensity.current
+                                            val imgAspect = intrinsicImageSize.width / intrinsicImageSize.height
+                                            val boxAspect = if (boxH > 0f) boxW / boxH else 1f
+                                            val drawnW = if (imgAspect > boxAspect) boxW else boxH * imgAspect
+                                            val drawnH = if (imgAspect > boxAspect) boxW / imgAspect else boxH
+                                            val originX = (boxW - drawnW) * 0.5f
+                                            val originY = (boxH - drawnH) * 0.5f
+
+                                            detectedPeople.forEach { person ->
+                                                val norm = NormalizedFaceBounds.parseJson(person.faceBounds)
+                                                if (norm != null) {
+                                                    val leftPx = originX + norm.left * drawnW
+                                                    val topPx = originY + norm.top * drawnH
+                                                    val rawFaceWPx = (norm.right - norm.left) * drawnW
+                                                    val rawFaceHPx = (norm.bottom - norm.top) * drawnH
+                                                    val faceWPx = rawFaceWPx.coerceAtLeast(28f)
+                                                    val faceHPx = rawFaceHPx.coerceAtLeast(28f)
+                                                    val adjustedLeftPx = leftPx - (faceWPx - rawFaceWPx) * 0.5f
+                                                    val adjustedTopPx = topPx - (faceHPx - rawFaceHPx) * 0.5f
+                                                    val faceWDp = with(density) { faceWPx.toDp() }
+                                                    val faceHDp = with(density) { faceHPx.toDp() }
+
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .offset {
+                                                                IntOffset(
+                                                                    adjustedLeftPx.roundToInt(),
+                                                                    adjustedTopPx.roundToInt()
+                                                                )
+                                                            }
+                                                            .size(width = faceWDp, height = faceHDp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .border(
+                                                                width = 1.5.dp,
+                                                                color = Color.White.copy(alpha = 0.92f),
+                                                                shape = RoundedCornerShape(10.dp)
+                                                            )
+                                                            .clickable { onPersonClick?.invoke(person.personId) }
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .offset {
+                                                                IntOffset(
+                                                                    (adjustedLeftPx + faceWPx * 0.5f - with(density) { 44.dp.toPx() }).roundToInt(),
+                                                                    (adjustedTopPx + faceHPx + with(density) { 4.dp.toPx() }).roundToInt()
+                                                                )
+                                                            }
+                                                            .width(88.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(50))
+                                                                .background(Color(0xCC0D0E12))
+                                                                .border(
+                                                                    1.dp,
+                                                                    Color(0x55FFFFFF),
+                                                                    RoundedCornerShape(50)
+                                                                )
+                                                                .clickable { onPersonClick?.invoke(person.personId) }
+                                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = person.name?.takeIf { it.isNotBlank() } ?: "Add name",
+                                                                color = Color.White,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!isFullScreen && detectedPeople.isNotEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .graphicsLayer { alpha = dismissController.chromeAlpha }
+                                        .padding(start = 12.dp, bottom = 12.dp, end = 64.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (showFaceHighlights) {
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            items(detectedPeople, key = { it.personId }) { person ->
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(50))
+                                                        .background(Color(0xD9141416))
+                                                        .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(50))
+                                                        .clickable { onPersonClick?.invoke(person.personId) }
+                                                        .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+                                                ) {
+                                                    PersonCircularAvatar(
+                                                        avatarPath = person.avatarPath,
+                                                        fallbackItem = currentImage,
+                                                        sizeDp = 24
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = person.name?.takeIf { it.isNotBlank() } ?: "Add name",
+                                                        color = Color.White,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(
+                                                if (showFaceHighlights) Color(0xE6FFFFFF) else Color(0x99141416)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (showFaceHighlights) Color.White else Color(0x33FFFFFF),
+                                                RoundedCornerShape(50)
+                                            )
+                                            .clickable { showFaceHighlights = !showFaceHighlights }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Person,
+                                            contentDescription = "People in this photo",
+                                            tint = if (showFaceHighlights) Color.Black else Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "People (${detectedPeople.size})",
+                                            color = if (showFaceHighlights) Color.Black else Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (isRotatingGesture || RotationGestureMath.isRotated(rotationDegrees)) {
+                                val deg = RotationGestureMath.nearestWholeDegrees(rotationDegrees)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .statusBarsPadding()
+                                        .padding(top = 14.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xE0111116))
+                                        .border(
+                                            width = 1.dp,
+                                            brush = Brush.verticalGradient(
+                                                colors = listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.14f))
+                                            ),
+                                            shape = CircleShape
+                                        )
+                                        .clickable {
+                                            scale = 1f
+                                            offset = Offset.Zero
+                                            rawRotationDegrees = 0f
+                                            rotationDegrees = 0f
+                                            lastSnappedCardinal = null
+                                            isRotatingGesture = false
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = "${deg}° • Reset",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
 
-                            if (scale > 1.01f) {
+                            if (isTransformed) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -624,20 +1593,25 @@ fun ViewerScreen(
                                         .clickable {
                                             scale = 1f
                                             offset = Offset.Zero
+                                            rawRotationDegrees = 0f
+                                            rotationDegrees = 0f
+                                            lastSnappedCardinal = null
+                                            isRotatingGesture = false
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = AppIcons.Check,
-                                        contentDescription = "Reset Zoom",
+                                        contentDescription = "Reset Transform",
                                         tint = Color.White,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-                            } else if (!isFullScreen) {
+                            } else if (!isFullScreen && lockConstraints.showStandardChrome) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
+                                        .graphicsLayer { alpha = dismissController.chromeAlpha }
                                         .padding(12.dp)
                                         .size(40.dp)
                                         .clip(CircleShape)
@@ -655,97 +1629,1089 @@ fun ViewerScreen(
                                 }
                             }
 
-                            if (isFullScreen) {
-                                Box(
+                            if (isFullScreen && lockConstraints.showStandardChrome) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
+                                        .graphicsLayer { alpha = dismissController.chromeAlpha }
                                         .statusBarsPadding()
-                                        .padding(AppSpacing.md)
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xD90A0A0A))
-                                        .border(1.dp, colors.border, CircleShape)
-                                        .clickable { isFullScreen = false },
-                                    contentAlignment = Alignment.Center
+                                        .padding(AppSpacing.md),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = AppIcons.ArrowBack,
-                                        contentDescription = "Exit Full Screen",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xD90A0A0A))
+                                            .border(1.dp, colors.border, CircleShape)
+                                            .clickable {
+                                                isSlideshowActive = false
+                                                isFullScreen = false
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.ArrowBack,
+                                            contentDescription = "Exit Full Screen",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+
+                                    if (isSlideshowActive) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0xD90A0A0A))
+                                                .border(1.dp, Color(0x44FFFFFF), CircleShape)
+                                                .clickable { isSlideshowActive = false }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Slideshow · Tap to pause",
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+
+                                    if (isSuperDocProcessing) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0xD90A0A0A))
+                                                .border(1.dp, Color(0x44FFFFFF), CircleShape)
+                                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(14.dp),
+                                                color = Color.White,
+                                                strokeWidth = 2.dp
+                                            )
+                                            Text(
+                                                text = "Enhancing Super Document...",
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (isLoupeActive) {
+                                QuickLoupeOverlay(
+                                    enabled = true,
+                                    sourceBitmap = loupeBitmap,
+                                    onDeactivate = { isLoupeActive = false }
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 10.dp)
+                                    .graphicsLayer { alpha = dismissController.chromeAlpha },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val activeShield = sensitiveShieldStatus
+                                if (!isFullScreen && lockConstraints.showStandardChrome && !isTransformed && !currentImage.isRecycled && !currentImage.isHidden &&
+                                    activeShield?.isSensitiveDoc == true && !sensitiveBannerDismissed
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(Color(0xEB151218))
+                                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.ShieldPlus,
+                                            contentDescription = "Sensitive Credential Alert",
+                                            tint = Color(0xFFFBBF24),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Sensitive ID / Credential Detected",
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            if (activeShield.reasonsSummary.isNotBlank()) {
+                                                Text(
+                                                    text = activeShield.reasonsSummary,
+                                                    color = Color(0xFFFDE68A),
+                                                    fontSize = 10.5.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.padding(top = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                if (onToggleHide != null) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFFF59E0B).copy(alpha = 0.22f))
+                                                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f), CircleShape)
+                                                            .clickable {
+                                                                sensitiveBannerDismissed = true
+                                                                onToggleHide.invoke(currentImage.id, true)
+                                                                Toast.makeText(context, "Moved sensitive photo to Hidden Vault", Toast.LENGTH_SHORT).show()
+                                                                onBackClick()
+                                                            }
+                                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Text("Move to Hidden Vault", color = Color(0xFFFEF3C7), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                                    }
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(Color.White.copy(alpha = 0.12f))
+                                                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                                        .clickable(enabled = !isRedactingSensitiveCopy) {
+                                                            isRedactingSensitiveCopy = true
+                                                            scope.launch {
+                                                                val savedUri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                    val bmp = com.example.photo.engine.editor.ImageEditorPipeline.decodeBoundedBitmap(
+                                                                        context, currentImage.uri, currentImage.filePath, 2400, currentImage.id
+                                                                    ) ?: return@withContext null
+                                                                    val redacted = com.example.photo.engine.security.SensitiveDocShieldScanner.pixelateSensitiveRegions(
+                                                                        source = bmp,
+                                                                        regions = activeShield.boundingRegions,
+                                                                        ocrSpaceWidth = bmp.width,
+                                                                        ocrSpaceHeight = bmp.height
+                                                                    )
+                                                                    bmp.recycle()
+                                                                    val uri = com.example.photo.engine.security.SensitiveDocShieldScanner.saveRedactedCopyToPictures(
+                                                                        context, redacted, currentImage.filename
+                                                                    )
+                                                                    redacted.recycle()
+                                                                    uri
+                                                                }
+                                                                isRedactingSensitiveCopy = false
+                                                                if (savedUri != null) {
+                                                                    sensitiveBannerDismissed = true
+                                                                    Toast.makeText(context, "Saved blurred copy to Pictures/Glimpse_Protected", Toast.LENGTH_LONG).show()
+                                                                } else {
+                                                                    Toast.makeText(context, "Could not auto-blur sensitive digits", Toast.LENGTH_SHORT).show()
+                                                                }
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (isRedactingSensitiveCopy) "Blurring..." else "Auto-Blur Digits",
+                                                        color = Color.White,
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { sensitiveBannerDismissed = true },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = AppIcons.Close,
+                                                contentDescription = "Dismiss warning",
+                                                tint = Color.White.copy(alpha = 0.7f),
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                val canShowQuickOverlayPills = !isFullScreen &&
+                                    lockConstraints.showStandardChrome &&
+                                    !isTransformed &&
+                                    !currentImage.isRecycled &&
+                                    !isLoupeActive &&
+                                    !isViewerLocked
+
+                                if (canShowQuickOverlayPills && currentImage.autoExpireEnabled && currentImage.expiresAtTimestampMs != null) {
+                                    EphemeralCountdownPill(
+                                        item = currentImage,
+                                        expiryActionId = smartIntentExpiryAction,
+                                        onKeepPermanently = {
+                                            onSetAutoExpire?.invoke(currentImage.id, false)
+                                            Toast.makeText(context, "Saved permanently", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+
+                                val hasWatermarkPill = detectedWatermark != null &&
+                                    (detectedWatermark?.confidence ?: 0f) >= com.example.photo.engine.editor.AiWatermarkDetector.MIN_CONFIDENCE_THRESHOLD
+                                if (canShowQuickOverlayPills &&
+                                    (hasWatermarkPill || isDocumentCandidate || isUnblurCandidate || activeBurstStack != null)
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val wmSpec = detectedWatermark
+                                        if (hasWatermarkPill && wmSpec != null) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xDE101218))
+                                                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.65f), CircleShape)
+                                                    .clickable { showWatermarkRemoverSheet = true }
+                                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "✦ Remove ${wmSpec.providerLabel} Watermark",
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 12.sp
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        if (isUnblurCandidate) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xDE101218))
+                                                    .border(1.dp, Color(0xFFA78BFA).copy(alpha = 0.55f), CircleShape)
+                                                    .clickable { showUnblurRestoreModal = true }
+                                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Deblur,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFFC4B5FD),
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = "Restore 2x HD",
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 12.sp
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        if (isDocumentCandidate) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xDE101218))
+                                                    .border(1.dp, Color(0xFF34D399).copy(alpha = 0.55f), CircleShape)
+                                                    .clickable { showDocumentScannerModal = true }
+                                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.DocumentScanner,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF6EE7B7),
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = "Clean Document",
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 12.sp
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        if (activeBurstStack != null) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xDE101218))
+                                                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.55f), CircleShape)
+                                                    .clickable { activeBurstSheetStack = activeBurstStack }
+                                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.AutoAwesome,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF7DD3FC),
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = "${activeBurstStack.count} shots • Best Shot",
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 12.sp
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (!currentImage.isRecycled && !isLoupeActive) {
+                                    var detectedCalendarEvent by remember(currentImage.id, currentImage.ocrText) {
+                                        mutableStateOf<com.example.photo.engine.ai.DetectedCalendarEvent?>(null)
+                                    }
+                                    var calendarChipDismissed by remember(currentImage.id) { mutableStateOf(false) }
+                                    LaunchedEffect(currentImage.id, currentImage.ocrText) {
+                                        detectedCalendarEvent = if (!currentImage.ocrText.isNullOrBlank()) {
+                                            withContext(Dispatchers.Default) {
+                                                com.example.photo.engine.ai.EventDateExtractor.extract(
+                                                    ocrText = currentImage.ocrText,
+                                                    imageTitle = currentImage.aiTitle ?: currentImage.filename.substringBeforeLast('.')
+                                                )
+                                            }
+                                        } else null
+                                    }
+                                    val calEvent = detectedCalendarEvent
+                                    AnimatedVisibility(
+                                        visible = calEvent != null &&
+                                            !calendarChipDismissed &&
+                                            !isFullScreen &&
+                                            lockConstraints.showStandardChrome &&
+                                            !isTransformed &&
+                                            !isViewerLocked,
+                                        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it / 2 },
+                                        exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it / 2 }
+                                    ) {
+                                        if (calEvent != null) {
+                                            val isDarkSurface = LocalAppColors.current.isDark
+                                            Row(
+                                                modifier = Modifier
+                                                    .padding(bottom = 6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isDarkSurface) Color(0xCC18181D) else Color(0xE6FFFFFF)
+                                                    )
+                                                    .border(
+                                                        1.dp,
+                                                        if (isDarkSurface) Color(0x5538BDF8) else Color(0x660284C7),
+                                                        CircleShape
+                                                    )
+                                                    .clickable {
+                                                        com.example.photo.engine.ai.EventDateExtractor.openCalendarWithEvent(
+                                                            context,
+                                                            calEvent
+                                                        )
+                                                    }
+                                                    .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CalendarMonth,
+                                                    contentDescription = null,
+                                                    tint = if (isDarkSurface) Color(0xFF38BDF8) else Color(0xFF0284C7),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "Add to Calendar • ${calEvent.shortBadgeLabel}",
+                                                    color = if (isDarkSurface) Color.White else Color(0xFF0F172A),
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Icon(
+                                                    imageVector = AppIcons.Close,
+                                                    contentDescription = "Dismiss",
+                                                    tint = if (isDarkSurface) Color.White.copy(alpha = 0.65f) else Color(0xFF64748B),
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable { calendarChipDismissed = true }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Smart OCR Link pill (single link opens directly; 2+ links open anchored popup card)
+                                    val detectedUrls = remember(currentImage.id, currentImage.ocrText) {
+                                        com.example.photo.engine.ai.LinkExtractor.extractUrls(currentImage.ocrText)
+                                    }
+                                    val openedLinks = remember(currentImage.id) { mutableStateListOf<String>() }
+                                    var showLinksPopup by remember(currentImage.id) { mutableStateOf(false) }
+                                    val showLinkPill = detectedUrls.isNotEmpty() &&
+                                        !isFullScreen &&
+                                        lockConstraints.showStandardChrome &&
+                                        !isTransformed &&
+                                        !isViewerLocked
+                                    if (showLinkPill) {
+                                        val isDarkSurface = LocalAppColors.current.isDark
+                                        val singleVisited = detectedUrls.size == 1 && detectedUrls.first() in openedLinks
+                                        val blueAccent = if (isDarkSurface) Color(0xFF38BDF8) else Color(0xFF2563EB)
+                                        val greenVisited = Color(0xFF22C55E)
+                                        val pillTint = if (singleVisited) greenVisited else blueAccent
+
+                                        Box(modifier = Modifier.padding(bottom = 6.dp)) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isDarkSurface) Color(0xCC18181D) else Color(0xE6FFFFFF)
+                                                    )
+                                                    .border(
+                                                        1.dp,
+                                                        pillTint.copy(alpha = 0.45f),
+                                                        CircleShape
+                                                    )
+                                                    .clickable {
+                                                        if (detectedUrls.size == 1) {
+                                                            val url = detectedUrls.first()
+                                                            if (url !in openedLinks) openedLinks.add(url)
+                                                            com.example.photo.engine.ai.LinkExtractor.openUrlInBrowser(context, url)
+                                                        } else {
+                                                            showLinksPopup = true
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Link,
+                                                    contentDescription = null,
+                                                    tint = pillTint,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = if (detectedUrls.size == 1) "Link" else "Links (${detectedUrls.size})",
+                                                    color = if (isDarkSurface) Color.White else Color(0xFF0F172A),
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = showLinksPopup && detectedUrls.size > 1,
+                                                onDismissRequest = { showLinksPopup = false },
+                                                containerColor = if (isDarkSurface) Color(0xFF18181D) else Color.White
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .width(260.dp)
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    detectedUrls.forEach { url ->
+                                                        val isVisited = url in openedLinks
+                                                        val itemColor = if (isVisited) greenVisited else blueAccent
+                                                        Surface(
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            color = itemColor.copy(alpha = 0.12f),
+                                                            border = BorderStroke(1.dp, itemColor.copy(alpha = 0.35f)),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clip(RoundedCornerShape(12.dp))
+                                                                .clickable {
+                                                                    if (url !in openedLinks) openedLinks.add(url)
+                                                                    com.example.photo.engine.ai.LinkExtractor.openUrlInBrowser(context, url)
+                                                                }
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = url,
+                                                                    color = itemColor,
+                                                                    fontSize = 12.sp,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.weight(1f)
+                                                                )
+                                                                Icon(
+                                                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                                                    contentDescription = "Open link",
+                                                                    tint = itemColor,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    val isCutoutEligible = !currentImage.isScreenshot &&
+                                        (currentImage.isSelfie ||
+                                            currentImage.contentType in setOf("Portrait", "Selfie", "People") ||
+                                            detectedPeople.isNotEmpty())
+                                    SmartEntityPillsBar(
+                                        item = currentImage,
+                                        isVisible = !isFullScreen &&
+                                            lockConstraints.showStandardChrome &&
+                                            !isTransformed &&
+                                            !isViewerLocked,
+                                        isDocumentCandidate = isDocumentCandidate,
+                                        isCutoutEligible = isCutoutEligible,
+                                        onCleanAndCopyText = {
+                                            showDocumentScannerModal = true
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    message = if (!currentImage.ocrText.isNullOrBlank()) {
+                                                        "Copied document text & opening scanner"
+                                                    } else {
+                                                        "Opening Document Cleaner"
+                                                    },
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                            }
+                                        },
+                                        onCutoutSticker = {
+                                            if (!isViewerLocked && !showSubjectCutoutOverlay) {
+                                                showSubjectCutoutOverlay = true
+                                                isCutoutExtracting = true
+                                                cutoutResult = null
+                                                scope.launch {
+                                                    val extracted = SubjectCutoutEngine.extractSubjectCutout(
+                                                        context = context,
+                                                        imageUri = currentImage.uri,
+                                                        filePath = currentImage.filePath,
+                                                        imageId = currentImage.id,
+                                                        tapNormX = 0.5f,
+                                                        tapNormY = 0.45f
+                                                    )
+                                                    isCutoutExtracting = false
+                                                    if (extracted != null) {
+                                                        cutoutResult = extracted
+                                                    } else {
+                                                        showSubjectCutoutOverlay = false
+                                                        Toast.makeText(
+                                                            context,
+                                                            "No distinct foreground subject found",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onEntityCopied = { entity ->
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    message = "Copied ${entity.type.toastLabel}: ${entity.displayValue}",
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+
+                                if (onLoadLowConfidenceFace != null && onOpenFaceFeedback != null && !currentImage.isRecycled && lockConstraints.showStandardChrome) {
+                                    LowConfidenceDwellOverlay(
+                                        currentImage = currentImage,
+                                        isFullScreen = isFullScreen,
+                                        isTransformed = isTransformed,
+                                        isOverlayOpen = showMenu || showBottomMoreMenu || showDeleteConfirm ||
+                                            showPermanentDeleteConfirm || showCategoryDialog || showCollectionDialog ||
+                                            showTagsDialog || showFeedbackDialog || showAboutSheet || showGlimpseLensSheet ||
+                                            showPdfPptDialog || showRenameDialog || namingPersonTarget != null ||
+                                            showSubjectCutoutOverlay || showDocumentScannerModal || showWatermarkRemoverSheet ||
+                                            activeBurstSheetStack != null,
+                                        onLoadLowConfidenceFace = onLoadLowConfidenceFace,
+                                        onDismissNudge = { imgId -> onDismissLowConfidenceNudge?.invoke(imgId) },
+                                        onFixClick = { imgId -> onOpenFaceFeedback(imgId) }
                                     )
                                 }
                             }
                         }
 
-                        if (!isFullScreen) {
-                            // Bottom 5 Circular Quick Action Icons Docked to Initial Viewport Bottom
-                            Row(
+                        if (!isFullScreen && lockConstraints.showStandardChrome) {
+                            if (currentImage.isRecycled) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer { alpha = dismissController.chromeAlpha }
+                                        .background(colors.background)
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            onRestoreFromRecycleBin?.invoke(currentImage.id)
+                                            onBackClick()
+                                        },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colors.primaryButtonFill,
+                                            contentColor = colors.primaryButtonContent
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(AppIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Restore", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = { showPermanentDeleteConfirm = true },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF87171)),
+                                        border = BorderStroke(1.dp, Color(0x4DF87171)),
+                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(AppIcons.Trash, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Delete Forever", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            } else {
+                                // Clean 4-Action Single-Photo Viewer Bottom Bar (`Share`, `Edit`, `Delete`, `More ⋮` — 100546.jpg & 100547.jpg)
+                                PhotoViewerBottomBar(
+                                    canEdit = onEditClick != null,
+                                    onShare = {
+                                        val burst = activeBurstStack
+                                        if (burst != null &&
+                                            com.example.photo.ui.components.SmartShareBundleFormatter.shouldShowBundleChooser(burst.items)
+                                        ) {
+                                            shareBundleGroup = "Burst Stack" to burst.items
+                                        } else {
+                                            ShareHelper.shareImages(context, listOf(currentImage))
+                                        }
+                                    },
+                                    onEdit = { onEditClick?.invoke(currentImage.id) },
+                                    onDelete = { showDeleteConfirm = true },
+                                    onOpenMoreMenu = { showBottomMoreMenu = true },
+                                    moreMenuContent = {
+                                        PhotoViewerMoreMenu(
+                                            expanded = showBottomMoreMenu,
+                                            item = currentImage,
+                                            hasSimilarAction = onFindSimilar != null,
+                                            hasArchiveAction = onToggleArchive != null,
+                                            hasPermanentDeleteAction = onPermanentlyDelete != null,
+                                            onDismiss = { showBottomMoreMenu = false },
+                                            onSetWallpaper = {
+                                                if (!ViewerUtilities.openSetAsWallpaper(context, currentImage)) {
+                                                    Toast.makeText(context, "Unable to open wallpaper chooser", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            onSetContactPicture = {
+                                                if (!ViewerUtilities.openSetAsContactPicture(context, currentImage)) {
+                                                    Toast.makeText(context, "Unable to set contact picture", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            onGlimpseLens = {
+                                                if (!isViewerLocked) {
+                                                    showGlimpseLensSheet = true
+                                                }
+                                            },
+                                            onGoogleLens = {
+                                                if (!isViewerLocked) {
+                                                    val shareUri = ViewerUtilities.resolveShareableUri(context, currentImage)
+                                                    val result = com.example.photo.engine.viewer.launchGoogleLens(context, shareUri)
+                                                    if (result == com.example.photo.engine.viewer.GoogleLensLaunchResult.UNAVAILABLE) {
+                                                        scope.launch {
+                                                            snackbarHostState.showSnackbar("Google Lens app not installed")
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onGeneratePdfOrPpt = { showPdfPptDialog = true },
+                                            onSuperDocuments = {
+                                                if (!isViewerLocked) {
+                                                    showSuperDocumentSheet = true
+                                                }
+                                            },
+                                            onCopyToAlbum = {
+                                                initialCollectionMoveMode = false
+                                                showCollectionDialog = true
+                                            },
+                                            onMoveToAlbum = {
+                                                initialCollectionMoveMode = true
+                                                showCollectionDialog = true
+                                            },
+                                            onToggleHide = {
+                                                val targetId = currentImage.id
+                                                if (currentImage.isHidden) {
+                                                    optimisticRemovedIds = optimisticRemovedIds + targetId
+                                                    onToggleHide?.invoke(targetId, false)
+                                                    val remaining = pagerItems.filterNot { it.id == targetId }
+                                                    if (remaining.isNotEmpty() && onNavigateToItem != null) {
+                                                        onNavigateToItem(remaining.first().id)
+                                                    } else if (remaining.isEmpty()) {
+                                                        onBackClick()
+                                                    }
+                                                    scope.launch {
+                                                        val result = snackbarHostState.showSnackbar(
+                                                            message = "Photo restored from Hidden Vault",
+                                                            actionLabel = "Undo",
+                                                            duration = SnackbarDuration.Short
+                                                        )
+                                                        if (result == SnackbarResult.ActionPerformed) {
+                                                            optimisticRemovedIds = optimisticRemovedIds - targetId
+                                                            onToggleHide?.invoke(targetId, true)
+                                                            onNavigateToItem?.invoke(targetId)
+                                                        }
+                                                    }
+                                                } else {
+                                                    val currentIndex = pagerItems.indexOfFirst { it.id == targetId }
+                                                    val nextItem = if (currentIndex != -1 && currentIndex + 1 < pagerItems.size) {
+                                                        pagerItems[currentIndex + 1]
+                                                    } else if (currentIndex > 0) {
+                                                        pagerItems[currentIndex - 1]
+                                                    } else null
+
+                                                    optimisticRemovedIds = optimisticRemovedIds + targetId
+                                                    onToggleHide?.invoke(targetId, true)
+                                                    if (nextItem != null && onNavigateToItem != null) {
+                                                        onNavigateToItem(nextItem.id)
+                                                        scope.launch {
+                                                            val result = snackbarHostState.showSnackbar(
+                                                                message = "Photo moved to Hidden Vault",
+                                                                actionLabel = "Undo",
+                                                                duration = SnackbarDuration.Short
+                                                            )
+                                                            if (result == SnackbarResult.ActionPerformed) {
+                                                                optimisticRemovedIds = optimisticRemovedIds - targetId
+                                                                onToggleHide?.invoke(targetId, false)
+                                                                onNavigateToItem(targetId)
+                                                            }
+                                                        }
+                                                    } else {
+                                                        onBackClick()
+                                                    }
+                                                }
+                                            },
+                                            onRename = { showRenameDialog = true },
+                                            onSlideshow = {
+                                                isFullScreen = true
+                                                isSlideshowActive = true
+                                            },
+                                            onFindSimilar = { onFindSimilar?.invoke(currentImage.id) },
+                                            onFindMatchingVibes = { showMatchingVibesSheet = true },
+                                            onExtractAiPrompt = {
+                                                if (!isViewerLocked && !currentImage.isVideo) {
+                                                    onExtractAiPrompt?.invoke(currentImage.id, true)
+                                                }
+                                            },
+                                            onWatermarkStamp = { showWatermarkDialog = true },
+                                            onCleanWatermark = {
+                                                if (!isViewerLocked && !currentImage.isVideo) {
+                                                    showWatermarkRemoverSheet = true
+                                                }
+                                            },
+                                            onAssignCategory = { showCategoryDialog = true },
+                                            onManageTags = { showTagsDialog = true },
+                                            onImproveAnalysis = { showFeedbackDialog = true },
+                                            onToggleArchive = {
+                                                val targetId = currentImage.id
+                                                val newArchived = !currentImage.isArchived
+                                                val currentIndex = pagerItems.indexOfFirst { it.id == targetId }
+                                                val nextItem = if (currentIndex != -1 && currentIndex + 1 < pagerItems.size) {
+                                                    pagerItems[currentIndex + 1]
+                                                } else if (currentIndex > 0) {
+                                                    pagerItems[currentIndex - 1]
+                                                } else null
+
+                                                optimisticRemovedIds = optimisticRemovedIds + targetId
+                                                onToggleArchive?.invoke(targetId, newArchived)
+                                                if (nextItem != null && onNavigateToItem != null) {
+                                                    onNavigateToItem(nextItem.id)
+                                                    scope.launch {
+                                                        val action = snackbarHostState.showSnackbar(
+                                                            message = if (newArchived) "Moved to Archive" else "Restored from Archive",
+                                                            actionLabel = "Undo",
+                                                            duration = SnackbarDuration.Short
+                                                        )
+                                                        if (action == SnackbarResult.ActionPerformed) {
+                                                            optimisticRemovedIds = optimisticRemovedIds - targetId
+                                                            onToggleArchive?.invoke(targetId, !newArchived)
+                                                            onNavigateToItem(targetId)
+                                                        }
+                                                    }
+                                                } else {
+                                                    onBackClick()
+                                                }
+                                            },
+                                            onAboutInfo = { showAboutSheet = true },
+                                            onCopyImageToClipboard = {
+                                                val ok = ViewerUtilities.copyImageUriToClipboard(context, currentImage)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (ok) "Image copied to clipboard" else "Could not copy image",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            },
+                                            onCast = {
+                                                if (!ViewerUtilities.openCastSettings(context)) {
+                                                    Toast.makeText(context, "Cast settings unavailable on this device", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            onPrint = {
+                                                scope.launch {
+                                                    if (!ViewerUtilities.printImage(context, currentImage)) {
+                                                        Toast.makeText(context, "Unable to open print preview", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            },
+                                            onDeleteForever = { showPermanentDeleteConfirm = true },
+                                            onRestoreRecycled = {
+                                                onRestoreFromRecycleBin?.invoke(currentImage.id)
+                                                onBackClick()
+                                            },
+                                            onToggleAutoExpire = onSetAutoExpire?.let { callback ->
+                                                { enabled ->
+                                                    callback(currentImage.id, enabled)
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (enabled) "Auto-Expire enabled" else "Saved permanently",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            },
+                                            onPinFloating = {
+                                                if (!isViewerLocked && !currentImage.isRecycled) {
+                                                    if (com.example.photo.engine.service.FloatingClipPinService.canDrawOverlay(context)) {
+                                                        com.example.photo.engine.service.FloatingClipPinService.pinImage(
+                                                            context = context,
+                                                            imageUri = ViewerUtilities.resolveShareableUri(context, currentImage),
+                                                            title = currentImage.filename
+                                                        )
+                                                        Toast.makeText(context, "Pinned floating Clip-Pin bubble", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                com.example.photo.engine.service.FloatingClipPinService.createOverlayPermissionIntent(context)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onCompareAdjacent = if (pagerItems.size >= 2 && onCompareAdjacent != null) {
+                                                {
+                                                    val adj = pagerItems.getOrNull(pagerState.currentPage + 1)
+                                                        ?: pagerItems.getOrNull(pagerState.currentPage - 1)
+                                                    if (adj != null && adj.id != currentImage.id) {
+                                                        onCompareAdjacent(currentImage.id, adj.id)
+                                                    }
+                                                }
+                                            } else null,
+                                            onSafeViewLock = if (SafeViewLockPolicy.shouldShowMoreMenuLockOption(currentImage.isRecycled, isViewerLocked)) {
+                                                activateSafeViewLock
+                                            } else null,
+                                            onRescanFaces = if (!currentImage.isVideo && !currentImage.isRecycled && onRescanFaces != null) {
+                                                {
+                                                    val target = currentImage
+                                                    isRescanningFaces = true
+                                                    scope.launch {
+                                                        val foundCount = onRescanFaces(target)
+                                                        isRescanningFaces = false
+                                                        if (foundCount > 0) {
+                                                            val res = snackbarHostState.showSnackbar(
+                                                                message = "$foundCount face(s) detected",
+                                                                actionLabel = if (onOpenFaceFeedback != null) "View / Tag" else null,
+                                                                duration = SnackbarDuration.Short
+                                                            )
+                                                            if (res == SnackbarResult.ActionPerformed) {
+                                                                onOpenFaceFeedback?.invoke(target.id)
+                                                            }
+                                                        } else {
+                                                            manualFaceBounds = null
+                                                            isManualFaceTagMode = true
+                                                        }
+                                                    }
+                                                }
+                                            } else null,
+                                            onToggleEmergencyIce = onToggleEmergencyIce?.let { callback ->
+                                                { ice ->
+                                                    val targetId = currentImage.id
+                                                    optimisticIceOverrides = optimisticIceOverrides + (targetId to ice)
+                                                    callback(targetId, ice)
+                                                    scope.launch {
+                                                        val action = snackbarHostState.showSnackbar(
+                                                            message = if (ice) "Tagged as Emergency ICE Card" else "Removed from Emergency ICE",
+                                                            actionLabel = "Undo",
+                                                            duration = SnackbarDuration.Short
+                                                        )
+                                                        if (action == SnackbarResult.ActionPerformed) {
+                                                            val revert = !ice
+                                                            optimisticIceOverrides = optimisticIceOverrides + (targetId to revert)
+                                                            callback(targetId, revert)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    },
+                                    modifier = Modifier.graphicsLayer { alpha = dismissController.chromeAlpha }
+                                )
+                            }
+                        }
+
+                        // Compact progress pill during on-demand Rescan Faces
+                        if (isRescanningFaces) {
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(colors.background)
-                                    .navigationBarsPadding()
-                                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceAround,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .statusBarsPadding()
+                                    .padding(top = 64.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                // Favorite
-                                AppTooltipIconButton(
-                                    onClick = { onToggleFavorite(currentImage.id) },
-                                    tooltipText = if (currentImage.isFavorite) "Remove from Favorites" else "Add to Favorites"
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xD916161A))
+                                        .border(1.dp, Color(0x44FFFFFF), CircleShape)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    GlassIconRing(
-                                        icon = AppIcons.Star,
-                                        iconSize = 20.dp,
-                                        tint = if (currentImage.isFavorite) Color(0xFFEF4444) else colors.textPrimary
+                                    CircularProgressIndicator(
+                                        color = Color(0xFF38BDF8),
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Scanning for faces...",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
+                            }
+                        }
 
-                                // Collection
-                                AppTooltipIconButton(
-                                    onClick = { showCollectionDialog = true },
-                                    tooltipText = "Collections (Add or Move)"
-                                ) {
-                                    GlassIconRing(
-                                        icon = AppIcons.Collections,
-                                        iconSize = 20.dp,
-                                        tint = colors.textPrimary
-                                    )
+                        // Manual Face Tag Mode overlay (fallback when Rescan Faces finds 0 new faces)
+                        if (isManualFaceTagMode) {
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(currentImage.id, currentImage.width, currentImage.height) {
+                                        detectTapGestures { tapOffset ->
+                                            val mapped = com.example.photo.engine.ai.FaceRescanHelper.mapViewTapToImageNormalized(
+                                                tapX = tapOffset.x,
+                                                tapY = tapOffset.y,
+                                                viewWidth = size.width.toFloat(),
+                                                viewHeight = size.height.toFloat(),
+                                                imageWidth = currentImage.width.coerceAtLeast(1),
+                                                imageHeight = currentImage.height.coerceAtLeast(1)
+                                            )
+                                            if (mapped != null) {
+                                                manualFaceBounds = com.example.photo.engine.ai.FaceRescanHelper.buildClampedManualBounds(
+                                                    centerX = mapped.first,
+                                                    centerY = mapped.second
+                                                )
+                                            }
+                                        }
+                                    }
+                            ) {
+                                val vpW = constraints.maxWidth.toFloat()
+                                val vpH = constraints.maxHeight.toFloat()
+                                val imgAspect = if (currentImage.height > 0) {
+                                    currentImage.width.toFloat() / currentImage.height.toFloat()
+                                } else 1f
+                                val vpAspect = if (vpH > 0f) vpW / vpH else 1f
+                                val (rw, rh, ox, oy) = if (imgAspect > vpAspect) {
+                                    val w = vpW
+                                    val h = vpW / imgAspect
+                                    listOf(w, h, 0f, (vpH - h) * 0.5f)
+                                } else {
+                                    val h = vpH
+                                    val w = vpH * imgAspect
+                                    listOf(w, h, (vpW - w) * 0.5f, 0f)
                                 }
 
-                                // Tags
-                                AppTooltipIconButton(
-                                    onClick = { showTagsDialog = true },
-                                    tooltipText = "Manage Tags"
-                                ) {
-                                    GlassIconRing(
-                                        icon = AppIcons.Tag,
-                                        iconSize = 20.dp,
-                                        tint = colors.textPrimary
-                                    )
+                                manualFaceBounds?.let { nb ->
+                                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                        val left = ox + nb.left * rw
+                                        val top = oy + nb.top * rh
+                                        val bw = (nb.right - nb.left) * rw
+                                        val bh = (nb.bottom - nb.top) * rh
+                                        drawRoundRect(
+                                            color = Color(0xFF38BDF8),
+                                            topLeft = Offset(left, top),
+                                            size = Size(bw, bh),
+                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(24f, 24f),
+                                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx())
+                                        )
+                                    }
                                 }
 
-                                // Share
-                                AppTooltipIconButton(
-                                    onClick = { ShareHelper.shareImages(context, listOf(currentImage)) },
-                                    tooltipText = "Share Screenshot"
+                                // Top instruction pill with Done & Cancel
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .statusBarsPadding()
+                                        .padding(top = 60.dp, start = 16.dp, end = 16.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xE6141418))
+                                        .border(1.dp, Color(0x5538BDF8), CircleShape)
+                                        .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    GlassIconRing(
-                                        icon = AppIcons.Share,
-                                        iconSize = 20.dp,
-                                        tint = colors.textPrimary
+                                    Text(
+                                        text = "Tap on the face to mark it",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
                                     )
-                                }
-
-                                // Feedback / Improve Analysis
-                                AppTooltipIconButton(
-                                    onClick = { showFeedbackDialog = true },
-                                    tooltipText = "Improve Analysis"
-                                ) {
-                                    GlassIconRing(
-                                        icon = AppIcons.ImproveAnalysis,
-                                        iconSize = 20.dp,
-                                        tint = colors.textPrimary
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (manualFaceBounds != null) Color(0xFF38BDF8) else Color(0x33FFFFFF))
+                                            .clickable(enabled = manualFaceBounds != null) {
+                                                val chosen = manualFaceBounds ?: return@clickable
+                                                val target = currentImage
+                                                isManualFaceTagMode = false
+                                                manualFaceBounds = null
+                                                scope.launch {
+                                                    val saved = onSaveManualFaceRegion?.invoke(target, chosen) ?: false
+                                                    if (saved) {
+                                                        Toast.makeText(context, "Face marked — opening People tagger", Toast.LENGTH_SHORT).show()
+                                                        onOpenFaceFeedback?.invoke(target.id)
+                                                    } else {
+                                                        Toast.makeText(context, "Could not save marked face region", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = "Done",
+                                            color = if (manualFaceBounds != null) Color.Black else Color.White.copy(alpha = 0.55f),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = AppIcons.Close,
+                                        contentDescription = "Cancel",
+                                        tint = Color.White.copy(alpha = 0.75f),
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                isManualFaceTagMode = false
+                                                manualFaceBounds = null
+                                            }
+                                            .padding(2.dp)
                                     )
                                 }
                             }
@@ -753,7 +2719,7 @@ fun ViewerScreen(
                     }
 
                     // Below-the-Fold Collapsible Information Panels (Scroll/Slide Down to Reveal)
-                    if (!isFullScreen) {
+                    if (!isFullScreen && lockConstraints.showStandardChrome && !dismissController.isInteractingOrDismissing) {
                         HorizontalDivider(
                             color = colors.borderSubtle,
                             modifier = Modifier.padding(horizontal = 16.dp)
@@ -766,14 +2732,286 @@ fun ViewerScreen(
                                 .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
                             verticalArrangement = Arrangement.spacedBy(AppSpacing.cardGap)
                         ) {
-                            // Intelligence Section
-                            if (currentImage.aiTitle != null || currentImage.aiDescription != null || currentImage.topic != null) {
-                                ExpandableSection(
-                                    title = "Intelligence & Insights",
-                                    icon = AppIcons.IntelligenceClassification,
-                                    expanded = isInsightsExpanded,
-                                    onExpandedChange = { isInsightsExpanded = it }
+                            val containingAlbums = remember(
+                                currentImage.id,
+                                currentImage.collectionIds,
+                                currentImage.isFavorite,
+                                currentImage.tags,
+                                collections
+                            ) {
+                                resolveViewerContainingAlbums(currentImage, collections)
+                            }
+
+                            // 1. Google Photos-style People Section (upright 56.dp circular face avatars -> Profile or Inline Name/Merge)
+                            if (detectedPeople.isNotEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    Text(
+                                        text = if (detectedPeople.size > 1) "People (${detectedPeople.size})" else "People",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary
+                                    )
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        items(detectedPeople, key = { it.personId }) { person ->
+                                            val isUnnamed = person.name.isNullOrBlank()
+                                            val displayLabel = person.name?.takeIf { it.isNotBlank() } ?: "Add name"
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier
+                                                    .width(68.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable {
+                                                        if (isUnnamed && (onRenamePerson != null || onMergePeople != null)) {
+                                                            namingPersonTarget = person
+                                                        } else {
+                                                            onPersonClick?.invoke(person.personId)
+                                                        }
+                                                    }
+                                                    .padding(vertical = 2.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(56.dp)
+                                                        .clip(CircleShape)
+                                                        .border(
+                                                            1.dp,
+                                                            if (!colors.isDark) Color(0x1F000000) else Color(0x33FFFFFF),
+                                                            CircleShape
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    PersonCircularAvatar(
+                                                        avatarPath = person.avatarPath,
+                                                        fallbackItem = currentImage,
+                                                        sizeDp = 56
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text(
+                                                    text = displayLabel,
+                                                    color = if (isUnnamed) colors.textSecondary else colors.textPrimary,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (isUnnamed) FontWeight.Medium else FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2. Google Photos-style Albums Section (cover cards + count + Add to Album slot)
+                            if (!currentImage.isVideo) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Albums",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary
+                                    )
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        items(containingAlbums, key = { it.id }) { col ->
+                                            val coverItem = collectionCoverItems[col.id] ?: currentImage
+                                            val itemCount = maxOf(col.imageCount, 1)
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(76.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable {
+                                                        if (onAlbumClick != null) {
+                                                            onAlbumClick(col.id)
+                                                        } else {
+                                                            showCollectionDialog = true
+                                                        }
+                                                    }
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(72.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(if (!colors.isDark) Color(0xFFFFFFFF) else Color(0xFF0E0E11))
+                                                        .border(
+                                                            1.dp,
+                                                            if (!colors.isDark) Color(0x14000000) else Color(0x28FFFFFF),
+                                                            RoundedCornerShape(14.dp)
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    val thumbModel = remember(coverItem.id, coverItem.uri, coverItem.thumbnailPath) {
+                                                        PersistentThumbModel(
+                                                            id = coverItem.id,
+                                                            uri = coverItem.uri,
+                                                            filePath = coverItem.filePath,
+                                                            isHidden = coverItem.isHidden,
+                                                            vaultFilePath = coverItem.vaultFilePath,
+                                                            thumbnailPath = coverItem.thumbnailPath
+                                                        )
+                                                    }
+                                                    val thumbReq = remember(thumbModel, coverItem.dateModified) {
+                                                        ImageRequest.Builder(context)
+                                                            .data(thumbModel)
+                                                            .size(ThumbnailCacheManager.THUMBNAIL_SIZE, ThumbnailCacheManager.THUMBNAIL_SIZE)
+                                                            .scale(Scale.FILL)
+                                                            .crossfade(false)
+                                                            .build()
+                                                    }
+                                                    AsyncImage(
+                                                        model = thumbReq,
+                                                        imageLoader = AppImageLoader.get(context),
+                                                        contentDescription = col.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text(
+                                                    text = col.name,
+                                                    color = colors.textPrimary,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "$itemCount ${if (itemCount == 1) "item" else "items"}",
+                                                    color = colors.textSecondary,
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+
+                                        item(key = "viewer_add_album_slot") {
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(76.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable { showCollectionDialog = true }
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(72.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(if (!colors.isDark) Color(0xFFF3F4F6) else Color(0xFF141416))
+                                                        .border(
+                                                            1.dp,
+                                                            if (!colors.isDark) Color(0x1F000000) else Color(0x33FFFFFF),
+                                                            RoundedCornerShape(14.dp)
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Add,
+                                                        contentDescription = "Add to album",
+                                                        tint = colors.textPrimary,
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text(
+                                                    text = "Add",
+                                                    color = colors.textPrimary,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = "To album",
+                                                    color = colors.textSecondary,
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (detectedPeople.isNotEmpty() || !currentImage.isVideo) {
+                                HorizontalDivider(
+                                    color = colors.borderSubtle,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                )
+                            }
+
+                            // Intelligence & Insights Section (shown for ALL device images, never gated to screenshots only)
+                            val hasIntelligenceContent = currentImage.aiTitle != null ||
+                                currentImage.aiDescription != null ||
+                                currentImage.topic != null
+                            ExpandableSection(
+                                title = "Intelligence & Insights",
+                                icon = AppIcons.IntelligenceClassification,
+                                expanded = isInsightsExpanded,
+                                onExpandedChange = { isInsightsExpanded = it }
+                            ) {
+                                if (!hasIntelligenceContent) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            if (isAnalyzingIntelligence) {
+                                                androidx.compose.material3.CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    color = colors.textPrimary,
+                                                    strokeWidth = 2.dp
+                                                )
+                                                Text(
+                                                    text = "Analyzing photo locally (OCR & AI Insights)...",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colors.textSecondary
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = "Tap Analyze to generate OCR, Topic, and Content insights.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colors.textSecondary,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (onEnsureImageAnalyzed != null) {
+                                                    GlassPill(
+                                                        text = "Analyze",
+                                                        onClick = {
+                                                            scope.launch {
+                                                                isAnalyzingIntelligence = true
+                                                                try {
+                                                                    onEnsureImageAnalyzed.invoke(currentImage)
+                                                                } finally {
+                                                                    isAnalyzingIntelligence = false
+                                                                }
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        val fallbackType = when {
+                                            currentImage.isScreenshot -> "Mobile Screenshot"
+                                            currentImage.filePath.contains("whatsapp", ignoreCase = true) -> "WhatsApp Media"
+                                            else -> "Camera Photo"
+                                        }
+                                        MetaRow(label = "Content Type", value = currentImage.contentType ?: fallbackType)
+                                        (currentImage.sourcePlatform ?: currentImage.bucketName)?.let { src ->
+                                            MetaRow(label = "Source / Platform", value = src)
+                                        }
+                                    }
+                                } else {
                                     // Confidence & Provenance Badges
                                     Row(
                                         modifier = Modifier
@@ -1054,12 +3292,92 @@ fun ViewerScreen(
                                 expanded = isFileInfoExpanded,
                                 onExpandedChange = { isFileInfoExpanded = it }
                             ) {
+                                val resolvedLocText = exifDetails?.gpsLocation?.takeIf { it.isNotBlank() }
+                                    ?: currentImage.locationName?.takeIf { it.isNotBlank() }
+                                if (resolvedLocText != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 8.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (!colors.isDark) Color(0xFFF3F4F6) else Color(0xFF16181E))
+                                            .border(1.dp, if (!colors.isDark) Color(0x18000000) else Color(0x2EFFFFFF), RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                val titleArg = exifDetails?.placeTitle ?: currentImage.locationName
+                                                val latArg = exifDetails?.latitude
+                                                val lonArg = exifDetails?.longitude
+                                                if (onLocationClick != null) {
+                                                    onLocationClick(titleArg, latArg, lonArg)
+                                                } else if (latArg != null && lonArg != null) {
+                                                    val uri = Uri.parse("geo:$latArg,$lonArg?q=$latArg,$lonArg")
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.LocationPin,
+                                            contentDescription = "Location",
+                                            tint = if (!colors.isDark) Color(0xFF0A0A0A) else Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = resolvedLocText,
+                                            color = colors.textPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
                                 MetaRow(label = "Filename", value = currentImage.filename)
                                 MetaRow(label = "Resolution", value = currentImage.resolutionString)
                                 MetaRow(label = "File Size", value = currentImage.formattedSize)
-                                MetaRow(label = "Date Added", value = formattedDate)
+                                MetaRow(label = "Date Added", value = exifDetails?.dateTakenExif ?: formattedDate)
+                                exifDetails?.cameraModel?.let { MetaRow(label = "Camera", value = it) }
+                                exifDetails?.focalLength?.let { MetaRow(label = "Focal Length", value = it) }
+                                exifDetails?.aperture?.let { MetaRow(label = "Aperture", value = it) }
+                                exifDetails?.isoSpeed?.let { MetaRow(label = "ISO", value = it) }
                                 MetaRow(label = "File Path", value = currentImage.filePath)
-                                MetaRow(label = "Type", value = if (currentImage.isScreenshot) "Screenshot" else "Standard Image")
+                                val fallbackTypeLabel = currentImage.contentType ?: when {
+                                    currentImage.isScreenshot -> "Screenshot"
+                                    currentImage.filePath.contains("whatsapp", ignoreCase = true) -> "WhatsApp Media"
+                                    else -> "Camera Photo"
+                                }
+                                MetaRow(label = "Type", value = fallbackTypeLabel)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (!colors.isDark) Color(0xFFF3F4F6) else Color(0xFF16181E))
+                                        .border(1.dp, if (!colors.isDark) Color(0x18000000) else Color(0x2EFFFFFF), RoundedCornerShape(14.dp))
+                                        .clickable { showExifEditorSheet = true }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.EditCalendar,
+                                        contentDescription = "Edit Date & Location",
+                                        tint = Color(0xFF38BDF8),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Text(
+                                        text = "Edit Date & Location (EXIF)",
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            color = colors.textPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp
+                                        )
+                                    )
+                                }
                             }
 
                             // Advanced Analysis Section
@@ -1086,19 +3404,435 @@ fun ViewerScreen(
                                     value = if (currentImage.analysisTimestamp != null) SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(currentImage.analysisTimestamp)) else "Pending"
                                 )
                             }
+
+                            // 5th Frosted Liquid Glass Card: Identify & Fix (Face & Identity Feedback)
+                            if (onOpenFaceFeedback != null && !currentImage.isVideo) {
+                                val accentColor = if (colors.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(AppRadii.cardLarge))
+                                        .background(colors.cardFillBrush)
+                                        .border(1.dp, colors.cardBorderBrush, RoundedCornerShape(AppRadii.cardLarge))
+                                        .clickable { onOpenFaceFeedback(currentImage.id) }
+                                        .padding(horizontal = AppSpacing.md, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(accentColor.copy(alpha = 0.14f))
+                                            .border(1.dp, accentColor.copy(alpha = 0.35f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FaceRetouchingNatural,
+                                            contentDescription = null,
+                                            tint = accentColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Identify & Fix",
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                color = colors.textPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.5.sp
+                                            )
+                                        )
+                                        Text(
+                                            text = if (detectedPeople.isNotEmpty()) {
+                                                "Review detected faces & correct mismatches"
+                                            } else {
+                                                "No faces detected — tap to review"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = colors.textSecondary,
+                                                fontSize = 12.sp
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = AppIcons.ChevronRight,
+                                        contentDescription = "Open Identify & Fix",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+
+                            com.example.photo.ui.components.MediaAnnotationSection(
+                                mediaKey = "photo_${currentImage.id}",
+                                mediaId = currentImage.id,
+                                isVideo = false
+                            )
                         }
                     }
                 }
             }
         }
 
-        SnackbarHost(
+        SafeViewEmergencyInfoPill(
+            visible = isViewerLocked && emergencyIceItems.isNotEmpty(),
+            iceCount = emergencyIceItems.size,
+            onClick = { showEmergencyIceDialog = true },
+            modifier = Modifier.align(Alignment.TopStart)
+        )
+
+        SafeViewLockedOverlayPill(
+            visible = isViewerLocked,
+            revealToken = lockPillRevealToken,
+            onUnlockClick = requestSafeViewUnlock,
+            modifier = Modifier.align(Alignment.TopEnd)
+        )
+
+        if (showEmergencyIceDialog && isViewerLocked && emergencyIceItems.isNotEmpty()) {
+            EmergencyIceLockedViewerDialog(
+                iceItems = emergencyIceItems,
+                onDismiss = { showEmergencyIceDialog = false }
+            )
+        }
+
+        SafeViewLockedPromptBanner(
+            visible = isViewerLocked && showLockedBackPrompt,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+
+        if (showWatermarkRemoverSheet && !currentImage.isVideo) {
+            WatermarkRemoverSheet(
+                item = currentImage,
+                initialMaskSpec = detectedWatermark,
+                onDismiss = { showWatermarkRemoverSheet = false },
+                onSaveSuccess = { uri, overwroteOriginal ->
+                    onWatermarkCleanedSaved?.invoke(uri, overwroteOriginal)
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = if (overwroteOriginal) "Watermark removed & original updated"
+                            else "Saved clean copy without watermark",
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                }
+            )
+        }
+
+        CornerSparklePulseOverlay(
+            pulseTrigger = tripleTapPulseToken
+        )
+
+        AmbientEdgeLightOverlay(
+            triggerToken = heartBurstToken,
+            enabled = ambientLightEffectEnabled && !isViewerLocked,
+            modifier = Modifier.zIndex(48f)
+        )
+
+        HeartBurstOverlay(
+            burstToken = heartBurstToken,
+            burstOriginInRoot = heartBurstOriginInRoot,
+            isFavorite = currentImage.isFavorite,
+            ambientLightEffectEnabled = ambientLightEffectEnabled,
+            onToggleFavoriteFromPill = {
+                if (!isViewerLocked) {
+                    if (!currentImage.isFavorite) {
+                        heartBurstOriginInRoot = favoriteButtonAnchorInRoot
+                    }
+                    onToggleFavorite(currentImage.id)
+                }
+            },
+            showSettledPill = !isViewerLocked && !dismissController.isInteractingOrDismissing,
+            pillBottomPaddingDp = if (!isFullScreen && lockConstraints.showStandardChrome) 88 else 28,
+            modifier = Modifier.zIndex(49f)
+        )
+
+        val collectorBottomPaddingDp = if (!isFullScreen && lockConstraints.showStandardChrome) 136 else 76
+        NeonHeartRippleOverlay(
+            burstToken = heartBurstToken,
+            burstOriginInRoot = heartBurstOriginInRoot,
+            isFavorite = currentImage.isFavorite,
+            enabled = neonHeartRippleEnabled && !isViewerLocked,
+            onToggleFavoriteFromPill = {
+                if (!isViewerLocked) {
+                    if (!currentImage.isFavorite) {
+                        heartBurstOriginInRoot = favoriteButtonAnchorInRoot
+                    }
+                    onToggleFavorite(currentImage.id)
+                }
+            },
+            showSettledPill = !ambientLightEffectEnabled && !isViewerLocked && !dismissController.isInteractingOrDismissing,
+            pillBottomPaddingDp = if (!isFullScreen && lockConstraints.showStandardChrome) 88 else 28,
+            collectorState = heartCollectorState,
+            collectorBottomPaddingDp = collectorBottomPaddingDp,
+            modifier = Modifier.zIndex(50f)
+        )
+
+        if (!isViewerLocked && !dismissController.isInteractingOrDismissing) {
+            HeartCollectorDock(
+                state = heartCollectorState,
+                bottomPaddingDp = collectorBottomPaddingDp,
+                modifier = Modifier.zIndex(51f)
+            )
+        }
+
+        if (isApplyingWatermark) {
+            com.example.photo.ui.components.GlimpseProcessingStatusPill(
+                label = "Applying Stamp...",
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 92.dp)
+                    .zIndex(54f)
+            )
+        }
+
+        com.example.photo.ui.components.GlimpseGlassToastHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp)
+                .padding(bottom = 88.dp)
+                .zIndex(55f)
         )
+    }
+    }
+
+    // Inline Name / Merge Person Dialog for "Add name" avatars in Detail Sheet
+    val targetPersonForNaming = namingPersonTarget
+    if (targetPersonForNaming != null) {
+        val viewerHaptic = LocalHapticFeedback.current
+        val viewerCtx = LocalContext.current
+        val initialDraft = targetPersonForNaming.name.orEmpty()
+        var nameFieldValue by remember(targetPersonForNaming.personId) {
+            mutableStateOf(TextFieldValue(initialDraft, selection = TextRange(initialDraft.length)))
+        }
+        var pendingDuplicateMerge by remember(targetPersonForNaming.personId) { mutableStateOf<PersonCluster?>(null) }
+        val focusRequester = remember { FocusRequester() }
+        val mergeCandidates = remember(allPeople, targetPersonForNaming.personId, nameFieldValue.text) {
+            val q = nameFieldValue.text.trim().lowercase(Locale.ROOT)
+            allPeople.filter {
+                it.personId != targetPersonForNaming.personId &&
+                    it.isNamed &&
+                    (q.isBlank() || it.displayName.lowercase(Locale.ROOT).contains(q))
+            }.take(8)
+        }
+
+        LaunchedEffect(targetPersonForNaming.personId) {
+            runCatching { focusRequester.requestFocus() }
+        }
+
+        com.example.photo.ui.components.GlimpseAlertDialog(
+            onDismissRequest = {
+                pendingDuplicateMerge = null
+                namingPersonTarget = null
+            },
+            containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.surfaceElevated,
+            shape = RoundedCornerShape(AppRadii.cardLarge),
+            tonalElevation = 0.dp,
+            modifier = Modifier.border(
+                1.dp,
+                if (!colors.isDark) Color(0x1F000000) else colors.border,
+                RoundedCornerShape(AppRadii.cardLarge)
+            ),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, colors.border, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PersonCircularAvatar(
+                            avatarPath = targetPersonForNaming.avatarPath,
+                            fallbackItem = currentImage,
+                            sizeDp = 44
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Who is this?",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "Name or merge into an existing profile",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nameFieldValue,
+                        onValueChange = { nameFieldValue = it },
+                        placeholder = { Text("Enter name...", color = colors.textMuted) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary,
+                            focusedBorderColor = colors.textPrimary,
+                            unfocusedBorderColor = colors.border
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                    )
+
+                    if (onMergePeople != null && mergeCandidates.isNotEmpty()) {
+                        Text(
+                            text = "Or merge with existing person",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textSecondary
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(mergeCandidates, key = { it.personId }) { candidate ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .width(64.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            val srcId = targetPersonForNaming.personId
+                                            val dstId = candidate.personId
+                                            namingPersonTarget = null
+                                            onMergePeople.invoke(srcId, dstId)
+                                            scope.launch {
+                                                delay(180L)
+                                                detectedPeople = onLoadPeopleInImage?.invoke(currentImage.id).orEmpty()
+                                            }
+                                        }
+                                        .padding(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .border(1.dp, colors.border, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        PersonCircularAvatar(
+                                            avatarPath = candidate.effectiveAvatarPath,
+                                            fallbackItem = currentImage,
+                                            sizeDp = 44
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = candidate.displayName,
+                                        color = colors.textPrimary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = nameFieldValue.text.trim().isNotEmpty() && onRenamePerson != null,
+                    onClick = {
+                        val trimmed = nameFieldValue.text.trim()
+                        val pid = targetPersonForNaming.personId
+                        val duplicate = findDuplicateNamedCluster(
+                            clusters = allPeople,
+                            candidateName = trimmed,
+                            excludePersonId = pid
+                        )
+                        if (duplicate != null && onMergePeople != null) {
+                            pendingDuplicateMerge = duplicate
+                        } else if (duplicate == null) {
+                            namingPersonTarget = null
+                            onRenamePerson?.invoke(pid, trimmed)
+                            detectedPeople = detectedPeople.map {
+                                if (it.personId == pid) it.copy(name = trimmed) else it
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primaryButtonFill,
+                        contentColor = colors.primaryButtonContent
+                    )
+                ) { Text("Save Name") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (onPersonClick != null) {
+                        TextButton(onClick = {
+                            val pid = targetPersonForNaming.personId
+                            pendingDuplicateMerge = null
+                            namingPersonTarget = null
+                            onPersonClick.invoke(pid)
+                        }) {
+                            Text("Open Profile", color = colors.textPrimary)
+                        }
+                    }
+                    TextButton(onClick = {
+                        pendingDuplicateMerge = null
+                        namingPersonTarget = null
+                    }) {
+                        Text("Cancel", color = colors.textSecondary)
+                    }
+                }
+            }
+        )
+
+        pendingDuplicateMerge?.let { existingCluster ->
+            val existingLabel = existingCluster.name?.takeIf { it.isNotBlank() } ?: existingCluster.displayName
+            val sourceClusterMatch = allPeople.find { it.personId == targetPersonForNaming.personId }
+            val sourceCount = sourceClusterMatch?.count ?: 1
+            DuplicatePersonNameMergeDialog(
+                existingName = existingLabel,
+                existingPhotoCount = existingCluster.count,
+                sourcePhotoCount = sourceCount,
+                existingAvatar = {
+                    PersonCircularAvatar(
+                        avatarPath = existingCluster.effectiveAvatarPath,
+                        fallbackItem = existingCluster.coverItem,
+                        sizeDp = 56
+                    )
+                },
+                sourceAvatar = {
+                    PersonCircularAvatar(
+                        avatarPath = sourceClusterMatch?.effectiveAvatarPath ?: targetPersonForNaming.avatarPath,
+                        fallbackItem = currentImage,
+                        sizeDp = 56
+                    )
+                },
+                onConfirmMerge = {
+                    viewerHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    val srcId = targetPersonForNaming.personId
+                    val dstId = existingCluster.personId
+                    pendingDuplicateMerge = null
+                    namingPersonTarget = null
+                    onMergePeople?.invoke(srcId, dstId)
+                    Toast.makeText(viewerCtx, "Merged into $existingLabel", Toast.LENGTH_SHORT).show()
+                    scope.launch {
+                        delay(180L)
+                        detectedPeople = onLoadPeopleInImage?.invoke(currentImage.id).orEmpty()
+                    }
+                },
+                onCancelRename = {
+                    pendingDuplicateMerge = null
+                    val current = nameFieldValue.text
+                    nameFieldValue = TextFieldValue(current, selection = TextRange(0, current.length))
+                    runCatching { focusRequester.requestFocus() }
+                }
+            )
+        }
     }
 
     // Assign Category Dialog
@@ -1108,7 +3842,7 @@ fun ViewerScreen(
         var isCreatingNew by remember { mutableStateOf(false) }
         var categorySearchQuery by remember { mutableStateOf("") }
 
-        AlertDialog(
+        com.example.photo.ui.components.GlimpseAlertDialog(
             onDismissRequest = {
                 showCategoryDialog = false
                 isCreatingNew = false
@@ -1380,7 +4114,7 @@ fun ViewerScreen(
         var currentTags by remember(currentImage.id, currentImage.tags) { mutableStateOf(currentImage.tags) }
         var newTagInput by remember { mutableStateOf("") }
 
-        AlertDialog(
+        com.example.photo.ui.components.GlimpseAlertDialog(
             onDismissRequest = { showTagsDialog = false },
             containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.surfaceElevated,
             shape = RoundedCornerShape(AppRadii.cardLarge),
@@ -1600,251 +4334,23 @@ fun ViewerScreen(
         )
     }
 
-    // Collection Dialog (Add / Copy and Move)
+    // Unified Move / Copy Sheet: Collections + App Smart Categories + Full-System Folders (`103436.jpg`)
     if (showCollectionDialog) {
-        var isMoveMode by remember { mutableStateOf(false) }
-        var isCreatingCol by remember { mutableStateOf(false) }
-        var newColName by remember { mutableStateOf("") }
-
-        AlertDialog(
-            onDismissRequest = { showCollectionDialog = false },
-            containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.surfaceElevated,
-            shape = RoundedCornerShape(AppRadii.cardLarge),
-            tonalElevation = 0.dp,
-            modifier = Modifier.border(1.dp, if (!colors.isDark) Color(0x1F000000) else colors.border, RoundedCornerShape(AppRadii.cardLarge)),
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .background(if (!colors.isDark) Color(0x0F000000) else colors.cardFill, CircleShape)
-                            .border(1.dp, if (!colors.isDark) Color(0x1F000000) else colors.border, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Collections,
-                            contentDescription = null,
-                            tint = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = if (isMoveMode) "Move to Collection" else "Add to Collection",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary
-                    )
+        MoveToCollectionAndFolderSheet(
+            item = currentImage,
+            initialMoveMode = initialCollectionMoveMode,
+            collections = collections,
+            categories = categories,
+            onCreateCollection = onCreateCollection,
+            onAddToCollection = onAddToCollection,
+            onMoveToCollection = onMoveToCollection,
+            onAssignCategory = { id, catId -> onAssignCategory(id, catId) },
+            onCompletedToast = { toastMsg ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(toastMsg, duration = SnackbarDuration.Short)
                 }
             },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    // Segmented Mode Selector: Add vs Move
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CircleShape)
-                            .background(if (!colors.isDark) Color(0x0F000000) else colors.cardFill)
-                            .border(1.dp, if (!colors.isDark) Color(0x1F000000) else colors.border, CircleShape)
-                            .padding(2.dp)
-                    ) {
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { isMoveMode = false },
-                            shape = CircleShape,
-                            color = if (!isMoveMode) colors.primaryButtonFill else Color.Transparent
-                        ) {
-                            Text(
-                                text = "Add / Copy",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (!isMoveMode) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (!isMoveMode) colors.primaryButtonContent else (if (!colors.isDark) Color(0xFF374151) else colors.textSecondary),
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { isMoveMode = true },
-                            shape = CircleShape,
-                            color = if (isMoveMode) colors.primaryButtonFill else Color.Transparent
-                        ) {
-                            Text(
-                                text = "Move",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isMoveMode) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isMoveMode) colors.primaryButtonContent else (if (!colors.isDark) Color(0xFF374151) else colors.textSecondary),
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (isMoveMode) "Transfers this image into the chosen collection." else "Keeps existing collections and adds to the chosen collection.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary
-                    )
-                    Spacer(modifier = Modifier.height(AppSpacing.md))
-
-                    if (isCreatingCol) {
-                        OutlinedTextField(
-                            value = newColName,
-                            onValueChange = { newColName = it },
-                            label = { Text("Collection Name") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                                unfocusedBorderColor = if (!colors.isDark) Color(0x1F000000) else colors.border,
-                                focusedTextColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                                unfocusedTextColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                                focusedContainerColor = if (!colors.isDark) Color(0x0A000000) else colors.cardFill,
-                                unfocusedContainerColor = if (!colors.isDark) Color(0x0A000000) else colors.cardFill,
-                                focusedLabelColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                                unfocusedLabelColor = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary,
-                                cursorColor = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(AppSpacing.xs))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(onClick = { isCreatingCol = false }) {
-                                Text("Back to list", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textSecondary)
-                            }
-                            Button(
-                                onClick = {
-                                    val trimmed = newColName.trim()
-                                    if (trimmed.isNotBlank()) {
-                                        val created = onCreateCollection(trimmed)
-                                        if (isMoveMode) {
-                                            onMoveToCollection(currentImage.id, created.id)
-                                        } else {
-                                            onAddToCollection(currentImage.id, created.id)
-                                        }
-                                        showCollectionDialog = false
-                                        Toast.makeText(context, "Saved to collection '$trimmed'", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                enabled = newColName.isNotBlank(),
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.primaryButtonFill,
-                                    contentColor = colors.primaryButtonContent
-                                )
-                            ) {
-                                Text("Create & Add")
-                            }
-                        }
-                    } else {
-                        val availableCollections = collections.filterNot { it.isFavoriteCollection || it.isTaggedCollection }
-                        if (availableCollections.isNotEmpty()) {
-                            availableCollections.forEach { col ->
-                                val isAlreadyIn = col.id in currentImage.collectionIds
-                                val rowCardBg = if (isAlreadyIn) {
-                                    if (!colors.isDark) Color(0x12000000) else colors.surfaceElevated
-                                } else {
-                                    if (!colors.isDark) Color(0x08000000) else colors.cardFill
-                                }
-                                val rowBorder = if (isAlreadyIn) {
-                                    if (!colors.isDark) Color(0x33000000) else colors.textPrimary.copy(alpha = 0.3f)
-                                } else {
-                                    if (!colors.isDark) Color(0x1A000000) else colors.border
-                                }
-
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            if (isMoveMode) {
-                                                onMoveToCollection(currentImage.id, col.id)
-                                                Toast.makeText(context, "Moved to ${col.name}", Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                onAddToCollection(currentImage.id, col.id)
-                                                Toast.makeText(context, "Added to ${col.name}", Toast.LENGTH_SHORT).show()
-                                            }
-                                            showCollectionDialog = false
-                                        }
-                                        .padding(vertical = 4.dp),
-                                    shape = RoundedCornerShape(AppRadii.card),
-                                    color = rowCardBg,
-                                    border = BorderStroke(1.dp, rowBorder)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = AppIcons.Collections,
-                                                contentDescription = null,
-                                                tint = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(AppSpacing.sm))
-                                            Column {
-                                                Text(
-                                                    text = col.name,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = if (isAlreadyIn) FontWeight.SemiBold else FontWeight.Normal,
-                                                    color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary
-                                                )
-                                                if (col.description.isNotBlank()) {
-                                                    Text(
-                                                        text = col.description,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Text(
-                                            text = "${col.imageCount} items",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Text(
-                                text = "No collections created yet.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (!colors.isDark) Color(0xFF4B5563) else colors.textSecondary
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(AppSpacing.sm))
-                        TextButton(
-                            onClick = { isCreatingCol = true },
-                            modifier = Modifier.align(Alignment.End)
-                        ) {
-                            Text("+ Create New Collection", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textPrimary)
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showCollectionDialog = false }) {
-                    Text("Close", color = if (!colors.isDark) Color(0xFF0A0A0A) else colors.textSecondary)
-                }
-            }
+            onDismiss = { showCollectionDialog = false }
         )
     }
 
@@ -1856,7 +4362,7 @@ fun ViewerScreen(
         var categorySearchQuery by remember { mutableStateOf("") }
         var notes by remember { mutableStateOf("") }
 
-        AlertDialog(
+        com.example.photo.ui.components.GlimpseAlertDialog(
             onDismissRequest = { showFeedbackDialog = false },
             containerColor = if (!colors.isDark) Color(0xFFFFFFFF) else colors.surfaceElevated,
             shape = RoundedCornerShape(AppRadii.cardLarge),
@@ -2152,10 +4658,813 @@ fun ViewerScreen(
             onDismiss = { showDeleteConfirm = false }
         )
     }
+
+    // Permanent Delete Confirmation (from Recycle Bin or "Delete from device")
+    if (showPermanentDeleteConfirm) {
+        ConfirmationDialog(
+            title = "Permanently delete from device?",
+            message = "This item will be permanently erased from device storage. This action cannot be undone.",
+            confirmLabel = "Delete Forever",
+            isDestructive = true,
+            onConfirm = {
+                onPermanentlyDelete?.invoke(currentImage.id)
+                showPermanentDeleteConfirm = false
+                onBackClick()
+            },
+            onDismiss = { showPermanentDeleteConfirm = false }
+        )
+    }
+
+    if (showPdfPptDialog) {
+        val defaultTitle = remember(currentImage.filename) {
+            currentImage.filename.substringBeforeLast('.').ifBlank { "Glimpse_Document" }
+        }
+        PdfOrPptxExportDialog(
+            initialTitle = defaultTitle,
+            isExporting = isExportingDoc,
+            onExportFormat = { format, title ->
+                showPdfPptDialog = false
+                val cleanBase = com.example.photo.engine.viewer.SystemFolderBrowser
+                    .sanitizeExportBaseName(title, format.extension)
+                    .ifBlank { defaultTitle }
+                pendingPdfPptExportConfig = format to cleanBase
+            },
+            onDismiss = { showPdfPptDialog = false }
+        )
+    }
+
+    pendingPdfPptExportConfig?.let { (exportFormat, chosenBaseTitle) ->
+        PdfExportLocationSheet(
+            defaultBaseFileName = chosenBaseTitle,
+            exportFormat = exportFormat,
+            prepareBitmap = {
+                DocumentScannerProcessor.loadSourceBitmap(context, currentImage, maxDim = 2048)
+            },
+            onExported = { res ->
+                pendingPdfPptExportConfig = null
+                scope.launch {
+                    val action = snackbarHostState.showSnackbar(
+                        message = "Saved ${res.displayName} to ${res.folderDisplay}",
+                        actionLabel = "Share",
+                        duration = SnackbarDuration.Long
+                    )
+                    if (action == SnackbarResult.ActionPerformed) {
+                        runCatching {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = res.mimeType
+                                putExtra(Intent.EXTRA_STREAM, res.uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share ${res.displayName}"))
+                        }
+                    }
+                }
+            },
+            onError = { msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { pendingPdfPptExportConfig = null }
+        )
+    }
+
+    if (showRenameDialog) {
+        val siblingNames = remember(currentImage.id, currentImage.filePath, currentImage.filename, pagerItems) {
+            MediaRenameRepository.collectSiblingFilenames(
+                targetFilePath = currentImage.filePath,
+                targetFilename = currentImage.filename,
+                items = pagerItems
+            )
+        }
+        RenameMediaDialog(
+            currentFilename = currentImage.filename,
+            existingSiblingNames = siblingNames,
+            onConfirmRename = { requestedBase ->
+                showRenameDialog = false
+                if (com.example.photo.engine.storage.MediaStorageManager.shouldShowOneTimeAllFilesPrompt(
+                        hasPromptedBefore = appPrefs.hasPromptedAllFilesAccess(),
+                        allFilesGranted = com.example.photo.engine.storage.MediaStorageManager.hasAllFilesAccess()
+                    )
+                ) {
+                    appPrefs.setHasPromptedAllFilesAccess(true)
+                    pendingRenameAfterPrompt = requestedBase
+                    showAllFilesRenamePrompt = true
+                } else {
+                    performRenameAsync(requestedBase)
+                }
+            },
+            onDismiss = { showRenameDialog = false }
+        )
+    }
+
+    if (showAllFilesRenamePrompt) {
+        com.example.photo.ui.components.AllFilesAccessOneTimePromptDialog(
+            onGrantOnce = {
+                showAllFilesRenamePrompt = false
+                runCatching {
+                    allFilesAccessRenameLauncher.launch(
+                        com.example.photo.engine.storage.MediaStorageManager.createAllFilesAccessSettingsIntent(context)
+                    )
+                }.onFailure {
+                    val pending = pendingRenameAfterPrompt
+                    pendingRenameAfterPrompt = null
+                    if (pending != null) performRenameAsync(pending)
+                }
+            },
+            onContinueWithStandard = {
+                showAllFilesRenamePrompt = false
+                val pending = pendingRenameAfterPrompt
+                pendingRenameAfterPrompt = null
+                if (pending != null) performRenameAsync(pending)
+            },
+            onDismiss = {
+                showAllFilesRenamePrompt = false
+                val pending = pendingRenameAfterPrompt
+                pendingRenameAfterPrompt = null
+                if (pending != null) performRenameAsync(pending)
+            }
+        )
+    }
+
+    // About / Media Details Liquid Glass Sheet
+    if (showAboutSheet) {
+        val catLabel = categories.find { it.id == currentImage.categoryId }?.name ?: currentImage.categoryId ?: "Uncategorized"
+        val cleanTags = remember(currentImage.id, currentImage.tags) {
+            com.example.photo.engine.intelligence.OcrTagCleaner.sanitizeTags(currentImage.tags)
+        }
+        val aboutLabelColor = Color(0xFFA1A1AA)
+        val aboutValueColor = Color(0xFFF4F4F6)
+        com.example.photo.ui.components.GlimpseAlertDialog(
+            onDismissRequest = { showAboutSheet = false },
+            containerColor = Color(0xF018181D),
+            titleContentColor = Color.White,
+            textContentColor = aboutValueColor,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp)),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Info, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("About", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            MetaRow("Filename", currentImage.filename, labelColor = aboutLabelColor, valueColor = aboutValueColor)
+                        }
+                        if (!currentImage.isRecycled && onRenameMedia != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF38BDF8).copy(alpha = 0.16f))
+                                    .border(1.dp, Color(0xFF7DD3FC).copy(alpha = 0.35f), CircleShape)
+                                    .clickable {
+                                        showAboutSheet = false
+                                        showRenameDialog = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DriveFileRenameOutline,
+                                    contentDescription = "Rename",
+                                    tint = Color(0xFF7DD3FC),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Rename", color = Color(0xFF7DD3FC), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    val origDateMs = currentImage.originalDateTaken
+                    val hasEditedDate = origDateMs != null && origDateMs != currentImage.dateAdded
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            MetaRow(
+                                label = if (hasEditedDate) "Edited Date" else "Date",
+                                value = if (hasEditedDate) formattedDate else (exifDetails?.dateTakenExif ?: formattedDate),
+                                labelColor = aboutLabelColor,
+                                valueColor = aboutValueColor
+                            )
+                        }
+                        if (!currentImage.isRecycled) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF38BDF8).copy(alpha = 0.16f))
+                                    .border(1.dp, Color(0xFF7DD3FC).copy(alpha = 0.35f), CircleShape)
+                                    .clickable {
+                                        showAboutSheet = false
+                                        showExifEditorSheet = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.EditCalendar,
+                                    contentDescription = "Edit Date",
+                                    tint = Color(0xFF7DD3FC),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Edit", color = Color(0xFF7DD3FC), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    if (hasEditedDate && origDateMs != null) {
+                        val origFormatted = remember(origDateMs) {
+                            SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(origDateMs))
+                        }
+                        MetaRow("Original Date", origFormatted, labelColor = aboutLabelColor, valueColor = aboutValueColor)
+                    }
+                    MetaRow("Resolution", currentImage.resolutionString, labelColor = aboutLabelColor, valueColor = aboutValueColor)
+                    MetaRow("File Size", currentImage.formattedSize, labelColor = aboutLabelColor, valueColor = aboutValueColor)
+                    MetaRow("Category", catLabel, labelColor = aboutLabelColor, valueColor = aboutValueColor)
+                    MetaRow(
+                        label = "Tags",
+                        value = if (cleanTags.isNotEmpty()) cleanTags.joinToString(", ") else "None",
+                        labelColor = aboutLabelColor,
+                        valueColor = if (cleanTags.isNotEmpty()) aboutValueColor else aboutLabelColor
+                    )
+                    exifDetails?.cameraModel?.let { MetaRow("Camera", it, labelColor = aboutLabelColor, valueColor = aboutValueColor) }
+                    exifDetails?.gpsLocation?.let { MetaRow("Location", it, labelColor = aboutLabelColor, valueColor = aboutValueColor) }
+                    if (currentImage.filePath.isNotBlank()) {
+                        MetaRow("Storage Path", currentImage.filePath, labelColor = aboutLabelColor, valueColor = aboutValueColor)
+                    }
+                    if (!currentImage.isRecycled && onSetAutoExpire != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        AutoExpireAboutToggleRow(
+                            item = currentImage,
+                            onToggleAutoExpire = { enabled ->
+                                onSetAutoExpire(currentImage.id, enabled)
+                                Toast.makeText(
+                                    context,
+                                    if (enabled) "Auto-Expire enabled" else "Saved permanently",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
+                    }
+                    if (!currentImage.isRecycled && onToggleEmergencyIce != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        EmergencyIceToggleRow(
+                            item = currentImage,
+                            onToggleIce = { ice ->
+                                onToggleEmergencyIce(currentImage.id, ice)
+                                Toast.makeText(
+                                    context,
+                                    if (ice) "Tagged as Emergency ICE Card" else "Removed from Emergency ICE",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
+                    }
+                    if (onVerifyAuthenticity != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        ProofOfAuthenticityCard(
+                            item = currentImage,
+                            onVerifyAuthenticity = onVerifyAuthenticity
+                        )
+                    }
+                    if (!currentImage.ocrText.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("Detected Text Summary", color = Color(0xFFA1A1AA), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF18191E))
+                                .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(12.dp))
+                                .padding(10.dp)
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = currentImage.ocrText.take(600),
+                                    color = Color(0xFFE4E4E7),
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (!currentImage.ocrText.isNullOrBlank()) {
+                    TextButton(onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("OCR Text", currentImage.ocrText))
+                        Toast.makeText(context, "Text copied", Toast.LENGTH_SHORT).show()
+                    }) {
+                        Text("Copy Text", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAboutSheet = false }) {
+                    Text("Close", color = Color(0xFFD4D4D8), fontWeight = FontWeight.Medium)
+                }
+            }
+        )
+    }
+
+    // Glimpse Lens (Offline OCR + QR/Barcode + Faces) Sheet
+    if (showGlimpseLensSheet) {
+        com.example.photo.ui.components.GlimpseAlertDialog(
+            onDismissRequest = { showGlimpseLensSheet = false },
+            containerColor = Color(0xFF101014),
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp)),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.DocumentScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Glimpse Lens", color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (isScanningLens) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        ) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            Text("Scanning text, QR codes & faces offline...", color = Color(0xFFD4D4D8), fontSize = 13.sp)
+                        }
+                    } else {
+                        val lens = glimpseLensResult
+                        if (detectedPeople.isNotEmpty()) {
+                            Text(
+                                text = "Detected People (${detectedPeople.size})",
+                                color = Color(0xFFA1A1AA),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(detectedPeople, key = { it.personId }) { person ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0xFF1C1F24),
+                                        border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+                                        modifier = Modifier.clickable {
+                                            showGlimpseLensSheet = false
+                                            onPersonClick?.invoke(person.personId)
+                                        }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+                                        ) {
+                                            PersonCircularAvatar(
+                                                avatarPath = person.avatarPath,
+                                                fallbackItem = currentImage,
+                                                sizeDp = 24
+                                            )
+                                            Text(
+                                                text = person.name?.takeIf { it.isNotBlank() } ?: "Add name",
+                                                color = Color.White,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (lens != null && lens.codes.isNotEmpty()) {
+                            Text(
+                                text = "QR & Barcodes (${lens.codes.size})",
+                                color = Color(0xFFA1A1AA),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            lens.codes.forEach { code ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0xFF18191E),
+                                    border = BorderStroke(1.dp, Color(0x2EFFFFFF)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (code.kind == LensBarcodeKind.URL || code.kind == LensBarcodeKind.UPI) {
+                                                try {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(code.rawValue)).apply {
+                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        }
+                                                    )
+                                                } catch (_: Exception) {
+                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                    cm.setPrimaryClip(ClipData.newPlainText("Code", code.rawValue))
+                                                    Toast.makeText(context, "Copied code", Toast.LENGTH_SHORT).show()
+                                                }
+                                            } else {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                cm.setPrimaryClip(ClipData.newPlainText("Code", code.rawValue))
+                                                Toast.makeText(context, "Copied QR/Barcode text", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text(
+                                            text = when (code.kind) {
+                                                LensBarcodeKind.URL -> "Open Link"
+                                                LensBarcodeKind.UPI -> "Open UPI Link"
+                                                LensBarcodeKind.TEXT -> "Tap to Copy Code"
+                                            },
+                                            color = Color(0xFF93C5FD),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = code.displayLabel,
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (lens != null && lens.recognizedText.isNotBlank()) {
+                            Text(
+                                text = "Extracted Text",
+                                color = Color(0xFFA1A1AA),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF18191E))
+                                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(12.dp))
+                                    .padding(10.dp)
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = lens.recognizedText,
+                                        color = Color.White,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        } else if ((lens == null || lens.codes.isEmpty()) && detectedPeople.isEmpty()) {
+                            Text(
+                                text = "No text, QR codes, or faces found in this image.",
+                                color = Color(0xFFA1A1AA),
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                val text = glimpseLensResult?.recognizedText.orEmpty()
+                if (text.isNotBlank()) {
+                    Button(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Glimpse Lens Text", text))
+                            Toast.makeText(context, "Copied extracted text", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                    ) {
+                        Text("Copy All Text", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGlimpseLensSheet = false }) {
+                    Text("Close", color = Color(0xFFA1A1AA))
+                }
+            }
+        )
+    }
+
+    // 1-Tap Smart Subject Cutout & Sticker Maker Overlay
+    SubjectCutoutOverlay(
+        visible = showSubjectCutoutOverlay,
+        isExtracting = isCutoutExtracting,
+        cutoutResult = cutoutResult,
+        onCopySticker = { res ->
+            val copied = SubjectCutoutEngine.copyStickerToClipboard(context, res)
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    message = if (copied) "Sticker copied to clipboard" else "Could not copy sticker",
+                    duration = SnackbarDuration.Short
+                )
+            }
+        },
+        onSaveSticker = { res ->
+            scope.launch {
+                val uri = SubjectCutoutEngine.saveStickerPngToPictures(
+                    context = context,
+                    cutoutBitmap = res.cutoutBitmap,
+                    baseName = currentImage.filename.substringBeforeLast('.')
+                )
+                if (uri != null) {
+                    withContext(Dispatchers.IO) {
+                        MediaRepository.getInstance(context).insertOptimisticSavedCopyFromUri(uri.toString())
+                    }
+                    snackbarHostState.showSnackbar(
+                        message = "Saved sticker to Pictures/Glimpse_Stickers",
+                        duration = SnackbarDuration.Short
+                    )
+                } else {
+                    Toast.makeText(context, "Failed to save sticker PNG", Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
+        onShareSticker = { res ->
+            SubjectCutoutEngine.launchShareStickerIntent(context, res.contentUri)
+        },
+        onDismiss = {
+            showSubjectCutoutOverlay = false
+            isCutoutExtracting = false
+            cutoutResult = null
+        }
+    )
+
+    // Interactive Auto-Perspective Document Scanner & Shadow Remover Modal
+    if (showDocumentScannerModal) {
+        DocumentScannerModal(
+            item = currentImage,
+            onExported = { exported ->
+                showDocumentScannerModal = false
+                scope.launch {
+                    val isPdf = exported.mimeType == "application/pdf"
+                    val res = snackbarHostState.showSnackbar(
+                        message = "Saved ${exported.displayName} to ${exported.folderDisplay}",
+                        actionLabel = if (isPdf) "Open PDF" else null,
+                        duration = if (isPdf) SnackbarDuration.Long else SnackbarDuration.Short
+                    )
+                    if (isPdf && res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                        val opened = com.example.photo.engine.viewer.SystemFolderBrowser.openPdfUri(context, exported.uri)
+                        if (!opened) {
+                            Toast.makeText(context, "No PDF viewer app found", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            },
+            onError = { msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showDocumentScannerModal = false }
+        )
+    }
+
+    // Burst & Near-Duplicate Stack AI Best-Shot Comparison Sheet
+    activeBurstSheetStack?.let { stack ->
+        BurstComparisonSheet(
+            stack = stack,
+            activeShotId = currentImage.id,
+            onSelectShot = { shot ->
+                activeBurstSheetStack = null
+                if (shot.id != currentImage.id) {
+                    val targetIdx = pagerItems.indexOfFirst { it.id == shot.id }
+                    if (targetIdx >= 0) {
+                        scope.launch { pagerState.scrollToPage(targetIdx) }
+                    } else {
+                        onNavigateToItem?.invoke(shot.id)
+                    }
+                }
+            },
+            onScrubToShot = { shot ->
+                if (shot.id != currentImage.id) {
+                    val targetIdx = pagerItems.indexOfFirst { it.id == shot.id }
+                    if (targetIdx >= 0) {
+                        scope.launch { pagerState.scrollToPage(targetIdx) }
+                    }
+                }
+            },
+            onKeepBestAndTrashRest = { bestId, trashIds ->
+                activeBurstSheetStack = null
+                trashIds.forEach { trashId ->
+                    onMoveToRecycleBin(trashId)
+                }
+                if (bestId != currentImage.id) {
+                    onNavigateToItem?.invoke(bestId)
+                }
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = "Kept Best Shot & moved ${trashIds.size} duplicate shots to Recycle Bin",
+                        duration = SnackbarDuration.Short
+                    )
+                }
+            },
+            onDismiss = { activeBurstSheetStack = null }
+        )
+    }
+
+    shareBundleGroup?.let { (groupTitle, bundleItems) ->
+        com.example.photo.ui.components.SmartShareBundleSheet(
+            groupTitle = groupTitle,
+            currentItem = currentImage,
+            bundleItems = bundleItems,
+            onShareSingle = { single -> ShareHelper.shareImages(context, listOf(single)) },
+            onShareBundle = { bundle -> ShareHelper.shareImages(context, bundle) },
+            onDismiss = { shareBundleGroup = null }
+        )
+    }
+
+    // AI Unblur & 2x/4x Detail Restorer Split-Slider Modal
+    if (showUnblurRestoreModal) {
+        UnblurRestoreModal(
+            item = currentImage,
+            onSavedCopy = { fileName ->
+                showUnblurRestoreModal = false
+                Toast.makeText(context, "Saved $fileName to Pictures/Glimpse", Toast.LENGTH_SHORT).show()
+            },
+            onError = { msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showUnblurRestoreModal = false }
+        )
+    }
+
+    // EXIF Date & GPS Location Fixer Sheet
+    if (showExifEditorSheet) {
+        ExifMetadataEditorSheet(
+            items = listOf(currentImage),
+            onUpdated = {
+                showExifEditorSheet = false
+                exifRefreshToken += 1
+            },
+            onDismiss = { showExifEditorSheet = false }
+        )
+    }
+
+    if (showMatchingVibesSheet) {
+        FindMatchingVibesSheet(
+            anchorItem = currentImage,
+            libraryItems = pagerItems,
+            onSelectItem = { chosen ->
+                onNavigateToItem?.invoke(chosen.id)
+            },
+            onDismiss = { showMatchingVibesSheet = false }
+        )
+    }
+
+    if (showSuperDocumentSheet) {
+        SuperDocumentStudioSheet(
+            item = currentImage,
+            onSavedSuperDoc = { res, newMediaId ->
+                showSuperDocumentSheet = false
+                if (newMediaId != null) {
+                    onNavigateToItem?.invoke(newMediaId)
+                }
+                scope.launch {
+                    val action = snackbarHostState.showSnackbar(
+                        message = "Saved ${res.displayName} to ${res.folderDisplay}",
+                        actionLabel = "Share",
+                        duration = SnackbarDuration.Long
+                    )
+                    if (action == SnackbarResult.ActionPerformed) {
+                        runCatching {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = res.mimeType
+                                putExtra(Intent.EXTRA_STREAM, res.uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share ${res.displayName}"))
+                        }
+                    }
+                }
+            },
+            onExportPdfRequested = { enhancedCopy ->
+                showSuperDocumentSheet = false
+                pendingSuperDocPdfBitmap = enhancedCopy
+            },
+            onDismiss = { showSuperDocumentSheet = false }
+        )
+    }
+
+    pendingSuperDocPdfBitmap?.let { docBmp ->
+        val defaultPdfName = remember(currentImage.filename) {
+            "${currentImage.filename.substringBeforeLast('.').ifBlank { "Glimpse" }}_SuperDoc"
+        }
+        PdfExportLocationSheet(
+            defaultBaseFileName = defaultPdfName,
+            exportFormat = com.example.photo.engine.viewer.ViewerExportFormat.PDF,
+            prepareBitmap = { docBmp },
+            onExported = { res ->
+                docBmp.takeIf { !it.isRecycled }?.recycle()
+                pendingSuperDocPdfBitmap = null
+                scope.launch {
+                    val action = snackbarHostState.showSnackbar(
+                        message = "Saved ${res.displayName} to ${res.folderDisplay}",
+                        actionLabel = "Share",
+                        duration = SnackbarDuration.Long
+                    )
+                    if (action == SnackbarResult.ActionPerformed) {
+                        runCatching {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = res.mimeType
+                                putExtra(Intent.EXTRA_STREAM, res.uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share ${res.displayName}"))
+                        }
+                    }
+                }
+            },
+            onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
+            onDismiss = {
+                docBmp.takeIf { !it.isRecycled }?.recycle()
+                pendingSuperDocPdfBitmap = null
+            }
+        )
+    }
+
+    if (showWatermarkDialog) {
+        com.example.photo.engine.editor.BatchWatermarkDialog(
+            items = listOf(currentImage),
+            onDismiss = { showWatermarkDialog = false },
+            onCompleted = { res ->
+                showWatermarkDialog = false
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = "Watermarked copy saved to ${res.folderDisplay}",
+                        duration = SnackbarDuration.Long
+                    )
+                }
+            },
+            onApplyNonBlocking = { config ->
+                showWatermarkDialog = false
+                isApplyingWatermark = true
+                val sourceItem = currentImage
+                scope.launch {
+                    val outUri = com.example.photo.engine.editor.BatchWatermarkStudio.applyWatermarkSingleFast(
+                        context = context,
+                        item = sourceItem,
+                        config = config
+                    )
+                    if (outUri != null) {
+                        val newItemId = withContext(Dispatchers.IO) {
+                            MediaRepository.getInstance(context).insertOptimisticSavedCopyFromUri(outUri.toString())?.id
+                        }
+                        isApplyingWatermark = false
+                        if (newItemId != null) {
+                            onNavigateToItem?.invoke(newItemId)
+                        }
+                        val action = snackbarHostState.showSnackbar(
+                            message = "Watermarked copy saved to Pictures/Glimpse_Watermarked",
+                            actionLabel = "Share",
+                            duration = SnackbarDuration.Long
+                        )
+                        if (action == SnackbarResult.ActionPerformed) {
+                            runCatching {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "image/jpeg"
+                                    putExtra(Intent.EXTRA_STREAM, outUri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share Watermarked Copy"))
+                            }
+                        }
+                    } else {
+                        isApplyingWatermark = false
+                        Toast.makeText(context, "Unable to export watermarked photo", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun MetaRow(label: String, value: String) {
+private fun MetaRow(
+    label: String,
+    value: String,
+    labelColor: Color? = null,
+    valueColor: Color? = null
+) {
     val colors = LocalAppColors.current
     Row(
         modifier = Modifier
@@ -2167,15 +5476,28 @@ private fun MetaRow(label: String, value: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-            color = colors.textSecondary,
-            modifier = Modifier.width(130.dp)
+            color = labelColor ?: colors.textSecondary,
+            modifier = Modifier.width(126.dp)
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
             fontWeight = FontWeight.Medium,
-            color = colors.textPrimary,
+            color = valueColor ?: colors.textPrimary,
             modifier = Modifier.weight(1f)
         )
+    }
+}
+
+fun resolveViewerContainingAlbums(
+    item: ScreenshotItem,
+    collections: List<CollectionItem>
+): List<CollectionItem> {
+    return collections.filter { col ->
+        !col.isHidden && when {
+            col.isFavoriteCollection -> item.isFavorite
+            col.isTaggedCollection || col.id == "col_tagged" -> item.tags.isNotEmpty()
+            else -> col.id in item.collectionIds
+        }
     }
 }
