@@ -4,12 +4,10 @@ import { useState } from "react";
 import {
   INSTALL_STEPS,
   MIN_ANDROID_VERSION,
-  RELEASE_ASSETS,
-  RELEASE_DATE,
-  RELEASE_VERSION,
   type AbiVariant,
 } from "@/data/releases";
 import type { DeviceInfo } from "@/hooks/useDeviceDetector";
+import { useGitHubReleases } from "@/hooks/useGitHubReleases";
 import { QrCodeCard } from "./QrCodeCard";
 import styles from "./DownloadHubContent.module.css";
 
@@ -18,6 +16,7 @@ interface DownloadHubContentProps {
 }
 
 export function DownloadHubContent({ device }: DownloadHubContentProps) {
+  const { latestVersion, latestDate, latestAssets } = useGitHubReleases();
   const [copiedId, setCopiedId] = useState<AbiVariant | null>(null);
   const [manualQrAbi, setManualQrAbi] = useState<AbiVariant | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -25,16 +24,16 @@ export function DownloadHubContent({ device }: DownloadHubContentProps) {
 
   const recommendedAbiId = device.ready
     ? device.recommendedAbi
-    : (RELEASE_ASSETS.find((a) => a.recommended)?.id ?? RELEASE_ASSETS[0].id);
+    : (latestAssets.find((a) => a.recommended)?.id ?? latestAssets[0].id);
   const visibleAssets = showAllBuilds
-    ? RELEASE_ASSETS
-    : RELEASE_ASSETS.filter((a) => a.id === recommendedAbiId);
-  const otherAssets = RELEASE_ASSETS.filter((a) => a.id !== recommendedAbiId);
+    ? latestAssets
+    : latestAssets.filter((a) => a.id === recommendedAbiId);
+  const otherAssets = latestAssets.filter((a) => a.id !== recommendedAbiId);
   const otherLabels = otherAssets.map((a) => a.label.split(" ")[0]).join(", ");
 
   const qrAbi = manualQrAbi ?? device.recommendedAbi;
   const qrAsset =
-    RELEASE_ASSETS.find((a) => a.id === qrAbi) ?? RELEASE_ASSETS[0];
+    latestAssets.find((a) => a.id === qrAbi) ?? latestAssets[0];
 
   const showQrOnDesktop = device.ready && !device.isMobile;
 
@@ -68,13 +67,13 @@ export function DownloadHubContent({ device }: DownloadHubContentProps) {
           </span>
           <h3 className={styles.bannerTitle}>
             {device.platform === "android"
-              ? `Best Match: ${device.recommendedAbi} (${RELEASE_VERSION})`
+              ? `Best Match: ${device.recommendedAbi} (${latestVersion})`
               : "Scan QR on Android or Download Signed APK Directly"}
           </h3>
           <p className={styles.bannerText}>
             {device.desktopHint
               ? device.desktopHint
-              : `Signed release builds for ${MIN_ANDROID_VERSION} (${RELEASE_DATE}). Every APK is R8-minified, Play-Protect clean, and verifiable via its SHA-256 checksum below.`}
+              : `Signed release builds for ${MIN_ANDROID_VERSION} (${latestDate}). Every APK is R8-minified, Play-Protect clean, and verifiable via its SHA-256 checksum below.`}
           </p>
         </div>
 
@@ -113,7 +112,7 @@ export function DownloadHubContent({ device }: DownloadHubContentProps) {
 
                 <div className={styles.abiMeta}>
                   <code className={styles.fileCode}>{asset.fileName}</code>
-                  <span>• {RELEASE_VERSION}</span>
+                  <span>• {latestVersion}</span>
                   <span>• {asset.sizeLabel}</span>
                 </div>
 

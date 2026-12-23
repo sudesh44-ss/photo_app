@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Glimpse</string>
+    <string name="nav_home">ہوم</string>
+    <string name="nav_library">لائبریری</string>
+    <string name="nav_search">تلاش</string>
+    <string name="nav_collections">فولڈرز</string>
+    <string name="settings_title">ترتیبات</string>
+    <string name="categories_title">زمرے</string>
+    <string name="smart_collections_title">سمارٹ مجموعے</string>
+    <string name="appearance_title">ظاہری شکل</string>
+    <string name="privacy_title">رازداری اور تحفظ</string>
+    <string name="language_title">زبان</string>
+    <string name="font_style_title">فونٹ انداز</string>
+    <string name="bug_report_title">بگ رپورٹ</string>
+    <string name="about_title">تعارف اور تشخیص</string>
+    <string name="action_cancel">منسوخ کریں</string>
+    <string name="action_save">محفوظ کریں</string>
+    <string name="action_close">بند کریں</string>
+    <string name="lang_tab_all">سب</string>
+    <string name="lang_tab_india">بھارت</string>
+    <string name="lang_tab_global">عالمی</string>
+    <string name="lang_search_hint">زبانیں تلاش کریں…</string>
+    <string name="lang_clear_search">تلاش صاف کریں</string>
+    <string name="lang_no_match">\"%1$s\" سے کوئی زبان نہیں ملی</string>
+    <string name="lang_system_default">سسٹم ڈیفالٹ</string>
+    <string name="lang_follow_device">ڈیوائس کی زبان استعمال کریں</string>
+</resources>

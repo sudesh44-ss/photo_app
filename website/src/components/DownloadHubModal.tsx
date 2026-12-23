@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
-import { RELEASE_VERSION } from "@/data/releases";
 import type { DeviceInfo } from "@/hooks/useDeviceDetector";
+import { useGitHubReleases } from "@/hooks/useGitHubReleases";
 import { DownloadHubContent } from "./DownloadHubContent";
 import { GlimpseLogo } from "./GlimpseLogo";
 import styles from "./DownloadHubModal.module.css";
@@ -18,6 +18,7 @@ export function DownloadHubModal({
   onClose,
   device,
 }: DownloadHubModalProps) {
+  const { latestVersion } = useGitHubReleases();
   useEffect(() => {
     if (!open) return;
 
@@ -55,7 +56,7 @@ export function DownloadHubModal({
                 <h2 id="download-hub-modal-title" className={styles.modalTitle}>
                   Download Glimpse
                 </h2>
-                <span className={styles.modalVersionBadge}>{RELEASE_VERSION}</span>
+                <span className={styles.modalVersionBadge}>{latestVersion}</span>
               </div>
               <p className={styles.modalSub}>
                 Signed Multi-ABI Android Release Hub

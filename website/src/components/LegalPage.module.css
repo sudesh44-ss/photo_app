@@ -1,6 +1,6 @@
 .page {
-  min-height: 100dvh;
-  padding: 96px 24px 72px;
+  min-height: 100%;
+  padding: 48px 24px 64px;
   background: var(--bg-canvas);
   color: var(--text-primary);
 }
@@ -77,14 +77,62 @@
 .cardStack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 22px;
 }
 
 .card {
   border: 1px solid var(--hairline);
   border-radius: 20px;
   background: var(--bg-elevated);
-  padding: 24px 26px;
+  padding: 26px 28px;
+}
+
+.previewWrap {
+  margin: 0 0 32px;
+}
+
+.previewCard {
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  background: var(--bg-elevated);
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.previewImage {
+  max-height: 420px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 14px;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.14));
+}
+
+.previewPlaceholder {
+  width: 100%;
+  min-height: 220px;
+  border-radius: 14px;
+  border: 1.5px dashed var(--hairline-strong);
+  background: var(--pill-bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+}
+
+.previewCaption {
+  margin-top: 10px;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--text-muted);
 }
 
 .sectionTitle {

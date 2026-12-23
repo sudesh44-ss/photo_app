@@ -75,7 +75,13 @@ fun FontStyleScreen(
         else AppFont.entries.filter { it.displayName.lowercase().contains(q) }
     }
 
-    val accentBlue = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val activePreset by com.example.photo.ui.theme.ThemePresetManager.presetFlow.collectAsState()
+    val accentBlue = when {
+        activePreset == com.example.photo.ui.theme.ThemePreset.EDITORIAL ->
+            if (colors.isDark) Color(0xFFE09F7D) else Color(0xFFA04E2B)
+        colors.isDark -> Color(0xFF38BDF8)
+        else -> Color(0xFF0284C7)
+    }
 
     Column(
         modifier = modifier

@@ -75,15 +75,6 @@ export default function TermsPage() {
             </p>
           </section>
         </div>
-
-        <div className={styles.footerNote}>
-          <span>© 2026 Glimpse</span>
-          <div style={{ display: "flex", gap: "18px" }}>
-            <Link href="/privacy">Privacy Policy</Link>
-            <Link href="/releases">Releases</Link>
-            <Link href="/">Home</Link>
-          </div>
-        </div>
       </div>
     </main>
   );

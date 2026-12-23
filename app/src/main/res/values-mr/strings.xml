@@ -16,4 +16,12 @@
     <string name="action_cancel">रद्द करा</string>
     <string name="action_save">जतन करा</string>
     <string name="action_close">बंद करा</string>
+    <string name="lang_tab_all">सर्व</string>
+    <string name="lang_tab_india">भारत</string>
+    <string name="lang_tab_global">जागतिक</string>
+    <string name="lang_search_hint">भाषा शोधा…</string>
+    <string name="lang_clear_search">शोध साफ करा</string>
+    <string name="lang_no_match">\"%1$s\" शी कोणतीही भाषा जुळली नाही</string>
+    <string name="lang_system_default">सिस्टम डीफॉल्ट</string>
+    <string name="lang_follow_device">डिव्हाइसच्या भाषेचे अनुसरण करा</string>
 </resources>

@@ -2,12 +2,42 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
 import { GITHUB_REPO_URL } from "@/data/releases";
+import type { ReleaseCategory } from "@/data/releasesArchive";
+import { useGitHubReleases } from "@/hooks/useGitHubReleases";
 import {
-  ARCHIVED_RELEASES,
-  type ReleaseCategory,
-} from "@/data/releasesArchive";
+  ReleaseImageCarousel,
+  type CarouselImage,
+} from "./ReleaseImageCarousel";
 import styles from "./ReleasesArchive.module.css";
+
+function extractImagesAndStrip(markdown: string): {
+  images: CarouselImage[];
+  cleanedMarkdown: string;
+} {
+  const images: CarouselImage[] = [];
+  const seen = new Set<string>();
+  const addImg = (src: string, alt: string) => {
+    const trimmed = src.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    images.push({ src: trimmed, alt: alt.trim() });
+  };
+
+  let cleaned = markdown.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, alt, url) => {
+    addImg(url, alt);
+    return "";
+  });
+  cleaned = cleaned.replace(/<img\s+[^>]*src=["']([^"']+)["'][^>]*>/gi, (tag, url) => {
+    const altMatch = tag.match(/alt=["']([^"']*)["']/i);
+    addImg(url, altMatch ? altMatch[1] : "");
+    return "";
+  });
+  return { images, cleanedMarkdown: cleaned.replace(/\n{3,}/g, "\n\n").trim() };
+}
 
 type FilterOption = "All" | ReleaseCategory;
 const FILTERS: readonly FilterOption[] = [
@@ -18,17 +48,15 @@ const FILTERS: readonly FilterOption[] = [
 ];
 
 export function ReleasesArchive() {
+  const { releases: allReleases } = useGitHubReleases();
   const [filter, setFilter] = useState<FilterOption>("All");
   const [query, setQuery] = useState("");
-  const [selectedVer, setSelectedVer] = useState(ARCHIVED_RELEASES[0].version);
-  const [activeChangelogTab, setActiveChangelogTab] = useState<
-    "Added" | "Improved" | "Fixed"
-  >("Added");
+  const [selectedVer, setSelectedVer] = useState(allReleases[0]?.version ?? "");
   const [copiedSha, setCopiedSha] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return ARCHIVED_RELEASES.filter((r) => {
+    return allReleases.filter((r) => {
       if (filter !== "All" && r.category !== filter) return false;
       if (!q) return true;
       const inLogs = r.changelog.some((g) =>
@@ -42,7 +70,7 @@ export function ReleasesArchive() {
         inLogs
       );
     });
-  }, [filter, query]);
+  }, [allReleases, filter, query]);
 
   const active =
     filtered.find((r) => r.version === selectedVer) ?? filtered[0] ?? null;
@@ -121,11 +149,7 @@ export function ReleasesArchive() {
                     key={rel.version}
                     type="button"
                     className={`${styles.rowBtn} ${isSelected ? styles.rowBtnActive : ""}`}
-                    onClick={() => {
-                      setSelectedVer(rel.version);
-                      const firstType = rel.changelog.find((g) => g.items.length > 0)?.type ?? "Added";
-                      setActiveChangelogTab(firstType);
-                    }}
+                    onClick={() => setSelectedVer(rel.version)}
                   >
                     <div className={styles.rowTop}>
                       <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -188,48 +212,44 @@ export function ReleasesArchive() {
                   ))}
                 </div>
 
-                {(() => {
-                  const nonEmptyGroups = active.changelog.filter((g) => g.items.length > 0);
-                  const currentGroup =
-                    nonEmptyGroups.find((g) => g.type === activeChangelogTab) ??
-                    nonEmptyGroups[0];
-                  if (!currentGroup) return null;
-                  return (
-                    <div className={styles.changelogTabsWrap}>
-                      <div
-                        className={styles.changelogTabBar}
-                        role="tablist"
-                        aria-label="Changelog categories"
-                      >
-                        {(["Added", "Improved", "Fixed"] as const).map((tabType) => {
-                          const group = nonEmptyGroups.find((g) => g.type === tabType);
-                          if (!group) return null;
-                          const isActive = currentGroup.type === tabType;
-                          return (
-                            <button
-                              key={tabType}
-                              type="button"
-                              role="tab"
-                              aria-selected={isActive}
-                              className={`${styles.changelogTab} ${
-                                isActive ? styles.changelogTabActive : ""
-                              }`}
-                              onClick={() => setActiveChangelogTab(tabType)}
-                            >
-                              <span>{tabType}</span>
-                              <span className={styles.changelogCount}>{group.items.length}</span>
-                            </button>
-                          );
-                        })}
+                {active.rawBody ? (
+                  (() => {
+                    const { images, cleanedMarkdown } = extractImagesAndStrip(active.rawBody);
+                    return (
+                      <>
+                        {images.length > 0 && <ReleaseImageCarousel images={images} />}
+                        <div className={styles.markdownBody}>
+                          <ReactMarkdown
+                            remarkPlugins={[remarkGfm]}
+                            rehypePlugins={[rehypeRaw]}
+                            components={{
+                              a: ({ href, children }) => (
+                                <a href={href} target="_blank" rel="noopener noreferrer">
+                                  {children}
+                                </a>
+                              ),
+                            }}
+                          >
+                            {cleanedMarkdown}
+                          </ReactMarkdown>
+                        </div>
+                      </>
+                    );
+                  })()
+                ) : (
+                  active.changelog
+                    .filter((g) => g.items.length > 0)
+                    .map((group) => (
+                      <div key={group.type}>
+                        <h3 className={styles.groupTitle}>{group.type}</h3>
+                        <ul className={styles.logList}>
+                          {group.items.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
                       </div>
-                      <ul className={styles.logList}>
-                        {currentGroup.items.map((item) => (
-                          <li key={item}>{item}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  );
-                })()}
+                    ))
+                )}
 
                 <div style={{ marginTop: 20 }}>
                   <a

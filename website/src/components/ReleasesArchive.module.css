@@ -1,6 +1,6 @@
 .page {
-  min-height: 100dvh;
-  padding: 96px 0 72px;
+  min-height: 100%;
+  padding: 48px 0 64px;
   background: var(--bg-canvas);
   color: var(--text-primary);
 }
@@ -296,6 +296,113 @@
   font-family: var(--font-mono), monospace;
   font-size: 10px;
   opacity: 0.72;
+}
+
+.markdownBody {
+  margin-top: 16px;
+  font-size: 13.8px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.markdownBody h1,
+.markdownBody h2,
+.markdownBody h3,
+.markdownBody h4 {
+  color: var(--text-primary);
+  font-weight: 700;
+  margin: 18px 0 8px;
+  line-height: 1.3;
+}
+
+.markdownBody h2 {
+  font-size: 16.5px;
+  color: var(--accent-clay);
+}
+
+.markdownBody h3 {
+  font-size: 14.5px;
+}
+
+.markdownBody p {
+  margin: 8px 0;
+}
+
+.markdownBody strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.markdownBody code {
+  font-family: var(--font-mono), monospace;
+  font-size: 0.78rem;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--code-bg);
+  border: 1px solid var(--hairline);
+  color: var(--text-primary);
+}
+
+.markdownBody pre {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--code-bg);
+  border: 1px solid var(--hairline);
+  overflow-x: auto;
+  margin: 12px 0;
+}
+
+.markdownBody pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.markdownBody ul,
+.markdownBody ol {
+  margin: 8px 0 12px;
+  padding-left: 20px;
+}
+
+.markdownBody li {
+  margin: 5px 0;
+}
+
+.markdownBody a {
+  color: var(--accent-clay);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.markdownBody img {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+  border-radius: 16px;
+  border: 1px solid var(--hairline);
+  background: var(--code-bg);
+  margin: 14px 0;
+}
+
+.markdownBody table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 14px 0;
+  font-size: 12.5px;
+}
+
+.markdownBody th,
+.markdownBody td {
+  border: 1px solid var(--hairline);
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.markdownBody th {
+  background: var(--code-bg);
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 .logList {

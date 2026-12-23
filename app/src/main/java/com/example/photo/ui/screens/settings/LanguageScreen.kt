@@ -70,10 +70,16 @@ fun LanguageScreen(
         AppLanguageManager.filterLanguages(activeTab, searchQuery)
     }
 
-    val accentColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
-    val trackFill = if (colors.isDark) Color(0xFF1C1C22) else Color(0xFFECEEF2)
-    val activePillFill = if (colors.isDark) Color.White else Color(0xFF111114)
-    val activePillText = if (colors.isDark) Color(0xFF111114) else Color.White
+    val activePreset by com.example.photo.ui.theme.ThemePresetManager.presetFlow.collectAsState()
+    val accentColor = when {
+        activePreset == com.example.photo.ui.theme.ThemePreset.EDITORIAL ->
+            if (colors.isDark) Color(0xFFE09F7D) else Color(0xFFA04E2B)
+        colors.isDark -> Color(0xFF38BDF8)
+        else -> Color(0xFF0284C7)
+    }
+    val trackFill = colors.surfaceElevated
+    val activePillFill = colors.primaryButtonFill
+    val activePillText = colors.primaryButtonContent
 
     Column(
         modifier = modifier
@@ -113,8 +119,13 @@ fun LanguageScreen(
                             .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center
                     ) {
+                        val tabLabel = when (tab) {
+                            LanguageTab.ALL -> androidx.compose.ui.res.stringResource(com.example.photo.R.string.lang_tab_all)
+                            LanguageTab.INDIA -> androidx.compose.ui.res.stringResource(com.example.photo.R.string.lang_tab_india)
+                            LanguageTab.GLOBAL -> androidx.compose.ui.res.stringResource(com.example.photo.R.string.lang_tab_global)
+                        }
                         Text(
-                            text = tab.label,
+                            text = tabLabel,
                             color = if (isSelected) activePillText else colors.textSecondary,
                             fontSize = 13.sp,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
@@ -129,7 +140,11 @@ fun LanguageScreen(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = {
-                    Text("Search languages...", color = colors.textSecondary, fontSize = 13.sp)
+                    Text(
+                        androidx.compose.ui.res.stringResource(com.example.photo.R.string.lang_search_hint),
+                        color = colors.textSecondary,
+                        fontSize = 13.sp
+                    )
                 },
                 leadingIcon = {
                     Icon(
@@ -144,7 +159,7 @@ fun LanguageScreen(
                         IconButton(onClick = { searchQuery = "" }) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Clear search",
+                                contentDescription = androidx.compose.ui.res.stringResource(com.example.photo.R.string.lang_clear_search),
                                 tint = colors.textSecondary,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -183,7 +198,7 @@ fun LanguageScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No languages match \"$searchQuery\"",
+                            text = androidx.compose.ui.res.stringResource(com.example.photo.R.string.lang_no_match, searchQuery),
                             color = colors.textSecondary,
                             fontSize = 13.5.sp
                         )
@@ -224,7 +239,9 @@ fun LanguageScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = language.englishName,
+                                        text = if (language.code == AppLanguageManager.SYSTEM_CODE) {
+                                            androidx.compose.ui.res.stringResource(com.example.photo.R.string.lang_system_default)
+                                        } else language.englishName,
                                         fontSize = 15.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = colors.textPrimary
@@ -246,7 +263,9 @@ fun LanguageScreen(
                                     }
                                 }
                                 Text(
-                                    text = language.nativeName,
+                                    text = if (language.code == AppLanguageManager.SYSTEM_CODE) {
+                                        androidx.compose.ui.res.stringResource(com.example.photo.R.string.lang_follow_device)
+                                    } else language.nativeName,
                                     fontSize = 12.5.sp,
                                     color = colors.textSecondary
                                 )

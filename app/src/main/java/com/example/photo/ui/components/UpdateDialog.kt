@@ -228,6 +228,10 @@ fun UpdateDialog(
                             )
                         )
                         Spacer(modifier = Modifier.height(8.dp))
+                        val blocks = androidx.compose.runtime.remember(uiState.release.releaseNotes) {
+                            parseChangelog(uiState.release.releaseNotes)
+                        }
+                        val codeBg = if (colors.isDark) Color(0x26FFFFFF) else Color(0x14000000)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -237,17 +241,60 @@ fun UpdateDialog(
                                 .border(1.dp, surfaceBorder, RoundedCornerShape(AppRadii.card))
                                 .padding(12.dp)
                         ) {
-                            Text(
-                                text = uiState.release.releaseNotes,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp,
-                                    color = colors.textSecondary
-                                ),
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .verticalScroll(rememberScrollState())
-                            )
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                blocks.forEachIndexed { idx, block ->
+                                    when (block) {
+                                        is ChangelogBlock.Heading -> {
+                                            Text(
+                                                text = formatInlineMarkdown(block.text, boldColor = colors.textPrimary, codeBgColor = codeBg),
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = accentGreen
+                                                ),
+                                                modifier = Modifier.padding(top = if (idx == 0) 0.dp else 6.dp)
+                                            )
+                                        }
+                                        is ChangelogBlock.Bullet -> {
+                                            Row(verticalAlignment = Alignment.Top) {
+                                                Text(
+                                                    text = "• ",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 13.sp,
+                                                        lineHeight = 19.sp,
+                                                        color = colors.textSecondary
+                                                    )
+                                                )
+                                                Text(
+                                                    text = formatInlineMarkdown(block.text, boldColor = colors.textPrimary, codeBgColor = codeBg),
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 13.sp,
+                                                        lineHeight = 19.sp,
+                                                        color = colors.textSecondary
+                                                    ),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                        is ChangelogBlock.Paragraph -> {
+                                            Text(
+                                                text = formatInlineMarkdown(block.text, boldColor = colors.textPrimary, codeBgColor = codeBg),
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 19.sp,
+                                                    color = colors.textSecondary
+                                                )
+                                            )
+                                        }
+                                        is ChangelogBlock.Image -> Unit
+                                    }
+                                }
+                            }
                         }
                     }
 

@@ -77,6 +77,12 @@ class SemanticVisionEngine(private val context: Context) {
 
     private val textEmbeddingCache = ConcurrentHashMap<String, FloatArray>()
 
+    // Pooled direct buffers reused under imageMutex / textMutex to avoid per-image native heap churn
+    private var pooledImagePixels: IntArray? = null
+    private var pooledImageInputBuffer: ByteBuffer? = null
+    private var pooledTextTokenBuffer: ByteBuffer? = null
+    private var pooledTextEosBuffer: ByteBuffer? = null
+
     @Volatile
     private var promptEmbeddingsCache: Map<String, FloatArray>? = null
 
@@ -204,17 +210,23 @@ class SemanticVisionEngine(private val context: Context) {
     }
 
     suspend fun encodeImage(bitmap: Bitmap): FloatArray = withContext(Dispatchers.Default) {
+        if (bitmap.isRecycled) return@withContext FloatArray(0)
         if (!ensureImageEncoder()) return@withContext FloatArray(0)
         imageMutex.withLock {
+            if (bitmap.isRecycled) return@withLock FloatArray(0)
             val interp = imageInterpreter ?: return@withLock FloatArray(0)
             val cropped = centerCropAndScale(bitmap, imageInputSize)
             try {
+                if (cropped.isRecycled) return@withLock FloatArray(0)
                 val pixelCount = imageInputSize * imageInputSize
-                val pixels = IntArray(pixelCount)
+                val pixels = pooledImagePixels?.takeIf { it.size == pixelCount }
+                    ?: IntArray(pixelCount).also { pooledImagePixels = it }
                 cropped.getPixels(pixels, 0, imageInputSize, 0, 0, imageInputSize, imageInputSize)
-                val inputBuf = ByteBuffer.allocateDirect(4 * 3 * pixelCount).apply {
-                    order(ByteOrder.nativeOrder())
-                }
+                val neededBytes = 4 * 3 * pixelCount
+                val inputBuf = pooledImageInputBuffer?.takeIf { it.capacity() == neededBytes }?.apply { clear() }
+                    ?: ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder()).also {
+                        pooledImageInputBuffer = it
+                    }
                 if (imageIsNchw) {
                     for (px in pixels) inputBuf.putFloat(((px shr 16) and 0xFF) / 255f)
                     for (px in pixels) inputBuf.putFloat(((px shr 8) and 0xFF) / 255f)
@@ -251,15 +263,20 @@ class SemanticVisionEngine(private val context: Context) {
             try {
                 val tokens = SpmTokenizer.encode(clean)
                 val eosPos = tokens.indexOf(SpmTokenizer.eosId).coerceIn(0, SpmTokenizer.CONTEXT_LENGTH - 1)
-                val tokenBuf = ByteBuffer.allocateDirect(SpmTokenizer.CONTEXT_LENGTH * 4)
-                    .order(ByteOrder.nativeOrder())
+                val neededTokenBytes = SpmTokenizer.CONTEXT_LENGTH * 4
+                val tokenBuf = pooledTextTokenBuffer?.takeIf { it.capacity() == neededTokenBytes }?.apply { clear() }
+                    ?: ByteBuffer.allocateDirect(neededTokenBytes).order(ByteOrder.nativeOrder()).also {
+                        pooledTextTokenBuffer = it
+                    }
                 for (i in 0 until SpmTokenizer.CONTEXT_LENGTH) tokenBuf.putInt(tokens[i])
                 tokenBuf.rewind()
 
-                val eosBuf = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).apply {
-                    putInt(eosPos)
-                    rewind()
-                }
+                val eosBuf = pooledTextEosBuffer?.apply { clear() }
+                    ?: ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).also {
+                        pooledTextEosBuffer = it
+                    }
+                eosBuf.putInt(eosPos)
+                eosBuf.rewind()
                 val inputs = arrayOfNulls<Any>(2)
                 inputs[textIdsInputIdx] = tokenBuf
                 inputs[textEosInputIdx] = eosBuf

@@ -16,4 +16,12 @@
     <string name="action_cancel">Cancelar</string>
     <string name="action_save">Guardar</string>
     <string name="action_close">Cerrar</string>
+    <string name="lang_tab_all">Todo</string>
+    <string name="lang_tab_india">India</string>
+    <string name="lang_tab_global">Global</string>
+    <string name="lang_search_hint">Buscar idiomas…</string>
+    <string name="lang_clear_search">Borrar búsqueda</string>
+    <string name="lang_no_match">Ningún idioma coincide con \"%1$s\"</string>
+    <string name="lang_system_default">Predeterminado</string>
+    <string name="lang_follow_device">Seguir idioma del dispositivo</string>
 </resources>

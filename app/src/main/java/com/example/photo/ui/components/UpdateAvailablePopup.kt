@@ -42,6 +42,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,6 +69,47 @@ private val MD_IMG_REGEX =
 private val HORIZONTAL_RULE_REGEX = """^(-{3,}|\*{3,})$""".toRegex()
 private val HEADING_PREFIX_REGEX = """^#+\s*""".toRegex()
 private val RESIDUAL_HTML_TAG_REGEX = """<[^>]+>""".toRegex()
+private val INLINE_MARKDOWN_REGEX = """\*\*(.+?)\*\*|`([^`]+)`""".toRegex()
+
+/**
+ * Converts basic inline Markdown (`**bold**` and `` `code` ``) into a Compose [AnnotatedString]
+ * so update dialogs never display raw asterisks or backticks.
+ */
+fun formatInlineMarkdown(
+    raw: String,
+    boldColor: Color = Color.Unspecified,
+    codeBgColor: Color = Color(0x26FFFFFF)
+): AnnotatedString = buildAnnotatedString {
+    var cursor = 0
+    for (match in INLINE_MARKDOWN_REGEX.findAll(raw)) {
+        if (match.range.first > cursor) {
+            append(raw.substring(cursor, match.range.first))
+        }
+        val boldGroup = match.groups[1]?.value
+        val codeGroup = match.groups[2]?.value
+        when {
+            boldGroup != null -> {
+                pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor))
+                append(boldGroup)
+                pop()
+            }
+            codeGroup != null -> {
+                pushStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        background = codeBgColor
+                    )
+                )
+                append(codeGroup)
+                pop()
+            }
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < raw.length) {
+        append(raw.substring(cursor))
+    }
+}
 
 /**
  * Parses GitHub Release notes into structured blocks, extracting both HTML `<img>` and
@@ -273,7 +318,7 @@ fun UpdateAvailablePopup(
                                 }
                                 is ChangelogBlock.Heading -> {
                                     Text(
-                                        text = block.text,
+                                        text = formatInlineMarkdown(block.text, boldColor = UpdateCoralAccent),
                                         color = UpdateCoralAccent,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -298,7 +343,7 @@ fun UpdateAvailablePopup(
                                             modifier = Modifier.width(12.dp)
                                         )
                                         Text(
-                                            text = block.text,
+                                            text = formatInlineMarkdown(block.text, boldColor = Color.White),
                                             color = Color(0xE6FFFFFF),
                                             fontSize = 12.sp,
                                             lineHeight = 17.sp,
@@ -308,7 +353,7 @@ fun UpdateAvailablePopup(
                                 }
                                 is ChangelogBlock.Paragraph -> {
                                     Text(
-                                        text = block.text,
+                                        text = formatInlineMarkdown(block.text, boldColor = Color.White),
                                         color = Color(0xCCFFFFFF),
                                         fontSize = 13.sp,
                                         lineHeight = 18.sp,

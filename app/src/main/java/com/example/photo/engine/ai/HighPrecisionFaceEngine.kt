@@ -178,14 +178,13 @@ class HighPrecisionFaceEngine(private val context: Context) {
         candidate: DetectedFaceCandidate,
         fallbackAlignedCrop: Bitmap? = null
     ): FloatArray = inferenceMutex.withLock {
+        if (sourceBitmap.isRecycled) return@withLock FloatArray(0)
         val extractor = FaceEmbeddingExtractor.getInstance(appContext)
-        val model = extractor.getOrLoadInterpreter() ?: return@withLock FloatArray(0)
-        val inputTensor = model.getInputTensor(0)
-        val layout = FaceEmbeddingExtractor.resolveInputLayout(inputTensor.shape())
+        val layout = extractor.getInputLayoutSafe() ?: return@withLock FloatArray(0)
         val inputSize = layout.inputSize
         val rawAligned = alignFace5Point(sourceBitmap, candidate, inputSize)
             ?: FaceAligner.alignFace(sourceBitmap, candidate, inputSize)
-            ?: fallbackAlignedCrop?.let {
+            ?: fallbackAlignedCrop?.takeIf { !it.isRecycled }?.let {
                 if (it.width == inputSize && it.height == inputSize) it
                 else Bitmap.createScaledBitmap(it, inputSize, inputSize, true)
             }
@@ -198,6 +197,7 @@ class HighPrecisionFaceEngine(private val context: Context) {
 
         val shouldRecycleAligned = alignedBitmap !== fallbackAlignedCrop
         try {
+            if (alignedBitmap.isRecycled) return@withLock FloatArray(0)
             val pixelCount = inputSize * inputSize
             val pixels = IntArray(pixelCount)
             alignedBitmap.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)

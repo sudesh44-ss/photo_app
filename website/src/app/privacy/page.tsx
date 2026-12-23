@@ -90,15 +90,6 @@ export default function PrivacyPage() {
             </p>
           </section>
         </div>
-
-        <div className={styles.footerNote}>
-          <span>© 2026 Glimpse</span>
-          <div style={{ display: "flex", gap: "18px" }}>
-            <Link href="/terms">Terms &amp; Conditions</Link>
-            <Link href="/releases">Releases</Link>
-            <Link href="/">Home</Link>
-          </div>
-        </div>
       </div>
     </main>
   );

@@ -16,4 +16,12 @@
     <string name="action_cancel">ரத்து செய்</string>
     <string name="action_save">சேமி</string>
     <string name="action_close">மூடு</string>
+    <string name="lang_tab_all">அனைத்தும்</string>
+    <string name="lang_tab_india">இந்தியா</string>
+    <string name="lang_tab_global">உலகளாவிய</string>
+    <string name="lang_search_hint">மொழிகளைத் தேடு…</string>
+    <string name="lang_clear_search">தேடலை அழி</string>
+    <string name="lang_no_match">\"%1$s\" உடன் மொழி இல்லை</string>
+    <string name="lang_system_default">கணினி இயல்புநிலை</string>
+    <string name="lang_follow_device">சாதன மொழியைப் பின்பற்றவும்</string>
 </resources>

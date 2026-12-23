@@ -137,23 +137,23 @@ fun PhotoTheme(
 
     val colorScheme: ColorScheme = when {
         isEditorial && !isDark -> lightColorScheme(
-            primary = Color(0xFF1C1917),
+            primary = Color(0xFF1C1914),
             onPrimary = Color(0xFFF6F0E4),
             primaryContainer = Color(0xFFE9E0CE),
-            onPrimaryContainer = Color(0xFF1C1917),
-            secondary = Color(0xFFE69F78),
-            onSecondary = Color(0xFF1C1917),
-            tertiary = Color(0xFF6EE7B7),
-            onTertiary = Color(0xFF1C1917),
+            onPrimaryContainer = Color(0xFF1C1914),
+            secondary = Color(0xFFA04E2B),
+            onSecondary = Color(0xFFFAF6EE),
+            tertiary = Color(0xFF2E6B56),
+            onTertiary = Color(0xFFFAF6EE),
             background = Color(0xFFF1EADC),
-            onBackground = Color(0xFF1C1917),
+            onBackground = Color(0xFF1C1914),
             surface = Color(0xFFF1EADC),
-            onSurface = Color(0xFF1C1917),
-            surfaceVariant = Color(0xFFF8F3E8),
-            onSurfaceVariant = Color(0xFF57534E),
-            outline = Color(0x1F1C1917),
-            outlineVariant = Color(0x141C1917),
-            surfaceContainer = Color(0xFFF8F3E8),
+            onSurface = Color(0xFF1C1914),
+            surfaceVariant = Color(0xFFFAF6EE),
+            onSurfaceVariant = Color(0xFF544D42),
+            outline = Color(0x241C1914),
+            outlineVariant = Color(0x1A1C1914),
+            surfaceContainer = Color(0xFFFAF6EE),
             surfaceContainerLow = Color(0xFFF1EADC),
             surfaceContainerHigh = Color(0xFFFFFDF8),
             surfaceContainerHighest = Color(0xFFFFFDF8),
@@ -161,26 +161,26 @@ fun PhotoTheme(
             onError = Color.White
         )
         isEditorial && isDark -> darkColorScheme(
-            primary = Color(0xFFF5EFE6),
-            onPrimary = Color(0xFF0E0E0C),
-            primaryContainer = Color(0xFF1E1D19),
-            onPrimaryContainer = Color(0xFFF5EFE6),
-            secondary = Color(0xFFE69F78),
-            onSecondary = Color(0xFF0E0E0C),
-            tertiary = Color(0xFF6EE7B7),
-            onTertiary = Color(0xFF0E0E0C),
-            background = Color(0xFF0E0E0C),
-            onBackground = Color(0xFFF5EFE6),
-            surface = Color(0xFF0E0E0C),
-            onSurface = Color(0xFFF5EFE6),
-            surfaceVariant = Color(0xFF161614),
+            primary = Color(0xFFF3EDE2),
+            onPrimary = Color(0xFF12100D),
+            primaryContainer = Color(0xFF211E1A),
+            onPrimaryContainer = Color(0xFFF3EDE2),
+            secondary = Color(0xFFE09F7D),
+            onSecondary = Color(0xFF12100D),
+            tertiary = Color(0xFF7EC8AD),
+            onTertiary = Color(0xFF12100D),
+            background = Color(0xFF0F0E0C),
+            onBackground = Color(0xFFF3EDE2),
+            surface = Color(0xFF0F0E0C),
+            onSurface = Color(0xFFF3EDE2),
+            surfaceVariant = Color(0xFF1B1915),
             onSurfaceVariant = Color(0xFFB8B0A2),
-            outline = Color(0x1AFFFFFF),
-            outlineVariant = Color(0x12FFFFFF),
-            surfaceContainer = Color(0xFF161614),
-            surfaceContainerLow = Color(0xFF0E0E0C),
-            surfaceContainerHigh = Color(0xFF1E1D19),
-            surfaceContainerHighest = Color(0xFF24231E),
+            outline = Color(0x21F3EDE2),
+            outlineVariant = Color(0x14F3EDE2),
+            surfaceContainer = Color(0xFF1B1915),
+            surfaceContainerLow = Color(0xFF0F0E0C),
+            surfaceContainerHigh = Color(0xFF211E1A),
+            surfaceContainerHighest = Color(0xFF28241F),
             error = StatusError,
             onError = Color.White
         )
@@ -315,23 +315,17 @@ fun PhotoTheme(
     val selectedAppFont by AppFontManager.selectedFontFlow.collectAsState()
     val selectedFontScale by AppFontManager.fontScaleFlow.collectAsState()
     val dynamicTypography = remember(context, selectedAppFont, selectedFontScale, isEditorial) {
-        val base = buildGlimpseTypography(
-            fontFamily = AppFontManager.resolveFontFamily(context, selectedAppFont),
-            fontScale = selectedFontScale
-        )
         if (isEditorial && selectedAppFont == AppFont.SYSTEM_DEFAULT) {
-            val serif = androidx.compose.ui.text.font.FontFamily.Serif
-            base.copy(
-                displayLarge = base.displayLarge.copy(fontFamily = serif),
-                displayMedium = base.displayMedium.copy(fontFamily = serif),
-                displaySmall = base.displaySmall.copy(fontFamily = serif),
-                headlineLarge = base.headlineLarge.copy(fontFamily = serif),
-                headlineMedium = base.headlineMedium.copy(fontFamily = serif),
-                headlineSmall = base.headlineSmall.copy(fontFamily = serif),
-                titleLarge = base.titleLarge.copy(fontFamily = serif)
+            buildGlimpseTypography(
+                fontFamily = AppFontManager.editorialSansFamily,
+                fontScale = selectedFontScale,
+                headingFontFamily = AppFontManager.editorialSerifFamily
             )
         } else {
-            base
+            buildGlimpseTypography(
+                fontFamily = AppFontManager.resolveFontFamily(context, selectedAppFont),
+                fontScale = selectedFontScale
+            )
         }
     }
 

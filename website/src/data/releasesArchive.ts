@@ -20,6 +20,7 @@ export interface ArchivedRelease {
   category: ReleaseCategory;
   isLatest?: boolean;
   summary: string;
+  rawBody?: string;
   githubUrl: string;
   sha256Preview: string;
   apkLinks: {

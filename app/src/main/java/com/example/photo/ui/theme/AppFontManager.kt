@@ -3,21 +3,20 @@ package com.example.photo.ui.theme
 import android.content.Context
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.googlefonts.Font
-import androidx.compose.ui.text.googlefonts.GoogleFont
 import androidx.compose.ui.unit.sp
+import com.example.photo.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Supported app-wide fonts: System Default plus 29 unique downloadable Google Fonts.
+ * Supported app-wide fonts: System Default plus 28 unique bundled offline Google Fonts.
  */
 enum class AppFont(val displayName: String, val googleFontName: String?) {
     SYSTEM_DEFAULT("System Default", null),
-    RANCHO("Rancho", "Rancho"),
     MOUSE_MEMOIRS("Mouse Memoirs", "Mouse Memoirs"),
     JOST("Jost", "Jost"),
     FACULTY_GLYPHIC("Faculty Glyphic", "Faculty Glyphic"),
@@ -54,9 +53,8 @@ enum class AppFont(val displayName: String, val googleFontName: String?) {
 }
 
 /**
- * Manages persisted font selection and provides downloadable Google Fonts via GMS.
- * Falls back safely to [FontFamily.Default] if font certificates are not yet configured
- * or if the device is offline.
+ * Manages persisted font selection and serves bundled offline `.ttf` font resources
+ * from `app/src/main/res/font/` with zero network or certificate requirements.
  */
 object AppFontManager {
     private const val PREFS_NAME = "glimpse_font_prefs"
@@ -78,6 +76,26 @@ object AppFontManager {
     private var initialized = false
 
     private val fontFamilyCache = HashMap<AppFont, FontFamily>()
+
+    /** Bundled Editorial Serif (`Instrument Serif`) matching glimpse.sudeshcreation.shop. */
+    val editorialSerifFamily: FontFamily by lazy {
+        FontFamily(
+            Font(R.font.instrument_serif_regular, FontWeight.Normal),
+            Font(R.font.instrument_serif_regular, FontWeight.Medium),
+            Font(R.font.instrument_serif_regular, FontWeight.SemiBold),
+            Font(R.font.instrument_serif_regular, FontWeight.Bold)
+        )
+    }
+
+    /** Bundled Editorial Sans (`Plus Jakarta Sans`) matching glimpse.sudeshcreation.shop. */
+    val editorialSansFamily: FontFamily by lazy {
+        FontFamily(
+            Font(R.font.plus_jakarta_sans_regular, FontWeight.Normal),
+            Font(R.font.plus_jakarta_sans_medium, FontWeight.Medium),
+            Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+            Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold)
+        )
+    }
 
     fun ensureInitialized(context: Context) {
         if (initialized) return
@@ -116,34 +134,184 @@ object AppFontManager {
         return (MIN_FONT_SCALE + steps * FONT_SCALE_STEP).coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
     }
 
+    private fun buildBundledFamily(appFont: AppFont): FontFamily = when (appFont) {
+        AppFont.SYSTEM_DEFAULT -> FontFamily.Default
+        AppFont.MOUSE_MEMOIRS -> FontFamily(
+            Font(R.font.mouse_memoirs_regular, FontWeight.Normal),
+            Font(R.font.mouse_memoirs_regular, FontWeight.Medium),
+            Font(R.font.mouse_memoirs_regular, FontWeight.SemiBold),
+            Font(R.font.mouse_memoirs_regular, FontWeight.Bold)
+        )
+        AppFont.JOST -> FontFamily(
+            Font(R.font.jost_regular, FontWeight.Normal),
+            Font(R.font.jost_medium, FontWeight.Medium),
+            Font(R.font.jost_semibold, FontWeight.SemiBold),
+            Font(R.font.jost_bold, FontWeight.Bold)
+        )
+        AppFont.FACULTY_GLYPHIC -> FontFamily(
+            Font(R.font.faculty_glyphic_regular, FontWeight.Normal),
+            Font(R.font.faculty_glyphic_regular, FontWeight.Medium),
+            Font(R.font.faculty_glyphic_regular, FontWeight.SemiBold),
+            Font(R.font.faculty_glyphic_regular, FontWeight.Bold)
+        )
+        AppFont.TRUCULENTA -> FontFamily(
+            Font(R.font.truculenta_regular, FontWeight.Normal),
+            Font(R.font.truculenta_medium, FontWeight.Medium),
+            Font(R.font.truculenta_semibold, FontWeight.SemiBold),
+            Font(R.font.truculenta_bold, FontWeight.Bold)
+        )
+        AppFont.CHICLE -> FontFamily(
+            Font(R.font.chicle_regular, FontWeight.Normal),
+            Font(R.font.chicle_regular, FontWeight.Medium),
+            Font(R.font.chicle_regular, FontWeight.SemiBold),
+            Font(R.font.chicle_regular, FontWeight.Bold)
+        )
+        AppFont.YANONE_KAFFEESATZ -> FontFamily(
+            Font(R.font.yanone_kaffeesatz_regular, FontWeight.Normal),
+            Font(R.font.yanone_kaffeesatz_medium, FontWeight.Medium),
+            Font(R.font.yanone_kaffeesatz_semibold, FontWeight.SemiBold),
+            Font(R.font.yanone_kaffeesatz_bold, FontWeight.Bold)
+        )
+        AppFont.FREEMAN -> FontFamily(
+            Font(R.font.freeman_regular, FontWeight.Normal),
+            Font(R.font.freeman_regular, FontWeight.Medium),
+            Font(R.font.freeman_regular, FontWeight.SemiBold),
+            Font(R.font.freeman_regular, FontWeight.Bold)
+        )
+        AppFont.FJALLA_ONE -> FontFamily(
+            Font(R.font.fjalla_one_regular, FontWeight.Normal),
+            Font(R.font.fjalla_one_regular, FontWeight.Medium),
+            Font(R.font.fjalla_one_regular, FontWeight.SemiBold),
+            Font(R.font.fjalla_one_regular, FontWeight.Bold)
+        )
+        AppFont.CAUSE -> FontFamily(
+            Font(R.font.cause_regular, FontWeight.Normal),
+            Font(R.font.cause_medium, FontWeight.Medium),
+            Font(R.font.cause_semibold, FontWeight.SemiBold),
+            Font(R.font.cause_bold, FontWeight.Bold)
+        )
+        AppFont.KURALE -> FontFamily(
+            Font(R.font.kurale_regular, FontWeight.Normal),
+            Font(R.font.kurale_regular, FontWeight.Medium),
+            Font(R.font.kurale_regular, FontWeight.SemiBold),
+            Font(R.font.kurale_regular, FontWeight.Bold)
+        )
+        AppFont.DEVONSHIRE -> FontFamily(
+            Font(R.font.devonshire_regular, FontWeight.Normal),
+            Font(R.font.devonshire_regular, FontWeight.Medium),
+            Font(R.font.devonshire_regular, FontWeight.SemiBold),
+            Font(R.font.devonshire_regular, FontWeight.Bold)
+        )
+        AppFont.BOOGALOO -> FontFamily(
+            Font(R.font.boogaloo_regular, FontWeight.Normal),
+            Font(R.font.boogaloo_regular, FontWeight.Medium),
+            Font(R.font.boogaloo_regular, FontWeight.SemiBold),
+            Font(R.font.boogaloo_regular, FontWeight.Bold)
+        )
+        AppFont.ARIMA -> FontFamily(
+            Font(R.font.arima_regular, FontWeight.Normal),
+            Font(R.font.arima_medium, FontWeight.Medium),
+            Font(R.font.arima_semibold, FontWeight.SemiBold),
+            Font(R.font.arima_bold, FontWeight.Bold)
+        )
+        AppFont.CAPRIOLA -> FontFamily(
+            Font(R.font.capriola_regular, FontWeight.Normal),
+            Font(R.font.capriola_regular, FontWeight.Medium),
+            Font(R.font.capriola_regular, FontWeight.SemiBold),
+            Font(R.font.capriola_regular, FontWeight.Bold)
+        )
+        AppFont.LATO -> FontFamily(
+            Font(R.font.lato_regular, FontWeight.Normal),
+            Font(R.font.lato_regular, FontWeight.Medium),
+            Font(R.font.lato_bold, FontWeight.SemiBold),
+            Font(R.font.lato_bold, FontWeight.Bold)
+        )
+        AppFont.JULIUS_SANS_ONE -> FontFamily(
+            Font(R.font.julius_sans_one_regular, FontWeight.Normal),
+            Font(R.font.julius_sans_one_regular, FontWeight.Medium),
+            Font(R.font.julius_sans_one_regular, FontWeight.SemiBold),
+            Font(R.font.julius_sans_one_regular, FontWeight.Bold)
+        )
+        AppFont.DYNAPUFF -> FontFamily(
+            Font(R.font.dynapuff_regular, FontWeight.Normal),
+            Font(R.font.dynapuff_medium, FontWeight.Medium),
+            Font(R.font.dynapuff_semibold, FontWeight.SemiBold),
+            Font(R.font.dynapuff_bold, FontWeight.Bold)
+        )
+        AppFont.ABORETO -> FontFamily(
+            Font(R.font.aboreto_regular, FontWeight.Normal),
+            Font(R.font.aboreto_regular, FontWeight.Medium),
+            Font(R.font.aboreto_regular, FontWeight.SemiBold),
+            Font(R.font.aboreto_regular, FontWeight.Bold)
+        )
+        AppFont.COMBO -> FontFamily(
+            Font(R.font.combo_regular, FontWeight.Normal),
+            Font(R.font.combo_regular, FontWeight.Medium),
+            Font(R.font.combo_regular, FontWeight.SemiBold),
+            Font(R.font.combo_regular, FontWeight.Bold)
+        )
+        AppFont.AMARANTE -> FontFamily(
+            Font(R.font.amarante_regular, FontWeight.Normal),
+            Font(R.font.amarante_regular, FontWeight.Medium),
+            Font(R.font.amarante_regular, FontWeight.SemiBold),
+            Font(R.font.amarante_regular, FontWeight.Bold)
+        )
+        AppFont.STAATLICHES -> FontFamily(
+            Font(R.font.staatliches_regular, FontWeight.Normal),
+            Font(R.font.staatliches_regular, FontWeight.Medium),
+            Font(R.font.staatliches_regular, FontWeight.SemiBold),
+            Font(R.font.staatliches_regular, FontWeight.Bold)
+        )
+        AppFont.PATHWAY_GOTHIC_ONE -> FontFamily(
+            Font(R.font.pathway_gothic_one_regular, FontWeight.Normal),
+            Font(R.font.pathway_gothic_one_regular, FontWeight.Medium),
+            Font(R.font.pathway_gothic_one_regular, FontWeight.SemiBold),
+            Font(R.font.pathway_gothic_one_regular, FontWeight.Bold)
+        )
+        AppFont.BOLDONSE -> FontFamily(
+            Font(R.font.boldonse_regular, FontWeight.Normal),
+            Font(R.font.boldonse_regular, FontWeight.Medium),
+            Font(R.font.boldonse_regular, FontWeight.SemiBold),
+            Font(R.font.boldonse_regular, FontWeight.Bold)
+        )
+        AppFont.LITER -> FontFamily(
+            Font(R.font.liter_regular, FontWeight.Normal),
+            Font(R.font.liter_regular, FontWeight.Medium),
+            Font(R.font.liter_regular, FontWeight.SemiBold),
+            Font(R.font.liter_regular, FontWeight.Bold)
+        )
+        AppFont.MONA_SANS -> FontFamily(
+            Font(R.font.mona_sans_regular, FontWeight.Normal),
+            Font(R.font.mona_sans_medium, FontWeight.Medium),
+            Font(R.font.mona_sans_semibold, FontWeight.SemiBold),
+            Font(R.font.mona_sans_bold, FontWeight.Bold)
+        )
+        AppFont.OVERPASS -> FontFamily(
+            Font(R.font.overpass_regular, FontWeight.Normal),
+            Font(R.font.overpass_medium, FontWeight.Medium),
+            Font(R.font.overpass_semibold, FontWeight.SemiBold),
+            Font(R.font.overpass_bold, FontWeight.Bold)
+        )
+        AppFont.PRAGATI_NARROW -> FontFamily(
+            Font(R.font.pragati_narrow_regular, FontWeight.Normal),
+            Font(R.font.pragati_narrow_regular, FontWeight.Medium),
+            Font(R.font.pragati_narrow_bold, FontWeight.SemiBold),
+            Font(R.font.pragati_narrow_bold, FontWeight.Bold)
+        )
+        AppFont.TUFFY -> FontFamily(
+            Font(R.font.tuffy_regular, FontWeight.Normal),
+            Font(R.font.tuffy_regular, FontWeight.Medium),
+            Font(R.font.tuffy_bold, FontWeight.SemiBold),
+            Font(R.font.tuffy_bold, FontWeight.Bold)
+        )
+    }
+
+    @Suppress("UNUSED_PARAMETER")
     fun resolveFontFamily(context: Context, appFont: AppFont): FontFamily {
-        val gName = appFont.googleFontName ?: return FontFamily.Default
         synchronized(fontFamilyCache) {
             fontFamilyCache[appFont]?.let { return it }
         }
-        val certArrayId = context.resources.getIdentifier(
-            "com_google_android_gms_fonts_certs",
-            "array",
-            context.packageName
-        )
-        if (certArrayId == 0) {
-            return FontFamily.Default
-        }
-        val provider = GoogleFont.Provider(
-            providerAuthority = "com.google.android.gms.fonts",
-            providerPackage = "com.google.android.gms",
-            certificates = certArrayId
-        )
-        val googleFont = GoogleFont(gName)
-        val family = runCatching {
-            FontFamily(
-                Font(googleFont = googleFont, fontProvider = provider, weight = FontWeight.Normal),
-                Font(googleFont = googleFont, fontProvider = provider, weight = FontWeight.Medium),
-                Font(googleFont = googleFont, fontProvider = provider, weight = FontWeight.SemiBold),
-                Font(googleFont = googleFont, fontProvider = provider, weight = FontWeight.Bold)
-            )
-        }.getOrElse { FontFamily.Default }
-
+        val family = buildBundledFamily(appFont)
         synchronized(fontFamilyCache) {
             fontFamilyCache[appFont] = family
         }
@@ -153,86 +321,93 @@ object AppFontManager {
 
 /**
  * Builds the Material 3 [Typography] hierarchy with the chosen [FontFamily] and [fontScale]
- * applied consistently across Display, Headline, Title, Body, and Label roles.
+ * applied cleanly across Heading, Subheading, Sub-subheading, Paragraph/Body, and Labels.
  */
 fun buildGlimpseTypography(
     fontFamily: FontFamily,
-    fontScale: Float = AppFontManager.DEFAULT_FONT_SCALE
+    fontScale: Float = AppFontManager.DEFAULT_FONT_SCALE,
+    headingFontFamily: FontFamily = fontFamily
 ): Typography {
     val s = fontScale.coerceIn(AppFontManager.MIN_FONT_SCALE, AppFontManager.MAX_FONT_SCALE)
     return Typography(
+        // Heading (28–32sp, Bold 700, -0.5sp tracking, 1.2x lineHeight)
         displayLarge = TextStyle(
-            fontFamily = fontFamily,
+            fontFamily = headingFontFamily,
             fontWeight = FontWeight.Bold,
             fontSize = (32f * s).sp,
-            lineHeight = (38f * s).sp,
-            letterSpacing = (-0.25).sp
+            lineHeight = (38.4f * s).sp,
+            letterSpacing = (-0.5).sp
         ),
         displayMedium = TextStyle(
-            fontFamily = fontFamily,
+            fontFamily = headingFontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = (28f * s).sp,
-            lineHeight = (34f * s).sp,
-            letterSpacing = (-0.2).sp
+            fontSize = (30f * s).sp,
+            lineHeight = (36f * s).sp,
+            letterSpacing = (-0.5).sp
         ),
         displaySmall = TextStyle(
-            fontFamily = fontFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = (24f * s).sp,
-            lineHeight = (30f * s).sp
+            fontFamily = headingFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (28f * s).sp,
+            lineHeight = (33.6f * s).sp,
+            letterSpacing = (-0.4).sp
         ),
         headlineLarge = TextStyle(
-            fontFamily = fontFamily,
+            fontFamily = headingFontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = (26f * s).sp,
-            lineHeight = (32f * s).sp,
-            letterSpacing = (-0.2).sp
+            fontSize = (28f * s).sp,
+            lineHeight = (33.6f * s).sp,
+            letterSpacing = (-0.5).sp
         ),
+        // Subheading (20–22sp, SemiBold 600, 1.25x lineHeight)
         headlineMedium = TextStyle(
-            fontFamily = fontFamily,
+            fontFamily = headingFontFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = (22f * s).sp,
-            lineHeight = (28f * s).sp,
-            letterSpacing = (-0.1).sp
+            lineHeight = (27.5f * s).sp,
+            letterSpacing = (-0.2).sp
         ),
         headlineSmall = TextStyle(
-            fontFamily = fontFamily,
+            fontFamily = headingFontFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = (18f * s).sp,
-            lineHeight = (24f * s).sp
+            fontSize = (20f * s).sp,
+            lineHeight = (25f * s).sp
         ),
         titleLarge = TextStyle(
-            fontFamily = fontFamily,
+            fontFamily = headingFontFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = (18f * s).sp,
-            lineHeight = (24f * s).sp
+            fontSize = (20f * s).sp,
+            lineHeight = (25f * s).sp
         ),
+        // Sub-subheading (16–17sp, Medium 500, 1.3x lineHeight)
         titleMedium = TextStyle(
             fontFamily = fontFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = (15f * s).sp,
-            lineHeight = (20f * s).sp
+            fontWeight = FontWeight.Medium,
+            fontSize = (17f * s).sp,
+            lineHeight = (22.1f * s).sp
         ),
         titleSmall = TextStyle(
             fontFamily = fontFamily,
             fontWeight = FontWeight.Medium,
-            fontSize = (13f * s).sp,
-            lineHeight = (18f * s).sp
+            fontSize = (16f * s).sp,
+            lineHeight = (20.8f * s).sp
         ),
+        // Paragraph / Body (14–15sp, Normal 400, 1.45x lineHeight)
         bodyLarge = TextStyle(
             fontFamily = fontFamily,
             fontWeight = FontWeight.Normal,
             fontSize = (15f * s).sp,
-            lineHeight = (22f * s).sp,
-            letterSpacing = 0.15.sp
+            lineHeight = (21.75f * s).sp,
+            letterSpacing = 0.1.sp
         ),
         bodyMedium = TextStyle(
             fontFamily = fontFamily,
             fontWeight = FontWeight.Normal,
-            fontSize = (13f * s).sp,
-            lineHeight = (18f * s).sp,
-            letterSpacing = 0.2.sp
+            fontSize = (14f * s).sp,
+            lineHeight = (20.3f * s).sp,
+            letterSpacing = 0.15.sp
         ),
+        // Labels / Captions (12–13sp)
         bodySmall = TextStyle(
             fontFamily = fontFamily,
             fontWeight = FontWeight.Normal,

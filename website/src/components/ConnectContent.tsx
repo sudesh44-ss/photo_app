@@ -17,15 +17,22 @@ interface LinkItem {
 
 const CONNECT_LINKS: readonly LinkItem[] = [
   {
-    title: "Official Website",
-    subtitle: "glimpse.sudeshcreation.shop",
-    href: "https://glimpse.sudeshcreation.shop",
-    badge: "W",
+    title: "GitHub Repository",
+    subtitle: "github.com/sudesh44-ss/photo_app • Source & releases",
+    href: "https://github.com/sudesh44-ss/photo_app",
+    badge: "GH",
+    iconSrc: "/Icons/github.png",
+  },
+  {
+    title: "Portfolio Website",
+    subtitle: "sudeshcreation.shop",
+    href: "https://sudeshcreation.shop/",
+    badge: "PF",
     iconSrc: "/Icons/website.png",
   },
   {
-    title: "GitHub",
-    subtitle: "github.com/sudesh44-ss • Source, releases & issues",
+    title: "GitHub Profile",
+    subtitle: "github.com/sudesh44-ss",
     href: "https://github.com/sudesh44-ss",
     badge: "GH",
     iconSrc: "/Icons/github.png",
@@ -41,6 +48,13 @@ const SOCIAL_LINKS: readonly LinkItem[] = [
     iconSrc: "/Icons/icons8-insta-100.png",
     qrSrc: "/qr/instagram.png",
     qrHandle: "@sudesh_surywanshi_",
+  },
+  {
+    title: "X (Twitter)",
+    subtitle: "@sudeshsurywansh • News & announcements",
+    href: "https://x.com/sudeshsurywansh",
+    badge: "X",
+    iconSrc: "/Icons/icons8-x-100.png",
   },
   {
     title: "YouTube",
@@ -75,20 +89,19 @@ const SOCIAL_LINKS: readonly LinkItem[] = [
 const COMMUNITY_LINKS: readonly LinkItem[] = [
   {
     title: "Telegram Community",
-    subtitle: "Chat with users • Tap icon for QR",
-    href: "https://telegram.org/",
+    subtitle: "@sudeshsurywanshi • Tap icon for QR",
+    href: "https://t.me/sudeshsurywanshi",
     badge: "TG",
     iconSrc: "/Icons/icons8-telegram-app-100.png",
     qrSrc: "/qr/telegram.jpg",
-    qrHandle: "Telegram Community",
+    qrHandle: "@sudeshsurywanshi",
   },
   {
     title: "Discord Server",
     subtitle: "Join discussion channels & support",
-    href: "#",
+    href: "https://discord.com/users/887549328057593857",
     badge: "DC",
     iconSrc: "/Icons/icons8-discord-100.png",
-    comingSoon: true,
   },
 ];
 
@@ -385,10 +398,6 @@ export function ConnectContent() {
               {COMMUNITY_LINKS.map(renderRow)}
             </div>
           </section>
-        </div>
-
-        <div className={styles.footerNote} style={{ justifyContent: "center", textAlign: "center" }}>
-          <span>Glimpse • Version 2.0.0 • Made with ♥ by Sudesh</span>
         </div>
       </div>
 

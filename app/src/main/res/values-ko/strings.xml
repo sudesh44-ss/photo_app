@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Glimpse</string>
+    <string name="nav_home">홈</string>
+    <string name="nav_library">라이브러리</string>
+    <string name="nav_search">검색</string>
+    <string name="nav_collections">폴더</string>
+    <string name="settings_title">설정</string>
+    <string name="categories_title">카테고리</string>
+    <string name="smart_collections_title">스마트 컬렉션</string>
+    <string name="appearance_title">화면</string>
+    <string name="privacy_title">개인정보 및 보안</string>
+    <string name="language_title">언어</string>
+    <string name="font_style_title">글꼴 스타일</string>
+    <string name="bug_report_title">버그 신고</string>
+    <string name="about_title">정보 및 진단</string>
+    <string name="action_cancel">취소</string>
+    <string name="action_save">저장</string>
+    <string name="action_close">닫기</string>
+    <string name="lang_tab_all">전체</string>
+    <string name="lang_tab_india">인도</string>
+    <string name="lang_tab_global">글로벌</string>
+    <string name="lang_search_hint">언어 검색…</string>
+    <string name="lang_clear_search">검색 지우기</string>
+    <string name="lang_no_match">\"%1$s\"에 맞는 언어 없음</string>
+    <string name="lang_system_default">시스템 기본값</string>
+    <string name="lang_follow_device">기기 언어 따르기</string>
+</resources>

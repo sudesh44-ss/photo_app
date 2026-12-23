@@ -96,7 +96,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.photo.BuildConfig
@@ -341,6 +344,12 @@ fun SettingsSectionDetailScreen(
                                             .background(if (selected) presetColors.primaryButtonFill else Color.Transparent)
                                             .clickable {
                                                 com.example.photo.ui.theme.ThemePresetManager.setPreset(presetContext, preset)
+                                                if (preset == com.example.photo.ui.theme.ThemePreset.EDITORIAL) {
+                                                    com.example.photo.ui.theme.AppFontManager.selectFont(
+                                                        presetContext,
+                                                        com.example.photo.ui.theme.AppFont.SYSTEM_DEFAULT
+                                                    )
+                                                }
                                             }
                                             .padding(vertical = 8.dp),
                                         contentAlignment = Alignment.Center
@@ -2247,13 +2256,142 @@ fun SettingsSectionDetailScreen(
                         Spacer(modifier = Modifier.height(18.dp))
 
                         AboutSectionHeader(title = "Connect & Website")
-                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                val tileShape = RoundedCornerShape(16.dp)
+                                // Box 1: Official Website
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(tileShape)
+                                        .background(colors.cardFillBrush)
+                                        .border(1.dp, colors.cardBorderBrush, tileShape)
+                                        .clickable {
+                                            openAboutExternalUrl("https://glimpse.sudeshcreation.shop", "Official Website")
+                                        }
+                                        .padding(16.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(if (colors.isDark) Color.White.copy(alpha = 0.92f) else colors.surfaceElevated)
+                                                .border(1.dp, colors.border.copy(alpha = 0.45f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Image(
+                                                painter = androidx.compose.ui.res.painterResource(com.example.photo.R.drawable.ic_social_website),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = "Official Website",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "glimpse.sudeshcreation.shop",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = 11.sp,
+                                            color = colors.textSecondary
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                // Box 2: GitHub Repository
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(tileShape)
+                                        .background(colors.cardFillBrush)
+                                        .border(1.dp, colors.cardBorderBrush, tileShape)
+                                        .clickable {
+                                            openAboutExternalUrl("https://github.com/sudesh44-ss/photo_app", "GitHub Repository")
+                                        }
+                                        .padding(16.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(if (colors.isDark) Color.White.copy(alpha = 0.92f) else colors.surfaceElevated)
+                                                .border(1.dp, colors.border.copy(alpha = 0.45f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Image(
+                                                painter = androidx.compose.ui.res.painterResource(com.example.photo.R.drawable.ic_social_github),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = "GitHub Repository",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "github.com/sudesh44-ss/photo_app",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = 11.sp,
+                                            color = colors.textSecondary
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                             AboutRowCard(
-                                title = "Official Website",
-                                subtitle = "glimpse.sudeshcreation.shop",
+                                title = "Portfolio Website",
+                                subtitle = "sudeshcreation.shop",
                                 iconRes = com.example.photo.R.drawable.ic_social_website,
                                 onClick = {
-                                    openAboutExternalUrl("https://glimpse.sudeshcreation.shop", "Official Website")
+                                    openAboutExternalUrl("https://sudeshcreation.shop/", "Portfolio Website")
                                 },
                                 trailingContent = {
                                     Icon(
@@ -2265,11 +2403,11 @@ fun SettingsSectionDetailScreen(
                                 }
                             )
                             AboutRowCard(
-                                title = "GitHub Repository",
+                                title = "GitHub Profile",
                                 subtitle = "github.com/sudesh44-ss",
                                 iconRes = com.example.photo.R.drawable.ic_social_github,
                                 onClick = {
-                                    openAboutExternalUrl("https://github.com/sudesh44-ss", "GitHub Repository")
+                                    openAboutExternalUrl("https://github.com/sudesh44-ss", "GitHub Profile")
                                 },
                                 trailingContent = {
                                     Icon(
@@ -2309,65 +2447,13 @@ fun SettingsSectionDetailScreen(
                         Spacer(modifier = Modifier.height(18.dp))
 
                         AboutSectionHeader(title = "Social Media")
-                        var activeQrModal by remember { mutableStateOf<Triple<String, String, Int>?>(null) }
-                        activeQrModal?.let { (qrTitle, qrSubtitle, qrRes) ->
-                            val qrDialogShape = RoundedCornerShape(24.dp)
-                            androidx.compose.ui.window.Dialog(onDismissRequest = { activeQrModal = null }) {
-                                androidx.compose.material3.Surface(
-                                    shape = qrDialogShape,
-                                    color = if (colors.isDark) Color(0xFF161614) else Color(0xFFFAF6EE),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .border(1.dp, colors.cardBorderBrush, qrDialogShape)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(22.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Text(
-                                            text = qrTitle,
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                color = colors.textPrimary
-                                            )
-                                        )
-                                        Text(
-                                            text = qrSubtitle,
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                color = colors.textSecondary
-                                            )
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(20.dp))
-                                                .background(Color.White)
-                                                .padding(14.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            androidx.compose.foundation.Image(
-                                                painter = androidx.compose.ui.res.painterResource(id = qrRes),
-                                                contentDescription = "$qrTitle QR Code",
-                                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(240.dp)
-                                                    .clip(RoundedCornerShape(16.dp))
-                                            )
-                                        }
-                                        Text(
-                                            text = "Scan to follow / join",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                color = colors.textSecondary
-                                            )
-                                        )
-                                        androidx.compose.material3.TextButton(onClick = { activeQrModal = null }) {
-                                            Text("Close", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                }
-                            }
+                        var activeQrModal by remember { mutableStateOf<com.example.photo.ui.components.SocialQrData?>(null) }
+                        activeQrModal?.let { qrData ->
+                            com.example.photo.ui.components.SocialQrDialog(
+                                data = qrData,
+                                onOpenUrl = { url -> openAboutExternalUrl(url, qrData.title) },
+                                onDismiss = { activeQrModal = null }
+                            )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             AboutRowCard(
@@ -2376,10 +2462,13 @@ fun SettingsSectionDetailScreen(
                                 iconRes = com.example.photo.R.drawable.ic_social_instagram,
                                 onClick = { openAboutExternalUrl("https://www.instagram.com/sudesh_surywanshi_", "Instagram") },
                                 onIconClick = {
-                                    activeQrModal = Triple(
-                                        "Instagram",
-                                        "@sudesh_surywanshi_",
-                                        com.example.photo.R.drawable.qr_instagram
+                                    activeQrModal = com.example.photo.ui.components.SocialQrData(
+                                        title = "Instagram",
+                                        subtitle = "Follow for updates",
+                                        handle = "@sudesh_surywanshi_",
+                                        url = "https://www.instagram.com/sudesh_surywanshi_",
+                                        iconRes = com.example.photo.R.drawable.ic_social_instagram,
+                                        qrRes = com.example.photo.R.drawable.qr_instagram
                                     )
                                 },
                                 trailingContent = {
@@ -2393,9 +2482,9 @@ fun SettingsSectionDetailScreen(
                             )
                             AboutRowCard(
                                 title = "X (Twitter)",
-                                subtitle = "@glimpse_app • News & announcements",
+                                subtitle = "@sudeshsurywansh • News & announcements",
                                 iconRes = com.example.photo.R.drawable.ic_social_x,
-                                onClick = { openAboutExternalUrl("https://x.com/", "X") },
+                                onClick = { openAboutExternalUrl("https://x.com/sudeshsurywansh", "X") },
                                 trailingContent = {
                                     Icon(
                                         imageVector = Icons.Rounded.ChevronRight,
@@ -2469,14 +2558,17 @@ fun SettingsSectionDetailScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             AboutRowCard(
                                 title = "Telegram Community",
-                                subtitle = "Chat with users • Tap icon for QR",
+                                subtitle = "@sudeshsurywanshi • Tap icon for QR",
                                 iconRes = com.example.photo.R.drawable.ic_social_telegram,
-                                onClick = { openAboutExternalUrl("https://telegram.org/", "Telegram Community") },
+                                onClick = { openAboutExternalUrl("https://t.me/sudeshsurywanshi", "Telegram Community") },
                                 onIconClick = {
-                                    activeQrModal = Triple(
-                                        "Telegram",
-                                        "Community & updates",
-                                        com.example.photo.R.drawable.qr_telegram
+                                    activeQrModal = com.example.photo.ui.components.SocialQrData(
+                                        title = "Telegram",
+                                        subtitle = "Community & updates",
+                                        handle = "@sudeshsurywanshi",
+                                        url = "https://t.me/sudeshsurywanshi",
+                                        iconRes = com.example.photo.R.drawable.ic_social_telegram,
+                                        qrRes = com.example.photo.R.drawable.qr_telegram
                                     )
                                 },
                                 trailingContent = {
@@ -2492,7 +2584,7 @@ fun SettingsSectionDetailScreen(
                                 title = "Discord Server",
                                 subtitle = "Join discussion channels & support",
                                 iconRes = com.example.photo.R.drawable.ic_social_discord,
-                                onClick = { openAboutExternalUrl("https://discord.com/", "Discord Server") },
+                                onClick = { openAboutExternalUrl("https://discord.com/users/887549328057593857", "Discord Server") },
                                 trailingContent = {
                                     Icon(
                                         imageVector = Icons.Rounded.ChevronRight,
@@ -2520,7 +2612,53 @@ fun SettingsSectionDetailScreen(
                                     color = colors.textSecondary.copy(alpha = 0.85f)
                                 )
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            val fullSha256 = remember(context) { readAppSignatureSha256(context) }
+                            if (fullSha256 != null) {
+                                val shortSha256 = remember(fullSha256) {
+                                    if (fullSha256.length > 20) {
+                                        "${fullSha256.take(11)}…${fullSha256.takeLast(8)}"
+                                    } else fullSha256
+                                }
+                                val copiedMsg = stringResource(R.string.about_signature_copied)
+                                val sigHaptics = LocalHapticFeedback.current
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f), CircleShape)
+                                        .border(1.dp, colors.border.copy(alpha = 0.8f), CircleShape)
+                                        .clickable {
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                            clipboard?.setPrimaryClip(
+                                                android.content.ClipData.newPlainText("App Signature (SHA-256)", fullSha256)
+                                            )
+                                            sigHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.about_signature_label, shortSha256),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.textSecondary
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentCopy,
+                                        contentDescription = stringResource(R.string.about_copy_signature_cd),
+                                        tint = colors.textSecondary.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = "Made with ❤️ by Sudesh",
                                 style = MaterialTheme.typography.bodySmall.copy(
@@ -3369,4 +3507,28 @@ private fun AboutRowCard(
         Spacer(modifier = Modifier.width(8.dp))
         trailingContent()
     }
+}
+
+private fun readAppSignatureSha256(context: Context): String? {
+    return runCatching {
+        val pm = context.packageManager
+        val pkgName = context.packageName
+        val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo ?: return null
+            val sigs = if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+            sigs.firstOrNull()?.toByteArray()
+        } else {
+            @Suppress("DEPRECATION")
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES)
+            @Suppress("DEPRECATION")
+            info.signatures?.firstOrNull()?.toByteArray()
+        } ?: return null
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(certBytes)
+        digest.joinToString(":") { b -> "%02X".format(b) }
+    }.getOrNull()
 }

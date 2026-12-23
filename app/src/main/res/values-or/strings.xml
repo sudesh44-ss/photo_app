@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Glimpse</string>
+    <string name="nav_home">ହୋମ୍</string>
+    <string name="nav_library">ଲାଇବ୍ରେରୀ</string>
+    <string name="nav_search">ଖୋଜନ୍ତୁ</string>
+    <string name="nav_collections">ଫୋଲ୍ଡର୍</string>
+    <string name="settings_title">ସେଟିଂସ୍</string>
+    <string name="categories_title">ବର୍ଗ</string>
+    <string name="smart_collections_title">ସ୍ମାର୍ଟ ସଂଗ୍ରହ</string>
+    <string name="appearance_title">ଦେଖା</string>
+    <string name="privacy_title">ଗୋପନୀୟତା ଓ ସୁରକ୍ଷା</string>
+    <string name="language_title">ଭାଷା</string>
+    <string name="font_style_title">ଫଣ୍ଟ ଶୈଳୀ</string>
+    <string name="bug_report_title">ବଗ୍ ରିପୋର୍ଟ</string>
+    <string name="about_title">ବିଷୟରେ ଓ ନିର୍ଣ୍ଣୟ</string>
+    <string name="action_cancel">ବାତିଲ୍</string>
+    <string name="action_save">ସଂରକ୍ଷଣ</string>
+    <string name="action_close">ବନ୍ଦ କରନ୍ତୁ</string>
+    <string name="lang_tab_all">ସମସ୍ତ</string>
+    <string name="lang_tab_india">ଭାରତ</string>
+    <string name="lang_tab_global">ବିଶ୍ୱ</string>
+    <string name="lang_search_hint">ଭାଷା ଖୋଜନ୍ତୁ…</string>
+    <string name="lang_clear_search">ଖୋଜ ସଫା କରନ୍ତୁ</string>
+    <string name="lang_no_match">\"%1$s\" ସହିତ କୌଣସି ଭାଷା ମିଳିଲା ନାହିଁ</string>
+    <string name="lang_system_default">ସିଷ୍ଟମ୍ ଡିଫଲ୍ଟ</string>
+    <string name="lang_follow_device">ଡିଭାଇସ୍ ଭାଷା ଅନୁସରଣ କରନ୍ତୁ</string>
+</resources>

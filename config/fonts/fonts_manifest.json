@@ -1,0 +1,242 @@
+﻿[
+    {
+        "displayName":  "Mouse Memoirs",
+        "slug":  "mouse_memoirs",
+        "weights":  {
+                        "400":  "mouse_memoirs_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Jost",
+        "slug":  "jost",
+        "weights":  {
+                        "500":  "jost_medium.ttf",
+                        "700":  "jost_bold.ttf",
+                        "600":  "jost_semibold.ttf",
+                        "400":  "jost_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Faculty Glyphic",
+        "slug":  "faculty_glyphic",
+        "weights":  {
+                        "400":  "faculty_glyphic_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Truculenta",
+        "slug":  "truculenta",
+        "weights":  {
+                        "500":  "truculenta_medium.ttf",
+                        "700":  "truculenta_bold.ttf",
+                        "600":  "truculenta_semibold.ttf",
+                        "400":  "truculenta_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Chicle",
+        "slug":  "chicle",
+        "weights":  {
+                        "400":  "chicle_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Yanone Kaffeesatz",
+        "slug":  "yanone_kaffeesatz",
+        "weights":  {
+                        "500":  "yanone_kaffeesatz_medium.ttf",
+                        "700":  "yanone_kaffeesatz_bold.ttf",
+                        "600":  "yanone_kaffeesatz_semibold.ttf",
+                        "400":  "yanone_kaffeesatz_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Freeman",
+        "slug":  "freeman",
+        "weights":  {
+                        "400":  "freeman_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Fjalla One",
+        "slug":  "fjalla_one",
+        "weights":  {
+                        "400":  "fjalla_one_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Cause",
+        "slug":  "cause",
+        "weights":  {
+                        "500":  "cause_medium.ttf",
+                        "700":  "cause_bold.ttf",
+                        "600":  "cause_semibold.ttf",
+                        "400":  "cause_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Kurale",
+        "slug":  "kurale",
+        "weights":  {
+                        "400":  "kurale_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Devonshire",
+        "slug":  "devonshire",
+        "weights":  {
+                        "400":  "devonshire_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Boogaloo",
+        "slug":  "boogaloo",
+        "weights":  {
+                        "400":  "boogaloo_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Arima",
+        "slug":  "arima",
+        "weights":  {
+                        "500":  "arima_medium.ttf",
+                        "700":  "arima_bold.ttf",
+                        "600":  "arima_semibold.ttf",
+                        "400":  "arima_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Capriola",
+        "slug":  "capriola",
+        "weights":  {
+                        "400":  "capriola_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Lato",
+        "slug":  "lato",
+        "weights":  {
+                        "400":  "lato_regular.ttf",
+                        "700":  "lato_bold.ttf"
+                    }
+    },
+    {
+        "displayName":  "Julius Sans One",
+        "slug":  "julius_sans_one",
+        "weights":  {
+                        "400":  "julius_sans_one_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "DynaPuff",
+        "slug":  "dynapuff",
+        "weights":  {
+                        "500":  "dynapuff_medium.ttf",
+                        "700":  "dynapuff_bold.ttf",
+                        "600":  "dynapuff_semibold.ttf",
+                        "400":  "dynapuff_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Aboreto",
+        "slug":  "aboreto",
+        "weights":  {
+                        "400":  "aboreto_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Combo",
+        "slug":  "combo",
+        "weights":  {
+                        "400":  "combo_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Amarante",
+        "slug":  "amarante",
+        "weights":  {
+                        "400":  "amarante_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Staatliches",
+        "slug":  "staatliches",
+        "weights":  {
+                        "400":  "staatliches_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Pathway Gothic One",
+        "slug":  "pathway_gothic_one",
+        "weights":  {
+                        "400":  "pathway_gothic_one_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Boldonse",
+        "slug":  "boldonse",
+        "weights":  {
+                        "400":  "boldonse_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Liter",
+        "slug":  "liter",
+        "weights":  {
+                        "400":  "liter_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Mona Sans",
+        "slug":  "mona_sans",
+        "weights":  {
+                        "500":  "mona_sans_medium.ttf",
+                        "700":  "mona_sans_bold.ttf",
+                        "600":  "mona_sans_semibold.ttf",
+                        "400":  "mona_sans_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Overpass",
+        "slug":  "overpass",
+        "weights":  {
+                        "500":  "overpass_medium.ttf",
+                        "700":  "overpass_bold.ttf",
+                        "600":  "overpass_semibold.ttf",
+                        "400":  "overpass_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Pragati Narrow",
+        "slug":  "pragati_narrow",
+        "weights":  {
+                        "400":  "pragati_narrow_regular.ttf",
+                        "700":  "pragati_narrow_bold.ttf"
+                    }
+    },
+    {
+        "displayName":  "Tuffy",
+        "slug":  "tuffy",
+        "weights":  {
+                        "400":  "tuffy_regular.ttf",
+                        "700":  "tuffy_bold.ttf"
+                    }
+    },
+    {
+        "displayName":  "Instrument Serif",
+        "slug":  "instrument_serif",
+        "weights":  {
+                        "400":  "instrument_serif_regular.ttf"
+                    }
+    },
+    {
+        "displayName":  "Plus Jakarta Sans",
+        "slug":  "plus_jakarta_sans",
+        "weights":  {
+                        "500":  "plus_jakarta_sans_medium.ttf",
+                        "700":  "plus_jakarta_sans_bold.ttf",
+                        "600":  "plus_jakarta_sans_semibold.ttf",
+                        "400":  "plus_jakarta_sans_regular.ttf"
+                    }
+    }
+]

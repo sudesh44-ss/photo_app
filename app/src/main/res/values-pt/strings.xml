@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Glimpse</string>
+    <string name="nav_home">Início</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_search">Pesquisar</string>
+    <string name="nav_collections">Pastas</string>
+    <string name="settings_title">Configurações</string>
+    <string name="categories_title">Categorias</string>
+    <string name="smart_collections_title">Coleções</string>
+    <string name="appearance_title">Aparência</string>
+    <string name="privacy_title">Privacidade e segurança</string>
+    <string name="language_title">Idioma</string>
+    <string name="font_style_title">Estilo de fonte</string>
+    <string name="bug_report_title">Relatório de erro</string>
+    <string name="about_title">Sobre</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_save">Salvar</string>
+    <string name="action_close">Fechar</string>
+    <string name="lang_tab_all">Todos</string>
+    <string name="lang_tab_india">Índia</string>
+    <string name="lang_tab_global">Global</string>
+    <string name="lang_search_hint">Pesquisar idiomas…</string>
+    <string name="lang_clear_search">Limpar busca</string>
+    <string name="lang_no_match">Nenhum idioma para \"%1$s\"</string>
+    <string name="lang_system_default">Padrão do sistema</string>
+    <string name="lang_follow_device">Seguir idioma do dispositivo</string>
+</resources>

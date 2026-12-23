@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Glimpse</string>
+    <string name="nav_home">హోమ్</string>
+    <string name="nav_library">లైబ్రరీ</string>
+    <string name="nav_search">శోధించు</string>
+    <string name="nav_collections">ఫోల్డర్లు</string>
+    <string name="settings_title">సెట్టింగ్‌లు</string>
+    <string name="categories_title">వర్గాలు</string>
+    <string name="smart_collections_title">స్మార్ట్ సేకరణలు</string>
+    <string name="appearance_title">రూపం</string>
+    <string name="privacy_title">గోప్యత &amp; భద్రత</string>
+    <string name="language_title">భాష</string>
+    <string name="font_style_title">ఫాంట్ శైలి</string>
+    <string name="bug_report_title">బగ్ నివేదిక</string>
+    <string name="about_title">గురించి &amp; డయాగ్నస్టిక్స్</string>
+    <string name="action_cancel">రద్దు చేయి</string>
+    <string name="action_save">సేవ్ చేయి</string>
+    <string name="action_close">మూసివేయి</string>
+    <string name="lang_tab_all">అన్నీ</string>
+    <string name="lang_tab_india">భారతదేశం</string>
+    <string name="lang_tab_global">గ్లోబల్</string>
+    <string name="lang_search_hint">భాషలను శోధించండి…</string>
+    <string name="lang_clear_search">శోధన క్లియర్ చేయి</string>
+    <string name="lang_no_match">\"%1$s\" తో భాషలు లేవు</string>
+    <string name="lang_system_default">సిస్టమ్ డిఫాల్ట్</string>
+    <string name="lang_follow_device">పరికర భాషను అనుసరించండి</string>
+</resources>

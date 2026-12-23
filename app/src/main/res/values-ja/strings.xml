@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Glimpse</string>
+    <string name="nav_home">ホーム</string>
+    <string name="nav_library">ライブラリ</string>
+    <string name="nav_search">検索</string>
+    <string name="nav_collections">フォルダ</string>
+    <string name="settings_title">設定</string>
+    <string name="categories_title">カテゴリ</string>
+    <string name="smart_collections_title">スマートコレクション</string>
+    <string name="appearance_title">外観</string>
+    <string name="privacy_title">プライバシーとセキュリティ</string>
+    <string name="language_title">言語</string>
+    <string name="font_style_title">フォントスタイル</string>
+    <string name="bug_report_title">バグ報告</string>
+    <string name="about_title">情報と診断</string>
+    <string name="action_cancel">キャンセル</string>
+    <string name="action_save">保存</string>
+    <string name="action_close">閉じる</string>
+    <string name="lang_tab_all">すべて</string>
+    <string name="lang_tab_india">インド</string>
+    <string name="lang_tab_global">グローバル</string>
+    <string name="lang_search_hint">言語を検索…</string>
+    <string name="lang_clear_search">検索をクリア</string>
+    <string name="lang_no_match">「%1$s」に一致する言語なし</string>
+    <string name="lang_system_default">システム既定</string>
+    <string name="lang_follow_device">端末の言語に従う</string>
+</resources>

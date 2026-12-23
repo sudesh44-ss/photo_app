@@ -122,6 +122,7 @@ class FaceEmbeddingExtractor private constructor(context: Context) {
     }
 
     suspend fun extractEmbedding(alignedBitmap: Bitmap): FloatArray = inferenceMutex.withLock {
+        if (alignedBitmap.isRecycled) return@withLock FloatArray(0)
         val model = getOrLoadInterpreter() ?: return@withLock FloatArray(0)
         val inputTensor = model.getInputTensor(0)
         val inShape = inputTensor.shape()
@@ -137,10 +138,33 @@ class FaceEmbeddingExtractor private constructor(context: Context) {
             val pixels = ensurePixelArray(pxCount)
             scaled.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
             runInferenceLocked(model, inputTensor, pixels, inputSize, layout.isChannelsFirstNchw)
+        } catch (e: Throwable) {
+            Log.w(TAG, "Face embedding inference failed: ${e.message}")
+            FloatArray(0)
         } finally {
             if (scaled !== alignedBitmap && !scaled.isRecycled) {
                 scaled.recycle()
             }
+        }
+    }
+
+    suspend fun getInputLayoutSafe(): FaceModelInputLayout? = inferenceMutex.withLock {
+        val model = getOrLoadInterpreter() ?: return@withLock null
+        runCatching { resolveInputLayout(model.getInputTensor(0).shape()) }.getOrNull()
+    }
+
+    /**
+     * Releases pooled scratch buffers on memory pressure (`onTrimMemory` / `onLowMemory`).
+     * Uses `tryLock()` so it never blocks active inference or touches in-flight buffers.
+     */
+    fun releaseTempBuffers() {
+        if (!inferenceMutex.tryLock()) return
+        try {
+            pooledFloatInputBuffer = null
+            pooledByteInputBuffer = null
+            pooledPixelArray = null
+        } finally {
+            inferenceMutex.unlock()
         }
     }
 
@@ -336,13 +360,16 @@ class FaceEmbeddingExtractor private constructor(context: Context) {
     private fun loadModelBuffer(candidates: List<String>): Pair<String, ByteBuffer>? {
         for (path in candidates) {
             try {
-                val afd = appContext.assets.openFd(path)
-                val mapped = FileInputStream(afd.fileDescriptor).channel.map(
-                    FileChannel.MapMode.READ_ONLY,
-                    afd.startOffset,
-                    afd.declaredLength
-                )
-                return path to mapped
+                appContext.assets.openFd(path).use { afd ->
+                    FileInputStream(afd.fileDescriptor).use { fis ->
+                        val mapped = fis.channel.map(
+                            FileChannel.MapMode.READ_ONLY,
+                            afd.startOffset,
+                            afd.declaredLength
+                        )
+                        return path to mapped
+                    }
+                }
             } catch (_: Exception) {}
             try {
                 val bytes = appContext.assets.open(path).use { it.readBytes() }

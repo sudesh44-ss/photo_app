@@ -20,4 +20,19 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_save">Save</string>
     <string name="action_close">Close</string>
+
+    <!-- Language Picker -->
+    <string name="lang_tab_all">All</string>
+    <string name="lang_tab_india">India</string>
+    <string name="lang_tab_global">Global</string>
+    <string name="lang_search_hint">Search languages…</string>
+    <string name="lang_clear_search">Clear search</string>
+    <string name="lang_no_match">No languages match \"%1$s\"</string>
+    <string name="lang_system_default">System Default</string>
+    <string name="lang_follow_device">Follow device language</string>
+
+    <!-- About & Diagnostics Signature Pill -->
+    <string name="about_signature_label">SHA-256: %1$s</string>
+    <string name="about_signature_copied">Signature copied</string>
+    <string name="about_copy_signature_cd">Copy app SHA-256 signature</string>
 </resources>
