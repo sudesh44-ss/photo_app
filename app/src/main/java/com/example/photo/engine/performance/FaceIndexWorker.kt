@@ -1,6 +1,7 @@
 package com.example.photo.engine.performance
 
 import android.content.Context
+import android.os.PowerManager
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -10,10 +11,12 @@ import androidx.work.WorkerParameters
 import com.example.photo.data.MediaRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 
 /**
  * Battery-safe incremental WorkManager worker that processes un-scanned images
- * for on-device face detection & People clustering in batches of 8.
+ * for on-device face detection & People clustering in batches of 8, yielding
+ * between batches so the device can enter Deep Sleep (Doze).
  */
 class FaceIndexWorker(
     appContext: Context,
@@ -23,33 +26,50 @@ class FaceIndexWorker(
     companion object {
         const val WORK_NAME = "incremental_face_index_work"
         const val DEFAULT_BATCH_SIZE = 8
+        private const val CHAIN_DELAY_MINUTES = 15L
 
         fun enqueue(
             context: Context,
-            policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP
+            policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
+            initialDelayMinutes: Long = 0L,
+            requireCharging: Boolean = false
         ) {
             val constraints = Constraints.Builder()
                 .setRequiresBatteryNotLow(true)
+                .setRequiresCharging(requireCharging)
                 .build()
 
-            val request = OneTimeWorkRequestBuilder<FaceIndexWorker>()
+            val builder = OneTimeWorkRequestBuilder<FaceIndexWorker>()
                 .setConstraints(constraints)
-                .build()
+            if (initialDelayMinutes > 0L) {
+                builder.setInitialDelay(initialDelayMinutes, TimeUnit.MINUTES)
+            }
 
             WorkManager.getInstance(context).enqueueUniqueWork(
                 WORK_NAME,
                 policy,
-                request
+                builder.build()
             )
         }
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.Default) {
         try {
+            val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm?.isPowerSaveMode == true) {
+                // Respect system Battery Saver for heavy backlog ML work.
+                return@withContext Result.success()
+            }
+
             val repository = MediaRepository.getInstance(applicationContext)
             val hasMore = repository.processNextFaceBatch(DEFAULT_BATCH_SIZE)
             if (hasMore && !isStopped) {
-                enqueue(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
+                enqueue(
+                    context = applicationContext,
+                    policy = ExistingWorkPolicy.APPEND_OR_REPLACE,
+                    initialDelayMinutes = CHAIN_DELAY_MINUTES,
+                    requireCharging = false
+                )
             }
             Result.success()
         } catch (e: Exception) {

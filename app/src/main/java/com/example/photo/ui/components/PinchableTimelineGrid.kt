@@ -155,7 +155,11 @@ fun TimelineCalendarHeader(
                 )
                 .border(
                     width = 1.5.dp,
-                    color = if (allGroupSelected) colors.primaryButtonFill else colors.textSecondary.copy(alpha = 0.65f),
+                    color = when {
+                        allGroupSelected -> if (!colors.isDark) Color(0xFF111114) else colors.primaryButtonFill
+                        !colors.isDark -> Color(0xFF3C3C43)
+                        else -> colors.textSecondary.copy(alpha = 0.65f)
+                    },
                     shape = CircleShape
                 )
                 .clickable(onClick = onToggleGroupSelect),
@@ -164,7 +168,11 @@ fun TimelineCalendarHeader(
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = if (allGroupSelected) "Deselect $title" else "Select $title",
-                tint = if (allGroupSelected) colors.primaryButtonContent else colors.textSecondary.copy(alpha = 0.85f),
+                tint = when {
+                    allGroupSelected -> colors.primaryButtonContent
+                    !colors.isDark -> Color(0xFF3C3C43)
+                    else -> colors.textSecondary.copy(alpha = 0.85f)
+                },
                 modifier = Modifier.size(14.dp)
             )
         }

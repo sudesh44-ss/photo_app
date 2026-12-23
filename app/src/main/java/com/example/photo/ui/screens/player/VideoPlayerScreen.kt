@@ -1984,6 +1984,12 @@ fun VideoPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (UniversalPlayerFactory.tryDisableSubtitlesAndRetry("VideoPlayerScreen", exoPlayer, error, activeUri.toString())) {
+                    playbackError = null
+                    isBuffering = true
+                    ui.showStatusToast("Subtitles disabled to keep video playing")
+                    return
+                }
                 val subId = cloudOwnerSubId
                 if (!subId.isNullOrBlank() &&
                     !cloudQualityTagFallbackUsed &&

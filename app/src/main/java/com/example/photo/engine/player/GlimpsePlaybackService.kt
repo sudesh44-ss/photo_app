@@ -552,13 +552,17 @@ class GlimpsePlaybackService : MediaSessionService() {
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .build()
 
-        runCatching {
+        try {
             val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             } else {
                 0
             }
             ServiceCompat.startForeground(this, MEDIA_NOTIFICATION_ID, notification, fgsType)
+        } catch (se: SecurityException) {
+            android.util.Log.w("GlimpsePlaybackSvc", "SecurityException promoting mediaPlayback FGS", se)
+        } catch (t: Throwable) {
+            android.util.Log.w("GlimpsePlaybackSvc", "Failed promoting mediaPlayback FGS", t)
         }
     }
 

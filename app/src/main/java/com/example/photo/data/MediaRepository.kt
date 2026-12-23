@@ -1078,6 +1078,7 @@ class MediaRepository(private val context: Context) {
             }
 
             var indexedCount = 0
+            val yieldDelayMs = policy.thermalYieldDelayMs.coerceAtLeast(120L)
             for (item in batch) {
                 val bmp = withContext(Dispatchers.IO) { loadBitmapFromUri(item.uri) } ?: continue
                 try {
@@ -1106,9 +1107,7 @@ class MediaRepository(private val context: Context) {
                     if (!bmp.isRecycled) bmp.recycle()
                 }
                 com.example.photo.engine.performance.UiInteractionMonitor.throttleIfUserInteracting()
-                if (policy.thermalYieldDelayMs > 0L) {
-                    kotlinx.coroutines.delay(policy.thermalYieldDelayMs)
-                }
+                kotlinx.coroutines.delay(yieldDelayMs)
             }
             if (indexedCount > 0) {
                 try { reclassifySmartDocuments() } catch (_: Throwable) {}
@@ -1135,7 +1134,8 @@ class MediaRepository(private val context: Context) {
                     itemCount = indexedCount
                 )
             }
-            remaining > 0
+            // Stop chaining if this batch made zero forward progress (e.g., unreadable files)
+            indexedCount > 0 && remaining > 0
         } catch (e: Throwable) {
             android.util.Log.w("MediaRepository", "Vision indexing batch failed: ${e.message}")
             false
@@ -1371,11 +1371,12 @@ class MediaRepository(private val context: Context) {
             val snapshot = withContext(Dispatchers.IO) {
                 getAllDevicePhotosSnapshotForFaces(forceMediaStoreRefresh = false)
             }
+            val remainingBefore = faceClusteringEngine.countRemainingUnscanned(snapshot)
             val beforeClusterCount = faceClusterRepository.clusters.value.size
             val changed = faceClusteringEngine.clusterUnscannedImages(
                 items = snapshot,
                 batchLimit = batchLimit,
-                cooperativeYieldDelayMs = policy.thermalYieldDelayMs
+                cooperativeYieldDelayMs = policy.thermalYieldDelayMs.coerceAtLeast(100L)
             )
             val consolidatedCount = withContext(Dispatchers.IO) {
                 personDao.consolidateFragmentedClusters()
@@ -1394,7 +1395,10 @@ class MediaRepository(private val context: Context) {
                     )
                 }
             }
-            faceClusteringEngine.countRemainingUnscanned(snapshot) > 0
+            val remainingAfter = faceClusteringEngine.countRemainingUnscanned(snapshot)
+            val madeProgress = changed || (remainingAfter < remainingBefore)
+            // Keep advancing on valid non-face batches, stop only if zero progress (prevents infinite loops)
+            madeProgress && remainingAfter > 0
         } catch (e: Throwable) {
             android.util.Log.w("MediaRepository", "Incremental face batch error: ${e.message}")
             false
@@ -1524,7 +1528,10 @@ class MediaRepository(private val context: Context) {
                 val remainingAfter = faceClusteringEngine.countRemainingUnscanned(snapshot)
                 if (remainingAfter > 0) {
                     try {
-                        FaceIndexWorker.enqueue(context.applicationContext)
+                        FaceIndexWorker.enqueue(
+                            context = context.applicationContext,
+                            initialDelayMinutes = 15L
+                        )
                     } catch (_: Throwable) {}
                 } else {
                     personDao.clearRestoredPreservedMetadata()
@@ -1906,6 +1913,7 @@ class MediaRepository(private val context: Context) {
             false
         }
         if (committed) {
+            faceClusteringEngine.invalidatePeopleCache()
             reloadPeopleClusters()
             reloadItemsAndRecycleBin()
             scheduleAutoExternalBackup()
@@ -1933,6 +1941,7 @@ class MediaRepository(private val context: Context) {
             false
         }
         if (committed) {
+            faceClusteringEngine.invalidatePeopleCache()
             reloadPeopleClusters()
             reloadItemsAndRecycleBin()
             scheduleAutoExternalBackup()
@@ -2192,7 +2201,10 @@ class MediaRepository(private val context: Context) {
                     ReindexLocationsWorker.enqueueBackfill(context.applicationContext)
                 } catch (_: Throwable) {}
                 try {
-                    VisionIndexingWorker.enqueue(context.applicationContext)
+                    VisionIndexingWorker.enqueue(
+                        context = context.applicationContext,
+                        initialDelayMinutes = 10L
+                    )
                 } catch (_: Throwable) {}
             } catch (t: Throwable) {
                 android.util.Log.e("MediaRepository", "Background init failed", t)
@@ -2254,7 +2266,16 @@ class MediaRepository(private val context: Context) {
                 }
 
                 val delta = syncLibraryDelta(includeNonScreenshots = includeNonScreenshots)
-                if (delta.newImages.isNotEmpty() || delta.modifiedCount > 0 || queueDao.getQueueCounts().activeCount > 0) {
+                val pendingQueueCount = queueDao.getQueueCounts().activeCount
+                if (delta.newImages.isEmpty() && delta.modifiedCount == 0 && pendingQueueCount == 0) {
+                    android.util.Log.d("GlimpseScanner", "0 new items to scan — skipping")
+                    return@withLock AutoIndexSummary()
+                }
+                android.util.Log.d(
+                    "GlimpseScanner",
+                    "Processing ${delta.newImages.size} new item(s) (modified=${delta.modifiedCount}, queued=$pendingQueueCount)"
+                )
+                if (delta.newImages.isNotEmpty() || delta.modifiedCount > 0 || pendingQueueCount > 0) {
                     analyzePendingScreenshots(analysisMode = analysisMode)
                     if (delta.newImages.isNotEmpty()) {
                         prewarmMissingThumbnails()

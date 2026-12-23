@@ -207,6 +207,8 @@ class UserPreferencesRepository internal constructor(
         private val SAFE_VIEW_LOCK_ENABLED = booleanPreferencesKey("safe_view_lock_enabled")
         private val HAS_SEEN_FOLDERS_INSIGHTS_TOUR = booleanPreferencesKey("has_seen_folders_insights_tour")
         private val IS_DEVELOPMENT_ENABLED = booleanPreferencesKey("is_development_enabled")
+        private val ADVANCE_FEATURES_ENABLED = booleanPreferencesKey("advance_features_enabled")
+        private val SUSPICIOUS_MODE_ENABLED = booleanPreferencesKey("suspicious_mode_enabled")
         private val SHOW_PROMPT_STUDIO_PRIVACY_NOTICE = booleanPreferencesKey("show_prompt_studio_privacy_notice")
         private val HAS_SEEN_PROMPT_STUDIO_INTRO = booleanPreferencesKey("has_seen_prompt_studio_intro")
         private val TRIPLE_TAP_PROMPT_STUDIO_ENABLED = booleanPreferencesKey("triple_tap_prompt_studio_enabled")
@@ -384,6 +386,12 @@ class UserPreferencesRepository internal constructor(
 
     val isDevelopmentEnabledFlow: Flow<Boolean> = safeDataFlow
         .map { prefs -> prefs[IS_DEVELOPMENT_ENABLED] ?: false }
+
+    val advanceFeaturesEnabledFlow: Flow<Boolean> = safeDataFlow
+        .map { prefs -> prefs[ADVANCE_FEATURES_ENABLED] ?: false }
+
+    val suspiciousModeEnabledFlow: Flow<Boolean> = safeDataFlow
+        .map { prefs -> prefs[SUSPICIOUS_MODE_ENABLED] ?: false }
 
     val favoriteVideoUrisFlow: Flow<Set<String>> = safeDataFlow
         .map { prefs -> prefs[FAVORITE_VIDEO_URIS] ?: emptySet() }
@@ -727,6 +735,14 @@ class UserPreferencesRepository internal constructor(
 
     suspend fun setDevelopmentEnabled(enabled: Boolean) {
         dataStore.edit { prefs -> prefs[IS_DEVELOPMENT_ENABLED] = enabled }
+    }
+
+    suspend fun setAdvanceFeaturesEnabled(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[ADVANCE_FEATURES_ENABLED] = enabled }
+    }
+
+    suspend fun setSuspiciousModeEnabled(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[SUSPICIOUS_MODE_ENABLED] = enabled }
     }
 
     suspend fun setShowPromptStudioPrivacyNotice(show: Boolean) {

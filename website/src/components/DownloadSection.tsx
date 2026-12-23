@@ -1,6 +1,7 @@
 "use client";
 
-import { RELEASE_VERSION } from "@/data/releases";
+import Link from "next/link";
+import { GITHUB_REPO_URL, RELEASE_VERSION } from "@/data/releases";
 import type { DeviceInfo } from "@/hooks/useDeviceDetector";
 import { useIntersectionObserver } from "@/hooks/useIntersectionObserver";
 import { DownloadHubContent } from "./DownloadHubContent";
@@ -34,6 +35,32 @@ export function DownloadSection({ device }: DownloadSectionProps) {
 
         <div className="glassCard" style={{ padding: "24px" }}>
           <DownloadHubContent device={device} />
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "16px",
+              marginTop: "20px",
+              paddingTop: "16px",
+              borderTop: "1px solid var(--glass-border, rgba(255,255,255,0.1))",
+              fontSize: "0.85rem",
+              fontWeight: 600,
+            }}
+          >
+            <Link href="/releases" style={{ color: "#60a5fa", textDecoration: "none" }}>
+              View Past APKs &amp; Full Changelog →
+            </Link>
+            <a
+              href={`${GITHUB_REPO_URL}/releases`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: "var(--text-secondary)", textDecoration: "none" }}
+            >
+              GitHub Releases ↗
+            </a>
+          </div>
         </div>
       </div>
     </section>

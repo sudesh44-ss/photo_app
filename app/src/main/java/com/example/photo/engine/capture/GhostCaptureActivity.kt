@@ -115,6 +115,7 @@ class GhostScreenProjectionService : Service() {
     companion object {
         private const val CHANNEL_ID = "glimpse_ghost_capture_channel"
         private const val NOTIF_ID = 4704
+        const val EXTRA_HAS_FRESH_CONSENT = "extra_has_fresh_consent"
 
         @Volatile
         var isForegroundActive: Boolean = false
@@ -122,6 +123,15 @@ class GhostScreenProjectionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Android 14+/15+ strictly require a fresh MediaProjection consent grant in the same session.
+        // Never attempt startForeground(MEDIA_PROJECTION) without an explicit fresh consent token.
+        val hasFreshConsent = intent?.getBooleanExtra(EXTRA_HAS_FRESH_CONSENT, false) == true
+        if (!hasFreshConsent) {
+            android.util.Log.w("GhostProjectionSvc", "Blocked start without fresh MediaProjection consent; stopping self.")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
@@ -136,13 +146,20 @@ class GhostScreenProjectionService : Service() {
             .setContentText("Capturing screen directly to clipboard...")
             .setSilent(true)
             .build()
-        val started = runCatching {
+        val started = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             } else {
                 startForeground(NOTIF_ID, notif)
             }
-        }.isSuccess
+            true
+        } catch (se: SecurityException) {
+            android.util.Log.w("GhostProjectionSvc", "SecurityException starting mediaProjection FGS", se)
+            false
+        } catch (t: Throwable) {
+            android.util.Log.w("GhostProjectionSvc", "Failed starting mediaProjection FGS", t)
+            false
+        }
         if (!started) {
             stopSelf()
         } else {
@@ -175,7 +192,9 @@ class GhostCaptureActivity : ComponentActivity() {
         if (res.resultCode == Activity.RESULT_OK && res.data != null) {
             // Android 14+ (API 34+): Start the `mediaProjection` ForegroundService ONLY AFTER
             // the user taps Continue and grants MediaProjection consent.
-            val fgIntent = Intent(this, GhostScreenProjectionService::class.java)
+            val fgIntent = Intent(this, GhostScreenProjectionService::class.java).apply {
+                putExtra(GhostScreenProjectionService.EXTRA_HAS_FRESH_CONSENT, true)
+            }
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     startForegroundService(fgIntent)

@@ -3,13 +3,8 @@
 import { useState } from "react";
 import { useDeviceDetector } from "@/hooks/useDeviceDetector";
 import { ThemeProvider } from "@/hooks/useTheme";
+import { ColonyLanding } from "./ColonyLanding";
 import { DownloadHubModal } from "./DownloadHubModal";
-import { DownloadSection } from "./DownloadSection";
-import { FeatureShowcase } from "./FeatureShowcase";
-import { HeroSection } from "./HeroSection";
-import { Navbar } from "./Navbar";
-import { PrivacyFooter } from "./PrivacyFooter";
-import { StickyMobilePill } from "./StickyMobilePill";
 
 export function LandingPage() {
   const device = useDeviceDetector();
@@ -17,17 +12,7 @@ export function LandingPage() {
 
   return (
     <ThemeProvider>
-      <Navbar onOpenDownloadHub={() => setDownloadModalOpen(true)} />
-      <main>
-        <HeroSection
-          device={device}
-          onOpenDownloadHub={() => setDownloadModalOpen(true)}
-        />
-        <FeatureShowcase />
-        <DownloadSection device={device} />
-      </main>
-      <PrivacyFooter />
-      <StickyMobilePill
+      <ColonyLanding
         device={device}
         onOpenDownloadHub={() => setDownloadModalOpen(true)}
       />

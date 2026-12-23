@@ -80,7 +80,14 @@ class DynamicCategoryDiscoveryEngine(
 
         private val GENERIC_STOPWORDS = setOf(
             "unsorted", "needs review", "image", "screenshot", "misc",
-            "unknown", "other", "photo", "screen", "general", "item"
+            "unknown", "other", "photo", "screen", "general", "item", "items",
+            "promoted", "sponsored", "ad", "ads", "level", "rate", "sector",
+            "male", "female", "total", "view", "more", "share", "save",
+            "edit", "delete", "next", "back", "open", "close", "done",
+            "cancel", "settings", "home", "search", "menu", "tap", "click",
+            "like", "comment", "follow", "subscribe", "reply", "send",
+            "status", "today", "yesterday", "time", "date", "am", "pm",
+            "page", "version", "update"
         )
     }
 
@@ -313,8 +320,9 @@ class DynamicCategoryDiscoveryEngine(
 
     private fun isMeaningfulConcept(concept: String): Boolean {
         val trimmed = concept.trim().lowercase(Locale.ROOT)
-        if (trimmed.length < 2) return false
         if (trimmed in GENERIC_STOPWORDS) return false
+        if (trimmed.none { it.isLetter() }) return false
+        if (trimmed.length < 3 && trimmed !in setOf("ai", "ui", "ux", "db", "ml", "os", "go")) return false
         return true
     }
 

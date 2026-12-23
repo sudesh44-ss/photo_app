@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
@@ -89,6 +90,8 @@ private fun NanoMusicPillWidgetContent(
     val discRingRes = if (isDark) R.drawable.nano_disc_ring_dark else R.drawable.nano_disc_ring_light
     val titleColor = if (isDark) Color(0xFFF5F5F7) else Color(0xFF141416)
     val subtitleColor = if (isDark) Color(0xFF9E9EA8) else Color(0xFF6B6B76)
+    val controlIconTint = ColorProvider(if (isDark) Color(0xFFFFFFFF) else Color(0xFF111114))
+    val likedHeartTint = ColorProvider(Color(0xFFFF3B30))
     val showCenterMetadata = size.width >= 165.dp
 
     Box(
@@ -180,6 +183,9 @@ private fun NanoMusicPillWidgetContent(
                             if (snapshot.isLiked) R.drawable.ic_heart_filled else R.drawable.ic_app_heart
                         ),
                         contentDescription = if (snapshot.isLiked) "Unlike" else "Like",
+                        colorFilter = ColorFilter.tint(
+                            if (snapshot.isLiked) likedHeartTint else controlIconTint
+                        ),
                         modifier = GlanceModifier.size(16.dp)
                     )
                 }
@@ -193,6 +199,7 @@ private fun NanoMusicPillWidgetContent(
                     Image(
                         provider = ImageProvider(R.drawable.ic_pip_prev),
                         contentDescription = "Previous",
+                        colorFilter = ColorFilter.tint(controlIconTint),
                         modifier = GlanceModifier.size(16.dp)
                     )
                 }
@@ -206,6 +213,7 @@ private fun NanoMusicPillWidgetContent(
                     Image(
                         provider = ImageProvider(R.drawable.ic_pip_next),
                         contentDescription = "Next",
+                        colorFilter = ColorFilter.tint(controlIconTint),
                         modifier = GlanceModifier.size(16.dp)
                     )
                 }

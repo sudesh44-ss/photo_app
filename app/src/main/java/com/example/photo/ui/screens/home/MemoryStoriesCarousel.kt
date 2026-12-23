@@ -1339,24 +1339,32 @@ private fun MemoryStoryViewerModal(
                 showSettledPill = false
             )
 
-            // Custom Glimpse Share / QR Dialog (replaces Android/Vivo system share sheet)
+            // Custom Glimpse Share Sheet (replaces direct QR popup in Memories & Stories)
+            val shareCoordinator = com.example.photo.ui.components.LocalShareCoordinator.current
             val pendingShare = customShareItems
             if (!pendingShare.isNullOrEmpty()) {
-                val mappedItems = remember(pendingShare) {
-                    pendingShare.map { item ->
-                        SharedMomentItem(
-                            uri = item.uri,
-                            filename = item.filename,
-                            mimeType = if (item.isVideo) "video/mp4" else "image/jpeg",
-                            sizeBytes = item.sizeBytes
-                        )
+                if (shareCoordinator != null) {
+                    LaunchedEffect(pendingShare) {
+                        shareCoordinator.openShare(pendingShare)
+                        customShareItems = null
                     }
+                } else {
+                    val mappedItems = remember(pendingShare) {
+                        pendingShare.map { item ->
+                            SharedMomentItem(
+                                uri = item.uri,
+                                filename = item.filename,
+                                mimeType = if (item.isVideo) "video/mp4" else "image/jpeg",
+                                sizeBytes = item.sizeBytes
+                            )
+                        }
+                    }
+                    MomentQrShareDialog(
+                        title = if (pendingShare.size == 1) pendingShare.first().filename else activeStory.title,
+                        shareItems = mappedItems,
+                        onDismiss = { customShareItems = null }
+                    )
                 }
-                MomentQrShareDialog(
-                    title = if (pendingShare.size == 1) pendingShare.first().filename else activeStory.title,
-                    shareItems = mappedItems,
-                    onDismiss = { customShareItems = null }
-                )
             }
         }
         }

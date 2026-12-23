@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Glimpse</string>
+    <string name="nav_home">Inicio</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_search">Buscar</string>
+    <string name="nav_collections">Carpetas</string>
+    <string name="settings_title">Ajustes</string>
+    <string name="categories_title">Categorías</string>
+    <string name="smart_collections_title">Colecciones</string>
+    <string name="appearance_title">Apariencia</string>
+    <string name="privacy_title">Privacidad y seguridad</string>
+    <string name="language_title">Idioma</string>
+    <string name="font_style_title">Estilo de fuente</string>
+    <string name="bug_report_title">Informe de errores</string>
+    <string name="about_title">Acerca de</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_close">Cerrar</string>
+</resources>

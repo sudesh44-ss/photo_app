@@ -113,6 +113,9 @@ import com.example.photo.ui.screens.collections.BlurryPhotosScreen
 import com.example.photo.ui.screens.collections.FailedImagesScreen
 import com.example.photo.ui.screens.collections.LargeVideosHelper
 import com.example.photo.ui.screens.collections.LargeVideosScreen
+import com.example.photo.ui.screens.collections.SavedNotesScreen
+import com.example.photo.engine.db.dao.MediaAnnotationDao
+import com.example.photo.engine.db.dao.SavedNoteEntry
 import com.example.photo.ui.screens.collections.HubItemsGridScreen
 import com.example.photo.ui.screens.collections.LargePhotosCompressionScreen
 import com.example.photo.ui.screens.collections.MomentDetailWithSlideshowScreen
@@ -183,6 +186,10 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.example.photo.ui.theme.AppLanguageManager.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val onCreateStartMs = android.os.SystemClock.elapsedRealtime()
         val splashScreen = installSplashScreen()
@@ -191,6 +198,10 @@ class MainActivity : FragmentActivity() {
 
         viewModelRef = mainViewModel
         val pendingStealthStack = com.example.photo.engine.security.RecentsStealthController.consumePendingBackStack()
+        if (savedInstanceState != null || !pendingStealthStack.isNullOrEmpty()) {
+            // Skip custom animated splash on Activity recreation, rotation, theme change, or Recents restore
+            mainViewModel.markSplashCompleted()
+        }
         if (!pendingStealthStack.isNullOrEmpty()) {
             mainViewModel.restoreBackStack(pendingStealthStack)
         } else {
@@ -347,6 +358,10 @@ class MainActivity : FragmentActivity() {
             intent.removeExtra(UpdateConfig.EXTRA_OPEN_UPDATE_DIALOG)
             viewModelRef?.openUpdateDialogAndCheck()
         }
+        com.example.photo.engine.security.MediaSecurityScanner.alertFromIntent(intent)?.let { alert ->
+            intent.removeExtra(com.example.photo.engine.security.MediaSecurityScanner.EXTRA_SECURITY_ALERT_PATH)
+            viewModelRef?.showSecurityAlert(alert)
+        }
         val shouldOpenNotifications = intent.getBooleanExtra(
             com.example.photo.engine.service.AppNotificationRouter.EXTRA_OPEN_NOTIFICATIONS,
             false
@@ -449,6 +464,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        com.example.photo.ui.screens.home.GreetingAnimationSession.hasPlayedSinceForeground = false
         if (!com.example.photo.engine.security.RecentsStealthController.isIntentionalRelaunchInProgress() &&
             !isChangingConfigurations
         ) {
@@ -509,6 +525,18 @@ fun PhotoAppContent(viewModel: MainViewModel) {
     val failedItems by viewModel.failedItems.collectAsState()
     val failedCount by viewModel.failedCount.collectAsState()
     val blurryCount by viewModel.blurryCount.collectAsState(initial = 0)
+    var savedNotesVersion by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) {
+        val listener: () -> Unit = { savedNotesVersion++ }
+        MediaAnnotationDao.addChangeListener(listener)
+        onDispose { MediaAnnotationDao.removeChangeListener(listener) }
+    }
+    val savedNotesEntries by androidx.compose.runtime.produceState<List<SavedNoteEntry>>(initialValue = emptyList(), key1 = savedNotesVersion) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { viewModel.repository.mediaAnnotationDao.getAllSavedNotes() }.getOrDefault(emptyList())
+        }
+    }
+    val savedNotesCount = savedNotesEntries.size
     val isRetryingFailed by viewModel.isRetryingFailed.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val allExistingTags by viewModel.allExistingTags.collectAsState()
@@ -986,6 +1014,7 @@ fun PhotoAppContent(viewModel: MainViewModel) {
     val availableUpdate by viewModel.availableUpdateRelease.collectAsState()
     val updateUiState by viewModel.updateUiState.collectAsState()
     val isUpdateDialogVisible by viewModel.isUpdateDialogVisible.collectAsState()
+    var dismissedUpdatePopupThisSession by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val latestActivityBanner by viewModel.latestActivityBanner.collectAsState()
     val appNotifications by viewModel.notifications.collectAsState()
     val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
@@ -1242,6 +1271,7 @@ fun PhotoAppContent(viewModel: MainViewModel) {
     val twoFingerPeekController = remember { com.example.photo.ui.components.TwoFingerPeekController() }
     val glimpseShareCoordinator = remember { com.example.photo.ui.components.GlimpseShareCoordinator() }
     var pendingTimelineJumpItemId by remember { mutableStateOf<Long?>(null) }
+    var pendingTimelineJumpDateMillis by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(sharedMultiSelectActions) {
         multiSelectCoordinator.activeActions = sharedMultiSelectActions
     }
@@ -1362,6 +1392,7 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                                     },
                                     isInitialLoadComplete = homeUiState.isReady,
                                     hasCompletedInitialScan = homeUiState.hasCompletedInitialScan,
+                                    isUpdateAvailable = updateUiState is com.example.photo.engine.update.UpdateUiState.UpdateAvailable,
                                     totalIndexedCount = homeUiState.totalIndexedCount,
                                     onNavigateToSearch = { viewModel.switchTab(MainTab.SEARCH) },
                                     onNavigateToSettings = { viewModel.navigateTo(Screen.Settings) },
@@ -1518,6 +1549,8 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                                 onNavigateToLargeVideos = { viewModel.navigateTo(Screen.LargeVideos) },
                                 largeVideosCount = videos.count { it.sizeBytes >= LargeVideosHelper.DEFAULT_CARD_THRESHOLD_BYTES },
                                 largeVideosTotalBytes = videos.filter { it.sizeBytes >= LargeVideosHelper.DEFAULT_CARD_THRESHOLD_BYTES }.sumOf { it.sizeBytes },
+                                onNavigateToSavedNotes = { viewModel.navigateTo(Screen.SavedNotes) },
+                                savedNotesCount = savedNotesCount,
                                 onCreateCollection = { name, desc -> viewModel.repository.createCollection(name, desc) },
                                 onCreateCollectionWithItems = { name, desc, ids ->
                                     viewModel.createCollectionWithItems(name, desc, ids)
@@ -1732,7 +1765,11 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                 is Screen.Library -> LibraryScreen(
                     items = screenshotItems,
                     jumpToItemId = pendingTimelineJumpItemId,
-                    onConsumeJumpToItem = { pendingTimelineJumpItemId = null },
+                    jumpToDateMillis = pendingTimelineJumpDateMillis,
+                    onConsumeJumpToItem = {
+                        pendingTimelineJumpItemId = null
+                        pendingTimelineJumpDateMillis = null
+                    },
                     categories = categories,
                     collections = collections,
                     allExistingTags = allExistingTags,
@@ -2011,6 +2048,17 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                     onDeleteVideos = { targets -> viewModel.deleteVideos(targets.map { it.uri }) }
                 )
 
+                is Screen.SavedNotes -> SavedNotesScreen(
+                    entries = savedNotesEntries,
+                    allImages = allItems,
+                    allVideos = videos,
+                    onBackClick = { viewModel.navigateBack() },
+                    onImageClick = { img, ctx ->
+                        viewModel.openViewer(img.id, ctx)
+                    },
+                    onVideoClick = openVideoItem
+                )
+
                 is Screen.PhotosViewSettings,
                 is Screen.PhotoGridPlaybackSettings,
                 is Screen.MemoriesSettings,
@@ -2058,6 +2106,18 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                     onImportGooglePhotosClick = { launchGooglePhotosCloudPicker() }
                 )
 
+                is Screen.Extensions -> com.example.photo.ui.screens.settings.ExtensionsScreen(
+                    onBackClick = { viewModel.navigateBack() }
+                )
+
+                is Screen.FontStyle -> com.example.photo.ui.screens.settings.FontStyleScreen(
+                    onBackClick = { viewModel.navigateBack() }
+                )
+
+                is Screen.Language -> com.example.photo.ui.screens.settings.LanguageScreen(
+                    onBackClick = { viewModel.navigateBack() }
+                )
+
                 is Screen.AppUpdate -> AppUpdateRoute(
                     viewModel = viewModel,
                     updateUiState = updateUiState,
@@ -2087,17 +2147,22 @@ fun PhotoAppContent(viewModel: MainViewModel) {
 
                 is Screen.HeartEffectsSettings -> HeartEffectsSettingsRoute(viewModel = viewModel)
 
-                is Screen.Development -> com.example.photo.ui.screens.settings.DevelopmentScreen(
-                    onBackClick = { viewModel.navigateBack() },
-                    onReplaySplashClick = { viewModel.replaySplashAnimation() },
-                    isScanningFaces = isScanningFaces,
-                    onLoadFaceDiagnostics = { viewModel.loadFaceDiagnosticsSnapshot() },
-                    onCleanRebuildFaceClusters = { viewModel.cleanRebuildFaceClusters() },
-                    onHideDevelopmentOptions = {
-                        viewModel.setDevelopmentEnabled(false)
-                        viewModel.navigateBack()
-                    }
-                )
+                is Screen.Development -> {
+                    val advanceFeaturesEnabled by viewModel.advanceFeaturesEnabled.collectAsState()
+                    com.example.photo.ui.screens.settings.DevelopmentScreen(
+                        onBackClick = { viewModel.navigateBack() },
+                        onReplaySplashClick = { viewModel.replaySplashAnimation() },
+                        advanceFeaturesEnabled = advanceFeaturesEnabled,
+                        onAdvanceFeaturesToggle = { viewModel.setAdvanceFeaturesEnabled(it) },
+                        isScanningFaces = isScanningFaces,
+                        onLoadFaceDiagnostics = { viewModel.loadFaceDiagnosticsSnapshot() },
+                        onCleanRebuildFaceClusters = { viewModel.cleanRebuildFaceClusters() },
+                        onHideDevelopmentOptions = {
+                            viewModel.setDevelopmentEnabled(false)
+                            viewModel.navigateBack()
+                        }
+                    )
+                }
 
                 is Screen.SmartSidebarSettings -> SmartSidebarSettingsScreen(
                     viewModel = viewModel,
@@ -2115,6 +2180,8 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                     onOpenNanoMusicWidgetPreview = { viewModel.navigateTo(Screen.NanoMusicWidgetPreview) },
                     onOpenYouTubePlayerSettings = { viewModel.navigateTo(Screen.YouTubePlayerSettings) },
                     onOpenHeartEffectsSettings = { viewModel.navigateTo(Screen.HeartEffectsSettings) },
+                    onOpenFontStyleSettings = { viewModel.navigateTo(Screen.FontStyle) },
+                    onOpenLanguageSettings = { viewModel.navigateTo(Screen.Language) },
                     onBackClick = { viewModel.navigateBack() }
                 )
 
@@ -2702,6 +2769,8 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                             onNavigateToLargeVideos = { viewModel.navigateTo(Screen.LargeVideos) },
                             largeVideosCount = videos.count { it.sizeBytes >= LargeVideosHelper.DEFAULT_CARD_THRESHOLD_BYTES },
                             largeVideosTotalBytes = videos.filter { it.sizeBytes >= LargeVideosHelper.DEFAULT_CARD_THRESHOLD_BYTES }.sumOf { it.sizeBytes },
+                            onNavigateToSavedNotes = { viewModel.navigateTo(Screen.SavedNotes) },
+                            savedNotesCount = savedNotesCount,
                             onPersonClick = { person -> viewModel.navigateTo(Screen.PersonDetail(person.personId)) },
                             onPlaceClick = { place -> viewModel.navigateTo(Screen.PlaceDetail(place.id, place.name)) },
                             onDocumentClick = { doc -> viewModel.navigateTo(Screen.DocumentDetail(doc.id, doc.title)) },
@@ -3142,6 +3211,44 @@ fun PhotoAppContent(viewModel: MainViewModel) {
         }
 
         // Global Floating Liquid Glass Notification Pill Banner (5s timer + fly-into-Bell animation)
+        val activeSecurityAlert by viewModel.activeSecurityAlert.collectAsState()
+        activeSecurityAlert?.let { alert ->
+            val alertClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            com.example.photo.ui.components.SecurityAlertDetailDialog(
+                alert = alert,
+                onViewLocation = {
+                    val target = alert.folderPath.ifBlank { alert.filePath }
+                    alertClipboard.setText(androidx.compose.ui.text.AnnotatedString(target))
+                    android.widget.Toast.makeText(
+                        context,
+                        "Location copied: $target",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onIgnoreFile = { viewModel.trustSecurityAlert(alert) },
+                onMoveToRecycleBin = { viewModel.trashSecurityAlert(alert) },
+                onDismiss = { viewModel.dismissSecurityAlert() }
+            )
+        }
+
+        val availableUpdateState = updateUiState as? com.example.photo.engine.update.UpdateUiState.UpdateAvailable
+        if (availableUpdateState != null &&
+            !dismissedUpdatePopupThisSession &&
+            currentScreen !is Screen.AppUpdate
+        ) {
+            com.example.photo.ui.components.UpdateAvailablePopup(
+                release = availableUpdateState.release,
+                onDismiss = {
+                    dismissedUpdatePopupThisSession = true
+                },
+                onUpdateClick = {
+                    dismissedUpdatePopupThisSession = true
+                    viewModel.startUpdateDownloadAndInstall()
+                    viewModel.navigateTo(Screen.AppUpdate)
+                }
+            )
+        }
+
         GlimpseNotificationBannerOverlay(
             bannerEvents = viewModel.bannerNotificationEvents,
             latestPopupNotification = latestPopupNotification,
@@ -3268,9 +3375,27 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                     viewModel.repository.renameMediaItem(id, newBaseName, afterPerm)
                 },
                 onJumpToDateInTimeline = { item ->
+                    val rawTs = if (item.dateAdded > 0L) item.dateAdded else item.dateModified
+                    val normalizedMs = if (rawTs in 1L..99_999_999_999L) rawTs * 1000L else rawTs
                     pendingTimelineJumpItemId = item.id
+                    pendingTimelineJumpDateMillis = normalizedMs.takeIf { it > 0L }
                     viewModel.navigateBack()
                     viewModel.navigateTo(Screen.Library)
+                },
+                onOpenInFolder = { item ->
+                    val parentName = runCatching {
+                        java.io.File(item.filePath).parentFile?.name
+                    }.getOrNull()
+                    val matchedFolder = deviceFolders.firstOrNull { f ->
+                        !parentName.isNullOrBlank() && f.name.equals(parentName, ignoreCase = true)
+                    } ?: deviceFolders.firstOrNull { f ->
+                        !parentName.isNullOrBlank() && f.name.contains(parentName, ignoreCase = true)
+                    }
+                    if (matchedFolder != null) {
+                        viewModel.navigateTo(Screen.DeviceFolderDetail(matchedFolder.bucketId, matchedFolder.name))
+                    } else {
+                        viewModel.navigateTo(Screen.TabScreen(com.example.photo.navigation.MainTab.COLLECTIONS))
+                    }
                 },
                 onEnsureImageAnalyzed = { img -> viewModel.ensureImageAnalyzed(img) },
                 onOpenFaceFeedback = { id -> viewModel.navigateTo(Screen.FaceFeedback(id)) },
@@ -3528,6 +3653,8 @@ private fun PhotoSettingsRoute(
                 "memories" -> viewModel.navigateTo(Screen.MemoriesSettings)
                 "organize_outfits" -> viewModel.navigateTo(Screen.OrganizeOutfitsSettings)
                 "permissions" -> viewModel.navigateTo(Screen.PermissionsSettings)
+                "extensions" -> viewModel.navigateTo(Screen.Extensions)
+                "youtube_player_settings" -> viewModel.navigateTo(Screen.YouTubePlayerSettings)
                 else -> viewModel.navigateTo(Screen.SettingsSectionDetail(key))
             }
         },

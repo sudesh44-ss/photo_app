@@ -89,6 +89,7 @@ fun ScreenshotGrid(
     enableTimelinePinch: Boolean = true,
     onToggleGroupSelect: ((Set<Long>) -> Unit)? = null,
     jumpToItemId: Long? = null,
+    jumpToDateMillis: Long? = null,
     onConsumeJumpToItem: (() -> Unit)? = null
 ) {
     if (items.isEmpty()) {
@@ -173,13 +174,53 @@ fun ScreenshotGrid(
             label = "timelinePinchVisualScale"
         )
         var highlightedJumpId by remember { mutableStateOf<Long?>(null) }
-        LaunchedEffect(jumpToItemId, timeline, items) {
-            val targetId = jumpToItemId ?: return@LaunchedEffect
-            val targetSlotIdx = if (timeline != null) {
-                timeline.entries.indexOfFirst { it is TimelineGridEntry.Media && it.item.id == targetId }
-            } else {
-                items.indexOfFirst { it.id == targetId }
+        LaunchedEffect(jumpToItemId, jumpToDateMillis, timeline, items) {
+            val targetId = jumpToItemId
+            val targetDateMs = jumpToDateMillis
+            if (targetId == null && targetDateMs == null) return@LaunchedEffect
+
+            val listReady = (timeline?.entries?.isNotEmpty() == true) || items.isNotEmpty()
+            if (!listReady) return@LaunchedEffect
+
+            var targetSlotIdx = if (targetId != null) {
+                if (timeline != null) {
+                    timeline.entries.indexOfFirst { it is TimelineGridEntry.Media && it.item.id == targetId }
+                } else {
+                    items.indexOfFirst { it.id == targetId }
+                }
+            } else -1
+
+            // Fallback: match closest item/header on the same calendar day (or nearest older date)
+            if (targetSlotIdx < 0 && targetDateMs != null && targetDateMs > 0L) {
+                val targetCal = java.util.Calendar.getInstance().apply { timeInMillis = targetDateMs }
+                val ty = targetCal.get(java.util.Calendar.YEAR)
+                val td = targetCal.get(java.util.Calendar.DAY_OF_YEAR)
+                val entryCal = java.util.Calendar.getInstance()
+                if (timeline != null) {
+                    targetSlotIdx = timeline.entries.indexOfFirst { entry ->
+                        val ts = when (entry) {
+                            is TimelineGridEntry.Header -> entry.timestampMs
+                            is TimelineGridEntry.Media -> entry.timestampMs
+                        }
+                        if (ts <= 0L) return@indexOfFirst false
+                        entryCal.timeInMillis = ts
+                        entryCal.get(java.util.Calendar.YEAR) == ty &&
+                            entryCal.get(java.util.Calendar.DAY_OF_YEAR) == td
+                    }
+                    if (targetSlotIdx < 0) {
+                        targetSlotIdx = timeline.entries.indexOfFirst { entry ->
+                            val ts = when (entry) {
+                                is TimelineGridEntry.Header -> entry.timestampMs
+                                is TimelineGridEntry.Media -> entry.timestampMs
+                            }
+                            ts in 1L..targetDateMs
+                        }
+                    }
+                } else {
+                    targetSlotIdx = items.indexOfFirst { it.dateAdded in 1L..targetDateMs }
+                }
             }
+
             if (targetSlotIdx >= 0) {
                 val dist = kotlin.math.abs(gridState.firstVisibleItemIndex - targetSlotIdx)
                 if (dist > 24) {
@@ -187,11 +228,15 @@ fun ScreenshotGrid(
                 } else {
                     gridState.animateScrollToItem(targetSlotIdx)
                 }
-                highlightedJumpId = targetId
-                delay(1200L)
-                highlightedJumpId = null
+                if (targetId != null) {
+                    highlightedJumpId = targetId
+                    delay(1200L)
+                    highlightedJumpId = null
+                }
+                onConsumeJumpToItem?.invoke()
+            } else {
+                onConsumeJumpToItem?.invoke()
             }
-            onConsumeJumpToItem?.invoke()
         }
 
         fun captureCurrentAnchorTimestamp() {

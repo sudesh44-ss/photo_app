@@ -37,10 +37,17 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -106,6 +113,30 @@ fun BugReportScreen(
     var reports by remember { mutableStateOf<List<CrashReportEntry>>(emptyList()) }
     var selectedReport by remember { mutableStateOf<CrashReportEntry?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showCopyAllMenu by remember { mutableStateOf(false) }
+
+    fun copyAllReports(mode: String) {
+        if (reports.isEmpty()) return
+        val formatted = buildString {
+            reports.forEachIndexed { idx, entry ->
+                val ts = formatReportTimestamp(entry.timestamp)
+                val englishLine = "[$ts] ${entry.exceptionName}: ${entry.plainEnglishSummary}"
+                val logLine = "$ts | ${entry.type.name} | ${entry.exceptionName} | screen=${entry.screenName} | ${entry.message}\n${entry.fullStackTrace}"
+                when (mode) {
+                    "english" -> appendLine(englishLine)
+                    "log" -> appendLine(logLine)
+                    else -> {
+                        appendLine(englishLine)
+                        appendLine(logLine)
+                    }
+                }
+                if (idx < reports.lastIndex) appendLine("---")
+            }
+        }.trim()
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Glimpse Bug Reports", formatted))
+        Toast.makeText(context, "Copied ${reports.size} logs to clipboard", Toast.LENGTH_SHORT).show()
+    }
 
     LaunchedEffect(reportsVersion) {
         reports = withContext(Dispatchers.IO) {
@@ -125,7 +156,219 @@ fun BugReportScreen(
     ) {
         GlassTopBar(
             title = "Bug Report",
-            onBackClick = onBackClick
+            onBackClick = onBackClick,
+            actions = {
+                Box {
+                    IconButton(
+                        onClick = { showCopyAllMenu = true },
+                        enabled = reports.isNotEmpty()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy All",
+                            tint = if (reports.isNotEmpty()) colors.textPrimary else colors.textSecondary.copy(alpha = 0.4f)
+                        )
+                    }
+                    if (showCopyAllMenu) {
+                        androidx.compose.ui.window.Dialog(onDismissRequest = { showCopyAllMenu = false }) {
+                            val dialogShape = RoundedCornerShape(28.dp)
+                            val cardShape = RoundedCornerShape(16.dp)
+                            val accent = Color(0xFF34D399)
+                            Surface(
+                                shape = dialogShape,
+                                color = colors.surfaceElevated,
+                                tonalElevation = 6.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, colors.cardBorderBrush, dialogShape)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(22.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(accent.copy(alpha = 0.14f))
+                                            .border(1.dp, accent.copy(alpha = 0.35f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "Copy Bug Report",
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.textPrimary
+                                            )
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Choose how you want to copy these ${reports.size} logs",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = colors.textSecondary
+                                            )
+                                        )
+                                    }
+
+                                    // 1. English Only
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(cardShape)
+                                            .background(colors.cardFillBrush)
+                                            .border(1.dp, colors.border, cardShape)
+                                            .clickable {
+                                                showCopyAllMenu = false
+                                                copyAllReports("english")
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "English Only",
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.textPrimary
+                                                )
+                                            )
+                                            Text(
+                                                text = "Easy-to-read summary",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = colors.textSecondary
+                                                )
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+
+                                    // 2. Log Form
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(cardShape)
+                                            .background(colors.cardFillBrush)
+                                            .border(1.dp, colors.border, cardShape)
+                                            .clickable {
+                                                showCopyAllMenu = false
+                                                copyAllReports("log")
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Code,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Log Form",
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.textPrimary
+                                                )
+                                            )
+                                            Text(
+                                                text = "Raw technical crash details",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = colors.textSecondary
+                                                )
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+
+                                    // 3. Both (English + Log) — Highlighted
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(cardShape)
+                                            .background(accent.copy(alpha = 0.10f))
+                                            .border(1.dp, accent.copy(alpha = 0.55f), cardShape)
+                                            .clickable {
+                                                showCopyAllMenu = false
+                                                copyAllReports("both")
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Both (English + Log)",
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.textPrimary
+                                                )
+                                            )
+                                            Text(
+                                                text = "Complete report for debugging",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = colors.textSecondary
+                                                )
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = { showCopyAllMenu = false },
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, colors.border),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Cancel",
+                                            color = colors.textPrimary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         )
 
         LazyColumn(
@@ -341,39 +584,95 @@ fun BugReportScreen(
     }
 
     if (showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirm = false },
-            containerColor = colors.surfaceElevated,
-            title = {
-                Text(
-                    text = "Clear All Logs?",
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = "This permanently removes all ${reports.size} saved crash and issue logs from this device.",
-                    color = colors.textSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        CrashReportManager.clearAll(context)
-                        showClearConfirm = false
-                        selectedReport = null
-                    }
+        val redFill = if (colors.isDark) Color(0xFFE53935) else Color(0xFFD32F2F)
+        val redBadgeBg = if (colors.isDark) Color(0xFFE53935).copy(alpha = 0.16f) else Color(0xFFFFEBEE)
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showClearConfirm = false }) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = if (colors.isDark) colors.surfaceElevated else Color(0xFFFAFAFC),
+                border = BorderStroke(1.dp, colors.border),
+                shadowElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Clear All", color = crashAccent, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text("Cancel", color = colors.textSecondary)
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(redBadgeBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            tint = redFill,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Text(
+                        text = "Clear All Logs?",
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
+                        ),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    Text(
+                        text = "This permanently removes all ${reports.size} saved crash and issue logs from this device.",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = colors.textSecondary,
+                            lineHeight = 20.sp
+                        ),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showClearConfirm = false },
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text(
+                                text = "Cancel",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                CrashReportManager.clearAll(context)
+                                showClearConfirm = false
+                                selectedReport = null
+                            },
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = redFill),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text(
+                                text = "Clear All",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 }
 

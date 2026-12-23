@@ -11,6 +11,7 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import android.util.Rational
 import android.view.LayoutInflater
 import android.view.ViewGroup
@@ -23,6 +24,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
@@ -461,6 +463,79 @@ object UniversalPlayerFactory {
             cloudDataSourceFactory = cloudFactory,
             trackSelector = trackSelector
         )
+    }
+
+    private val subtitleFallbackAttemptedUris = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * Logs a PlaybackException and, if it originates from embedded text/subtitle tracks,
+     * disables C.TRACK_TYPE_TEXT once for that URI and retries playback from the current position.
+     */
+    fun tryDisableSubtitlesAndRetry(
+        source: String,
+        player: ExoPlayer,
+        error: PlaybackException,
+        uri: String?
+    ): Boolean {
+        logPlaybackError(source, error, uri)
+        val key = uri?.takeIf { it.isNotBlank() } ?: return false
+        if (!isSubtitlePlaybackError(error)) return false
+        if (!subtitleFallbackAttemptedUris.add(key)) return false
+        if (subtitleFallbackAttemptedUris.size > 64) {
+            subtitleFallbackAttemptedUris.clear()
+            subtitleFallbackAttemptedUris.add(key)
+        }
+        val resumeAt = player.currentPosition.coerceAtLeast(0L)
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
+        player.prepare()
+        if (resumeAt > 0L) player.seekTo(resumeAt)
+        player.play()
+        return true
+    }
+
+    /**
+     * Logs exact Media3 PlaybackException details so codec, container, audio, or
+     * embedded subtitle failures can be diagnosed immediately from logcat.
+     */
+    fun logPlaybackError(
+        source: String,
+        error: PlaybackException,
+        uri: String? = null
+    ) {
+        Log.e(
+            "GlimpsePlayer",
+            "[$source] errorCodeName=${error.errorCodeName} code=${error.errorCode} " +
+                "uri=${uri ?: "unknown"} msg=${error.message} cause=${error.cause?.javaClass?.simpleName}: ${error.cause?.message}",
+            error
+        )
+    }
+
+    /**
+     * Returns true when a PlaybackException originates from embedded text/subtitle
+     * parsing or rendering (e.g., styled ASS/SSA or malformed SubRip tracks inside MKV).
+     */
+    fun isSubtitlePlaybackError(error: PlaybackException): Boolean {
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < 6) {
+            val text = "${current.javaClass.simpleName} ${current.message.orEmpty()}".lowercase()
+            if (text.contains("textrenderer") ||
+                text.contains("subtitle") ||
+                text.contains("text/x-ssa") ||
+                text.contains("text/x-ass") ||
+                text.contains("subrip") ||
+                text.contains("webvtt") ||
+                text.contains("ttml")
+            ) {
+                return true
+            }
+            current = current.cause
+            depth++
+        }
+        return false
     }
 
     /**

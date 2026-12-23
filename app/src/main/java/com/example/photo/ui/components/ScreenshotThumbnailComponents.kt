@@ -385,12 +385,15 @@ fun ScreenshotGridItem(
                     .size(24.dp)
                     .clip(CircleShape)
                     .background(
-                        if (isSelected) Color.White.copy(alpha = 0.94f)
-                        else Color(0x55000000)
+                        if (isSelected) {
+                            if (!colors.isDark) Color(0xFF111114) else Color.White.copy(alpha = 0.94f)
+                        } else {
+                            Color(0x4D000000)
+                        }
                     )
                     .border(
                         width = if (isSelected) 1.dp else 1.5.dp,
-                        color = if (isSelected) Color.White else Color(0x99FFFFFF),
+                        color = if (isSelected) Color.White else Color.White,
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -399,7 +402,7 @@ fun ScreenshotGridItem(
                     Icon(
                         imageVector = AppIcons.Check,
                         contentDescription = "Selected",
-                        tint = Color.Black,
+                        tint = if (!colors.isDark) Color.White else Color.Black,
                         modifier = Modifier.size(14.dp)
                     )
                 }

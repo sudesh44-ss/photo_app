@@ -44,6 +44,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Code
@@ -52,7 +54,9 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.GpsOff
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PrivacyTip
@@ -147,6 +151,8 @@ fun SettingsSectionDetailScreen(
     onOpenNanoMusicWidgetPreview: () -> Unit = {},
     onOpenYouTubePlayerSettings: () -> Unit = {},
     onOpenHeartEffectsSettings: () -> Unit = {},
+    onOpenFontStyleSettings: () -> Unit = {},
+    onOpenLanguageSettings: () -> Unit = {},
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -185,6 +191,7 @@ fun SettingsSectionDetailScreen(
     val hideAppInRecents by viewModel.hideAppInRecents.collectAsState()
     val autoHideVaultInRecents by viewModel.autoHideVaultInRecents.collectAsState()
     val defaultStripShareMetadata by viewModel.defaultStripShareMetadata.collectAsState()
+    val suspiciousModeEnabled by viewModel.suspiciousModeEnabled.collectAsState()
     val smartIntentExpiryEnabled by viewModel.smartIntentExpiryEnabled.collectAsState()
     val smartIntentExpiryWindowHours by viewModel.smartIntentExpiryWindowHours.collectAsState()
     val smartIntentExpiryAction by viewModel.smartIntentExpiryAction.collectAsState()
@@ -285,6 +292,101 @@ fun SettingsSectionDetailScreen(
                                 )
                             }
                         }
+                    }
+
+                    item(key = "theme_style_preset_card") {
+                        val presetContext = LocalContext.current
+                        remember(presetContext) {
+                            com.example.photo.ui.theme.ThemePresetManager.ensureInitialized(presetContext); true
+                        }
+                        val activePreset by com.example.photo.ui.theme.ThemePresetManager.presetFlow.collectAsState()
+                        val presetColors = LocalAppColors.current
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(AppRadii.cardLarge))
+                                .background(presetColors.cardFillBrush)
+                                .border(1.dp, presetColors.cardBorderBrush, RoundedCornerShape(AppRadii.cardLarge))
+                                .padding(AppSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Theme Style",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = presetColors.textPrimary
+                                )
+                            )
+                            Text(
+                                text = activePreset.subtitle,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = presetColors.textSecondary
+                                )
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CircleShape)
+                                    .background(presetColors.surfaceElevated)
+                                    .border(1.dp, presetColors.border, CircleShape)
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                com.example.photo.ui.theme.ThemePreset.entries.forEach { preset ->
+                                    val selected = activePreset == preset
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(if (selected) presetColors.primaryButtonFill else Color.Transparent)
+                                            .clickable {
+                                                com.example.photo.ui.theme.ThemePresetManager.setPreset(presetContext, preset)
+                                            }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = preset.displayName,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) presetColors.primaryButtonContent else presetColors.textSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        val fontContext = LocalContext.current
+                        remember(fontContext) {
+                            com.example.photo.ui.theme.AppFontManager.ensureInitialized(fontContext); true
+                        }
+                        val activeAppFont by com.example.photo.ui.theme.AppFontManager.selectedFontFlow.collectAsState()
+                        GlassSettingsCard(
+                            title = "Font Style",
+                            subtitle = activeAppFont.displayName,
+                            icon = androidx.compose.material.icons.Icons.Rounded.TextFields,
+                            onClick = onOpenFontStyleSettings
+                        )
+                    }
+
+                    item(key = "font_size_card") {
+                        FontSizeCard()
+                    }
+
+                    item {
+                        val langContext = LocalContext.current
+                        remember(langContext) {
+                            com.example.photo.ui.theme.AppLanguageManager.ensureInitialized(langContext); true
+                        }
+                        val activeLanguage by com.example.photo.ui.theme.AppLanguageManager.selectedLanguageFlow.collectAsState()
+                        GlassSettingsCard(
+                            title = "Language",
+                            subtitle = activeLanguage.subtitleSummary,
+                            icon = androidx.compose.material.icons.Icons.Rounded.Language,
+                            onClick = onOpenLanguageSettings
+                        )
                     }
 
                     item {
@@ -892,6 +994,128 @@ fun SettingsSectionDetailScreen(
                             }
                         }
                     }
+
+                    item(key = "intelligence_face_biometric_diagnostics") {
+                        val isScanningFacesNow by viewModel.isScanningFaces.collectAsState()
+                        var faceDiagSnapshot by remember {
+                            mutableStateOf<com.example.photo.engine.db.dao.FaceClusterSimilarityDiagnostics?>(null)
+                        }
+                        var faceModelStatus by remember {
+                            mutableStateOf<com.example.photo.engine.ai.FaceModelDiagnosticStatus?>(null)
+                        }
+                        val diagContext = LocalContext.current
+                        LaunchedEffect(isScanningFacesNow) {
+                            val (d, m) = viewModel.loadFaceDiagnosticsSnapshot()
+                            faceDiagSnapshot = d
+                            faceModelStatus = m
+                        }
+                        if (faceDiagSnapshot != null || faceModelStatus != null) {
+                            val shape = RoundedCornerShape(AppRadii.cardLarge)
+                            val diag = faceDiagSnapshot ?: com.example.photo.engine.db.dao.FaceClusterSimilarityDiagnostics()
+                            val model = faceModelStatus
+                            val warnCollapse = diag.hasCollapseWarning || (model?.collapseWarning == true)
+                            val warnAmber = Color(0xFFF59E0B)
+                            val blueAccent = Color(0xFF38BDF8)
+                            val emeraldAccent = Color(0xFF22C55E)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(colors.cardFillBrush)
+                                    .border(
+                                        androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            if (warnCollapse) warnAmber.copy(alpha = 0.55f) else colors.border
+                                        ),
+                                        shape
+                                    )
+                                    .padding(AppSpacing.lg),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Face,
+                                        contentDescription = null,
+                                        tint = if (warnCollapse) warnAmber else blueAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Face Biometric & Clustering Diagnostics",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                    )
+                                }
+                                if (model != null) {
+                                    Text(
+                                        text = "${model.modelPath} • Shape ${model.inputShape} (${model.inputDataType}, ${if (model.isChannelsFirstNchw) "NCHW" else "NHWC"}) -> ${model.outputDim}D • Synthetic cos=${String.format(java.util.Locale.US, "%.2f", model.syntheticCosine)}",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = colors.textSecondary,
+                                            fontSize = 11.5.sp
+                                        )
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    AboutStatusPill(
+                                        label = "Intra Avg: ${String.format(java.util.Locale.US, "%.2f", diag.avgIntraClusterSimilarity)}",
+                                        tint = emeraldAccent
+                                    )
+                                    AboutStatusPill(
+                                        label = "Inter Avg: ${String.format(java.util.Locale.US, "%.2f", diag.avgInterClusterSimilarity)}",
+                                        tint = if (diag.hasCollapseWarning) warnAmber else blueAccent
+                                    )
+                                    AboutStatusPill(
+                                        label = "${diag.clusterCount} People",
+                                        tint = colors.textSecondary
+                                    )
+                                }
+                                if (warnCollapse) {
+                                    Text(
+                                        text = "Warning: Inter-cluster similarity exceeds 0.45 or embedding variance collapsed. Run Clean Rebuild to re-extract 5-point 112x112 embeddings.",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = warnAmber,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.cleanRebuildFaceClusters()
+                                        Toast.makeText(
+                                            diagContext,
+                                            "Rebuilding face clusters with 5-point Complete-Linkage...",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    enabled = !isScanningFacesNow,
+                                    shape = CircleShape,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, blueAccent.copy(alpha = 0.55f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Restore,
+                                        contentDescription = null,
+                                        tint = blueAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isScanningFacesNow) "Rebuilding Face Clusters..." else "Clean Rebuild Face Clusters",
+                                        color = blueAccent,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 "categories" -> {
@@ -907,6 +1131,23 @@ fun SettingsSectionDetailScreen(
                                 description = "Never override categories assigned by user",
                                 checked = true,
                                 onCheckedChange = {}
+                            )
+                        }
+                    }
+                    item {
+                        val outfitPrefs = LocalContext.current.getSharedPreferences("glimpse_outfits_prefs", Context.MODE_PRIVATE)
+                        var organizeOutfitsEnabled by remember {
+                            mutableStateOf(outfitPrefs.getBoolean("organize_outfits_enabled", false))
+                        }
+                        SettingsCard(title = "Wardrobe Discovery") {
+                            ToggleRow(
+                                label = "Organize your outfits",
+                                description = "Automatically find clothes and build a browsable wardrobe",
+                                checked = organizeOutfitsEnabled,
+                                onCheckedChange = { enabled ->
+                                    organizeOutfitsEnabled = enabled
+                                    outfitPrefs.edit().putBoolean("organize_outfits_enabled", enabled).apply()
+                                }
                             )
                         }
                     }
@@ -1213,6 +1454,17 @@ fun SettingsSectionDetailScreen(
                                 checked = defaultStripShareMetadata,
                                 onCheckedChange = { enabled ->
                                     viewModel.setDefaultStripShareMetadata(enabled)
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            PrivacyRecentsStealthToggleCard(
+                                title = "Suspicious Mode",
+                                subtitle = "Deep-scan media for hidden data, anomalies & alert with exact file location",
+                                icon = Icons.Outlined.Security,
+                                accentColor = Color(0xFFEF4444),
+                                checked = suspiciousModeEnabled,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setSuspiciousModeEnabled(enabled)
                                 }
                             )
                             Spacer(modifier = Modifier.height(AppSpacing.sm))
@@ -1626,18 +1878,15 @@ fun SettingsSectionDetailScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Spacer(modifier = Modifier.height(6.dp))
-                            TextButton(
+                            GlassSecondaryButton(
+                                text = "Choose Backup File (.json)",
+                                icon = AppIcons.Document,
+                                enabled = !isExternalBackingUp && !isExternalRestoring,
                                 onClick = {
                                     pickBackupLauncher.launch(arrayOf("application/json", "*/*"))
                                 },
-                                enabled = !isExternalBackingUp && !isExternalRestoring,
-                                modifier = Modifier.align(Alignment.End)
-                            ) {
-                                Text(
-                                    text = "Choose Backup File (.json)",
-                                    style = MaterialTheme.typography.labelMedium.copy(color = colors.textSecondary)
-                                )
-                            }
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }
@@ -1712,18 +1961,72 @@ fun SettingsSectionDetailScreen(
                             Spacer(modifier = Modifier.height(20.dp))
                         }
 
-                        SettingsCard(title = "System & Engine Info") {
-                            StorageRow(label = "Application Version", size = "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
-                            StorageRow(label = "Android SDK Level", size = "API ${Build.VERSION.SDK_INT}")
-                            StorageRow(label = "Intelligence Pipeline", size = "Local On-Device Engine")
-                            StorageRow(label = "Privacy Guarantee", size = "Local Only (No Cloud AI)")
-                            Spacer(modifier = Modifier.height(AppSpacing.md))
-
-                            GlassPrimaryButton(
-                                text = "View Diagnostic Report",
+                        AboutSectionHeader(title = "System & Engine Info")
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            AboutRowCard(
+                                title = "Application Version",
+                                subtitle = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                                 icon = AppIcons.AboutDiagnostics,
+                                iconTint = Color(0xFF38BDF8),
+                                trailingContent = {
+                                    AboutStatusPill(label = "Current", tint = Color(0xFF38BDF8))
+                                }
+                            )
+                            AboutRowCard(
+                                title = "Android SDK Level",
+                                subtitle = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                                icon = Icons.Outlined.Code,
+                                iconTint = Color(0xFF818CF8),
+                                trailingContent = {
+                                    Text(
+                                        text = "API ${Build.VERSION.SDK_INT}",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textSecondary
+                                        )
+                                    )
+                                }
+                            )
+                            AboutRowCard(
+                                title = "Intelligence Pipeline",
+                                subtitle = "Local On-Device Engine",
+                                icon = Icons.Outlined.AutoAwesome,
+                                iconTint = Color(0xFFF59E0B),
+                                trailingContent = {
+                                    Text(
+                                        text = "Verified",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF22C55E)
+                                        )
+                                    )
+                                }
+                            )
+                            AboutRowCard(
+                                title = "Privacy Guarantee",
+                                subtitle = "Local Only (No Cloud AI)",
+                                icon = Icons.Outlined.PrivacyTip,
+                                iconTint = Color(0xFF22C55E),
+                                trailingContent = {
+                                    AboutStatusPill(label = "● Guaranteed", tint = Color(0xFF22C55E))
+                                }
+                            )
+                            AboutRowCard(
+                                title = "View Diagnostic Report",
+                                subtitle = "Inspect system state & internal debug logs",
+                                icon = Icons.Outlined.Description,
+                                iconTint = Color(0xFF60A5FA),
                                 onClick = { showDiagnosticDialog = true },
-                                modifier = Modifier.fillMaxWidth()
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             )
                         }
 
@@ -1881,143 +2184,327 @@ fun SettingsSectionDetailScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
 
-                        SettingsCard(title = "Legal & Privacy") {
-                            AboutActionRow(
-                                icon = Icons.Outlined.PrivacyTip,
+                        AboutSectionHeader(title = "Legal & Privacy")
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            AboutRowCard(
                                 title = "Privacy Policy",
-                                trailingIcon = Icons.Rounded.ChevronRight,
+                                subtitle = "How your local data is protected",
+                                icon = Icons.Outlined.PrivacyTip,
+                                iconTint = Color(0xFF22C55E),
                                 onClick = {
                                     activeLegalDialog = "Privacy Policy" to
                                         "Glimpse processes photos, videos, OCR text, and face recognition 100% on-device. No personal media is uploaded to cloud servers unless you explicitly connect your own cloud vault."
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             )
-                            HorizontalDivider(color = colors.border)
-                            AboutActionRow(
-                                icon = Icons.Outlined.Description,
+                            AboutRowCard(
                                 title = "Terms & Conditions",
-                                trailingIcon = Icons.Rounded.ChevronRight,
+                                subtitle = "User agreement and guidelines",
+                                icon = Icons.Outlined.Description,
+                                iconTint = Color(0xFF60A5FA),
                                 onClick = {
                                     activeLegalDialog = "Terms & Conditions" to
                                         "Glimpse is provided as a local-first media gallery and assistant. You retain full ownership and control over all photos, videos, and backups stored on your device."
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             )
-                            HorizontalDivider(color = colors.border)
-                            AboutActionRow(
-                                icon = Icons.Outlined.Code,
+                            AboutRowCard(
                                 title = "Open Source Licenses",
-                                trailingIcon = Icons.Rounded.ChevronRight,
+                                subtitle = "Third-party libraries used in Glimpse",
+                                icon = Icons.Outlined.Code,
+                                iconTint = Color(0xFF818CF8),
                                 onClick = {
                                     activeLegalDialog = "Open Source Licenses" to
                                         "Glimpse uses Jetpack Compose, AndroidX Media3, Coil, ML Kit, ONNX Runtime, and Material Icons under their respective Apache 2.0 / MIT licenses."
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
 
-                        SettingsCard(title = "Connect") {
-                            AboutActionRow(
-                                icon = Icons.Outlined.Language,
+                        AboutSectionHeader(title = "Connect & Website")
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            AboutRowCard(
                                 title = "Official Website",
-                                trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                subtitle = "glimpse.sudeshcreation.shop",
+                                iconRes = com.example.photo.R.drawable.ic_social_website,
                                 onClick = {
-                                    openAboutExternalUrl("https://github.com/sudesh44-ss", "Official Website")
+                                    openAboutExternalUrl("https://glimpse.sudeshcreation.shop", "Official Website")
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             )
-                            HorizontalDivider(color = colors.border)
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Social Media",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.textSecondary
-                                )
+                            AboutRowCard(
+                                title = "GitHub Repository",
+                                subtitle = "github.com/sudesh44-ss",
+                                iconRes = com.example.photo.R.drawable.ic_social_github,
+                                onClick = {
+                                    openAboutExternalUrl("https://github.com/sudesh44-ss", "GitHub Repository")
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            // 3x2 grid: Insta, X, GitHub | YT, LinkedIn, Pinterest
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                AboutSocialTile(
-                                    label = "Insta",
-                                    iconRes = com.example.photo.R.drawable.ic_social_instagram,
-                                    onClick = { openAboutExternalUrl("https://www.instagram.com/", "Instagram") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                AboutSocialTile(
-                                    label = "X",
-                                    iconRes = com.example.photo.R.drawable.ic_social_x,
-                                    onClick = { openAboutExternalUrl("https://x.com/", "X") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                AboutSocialTile(
-                                    label = "GitHub",
-                                    iconRes = com.example.photo.R.drawable.ic_social_github,
-                                    onClick = { openAboutExternalUrl("https://github.com/sudesh44-ss", "GitHub") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                AboutSocialTile(
-                                    label = "YT",
-                                    iconRes = com.example.photo.R.drawable.ic_social_youtube,
-                                    onClick = { openAboutExternalUrl("https://www.youtube.com/", "YouTube") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                AboutSocialTile(
-                                    label = "LinkedIn",
-                                    iconRes = com.example.photo.R.drawable.ic_social_linkedin,
-                                    onClick = { openAboutExternalUrl("https://www.linkedin.com/", "LinkedIn") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                AboutSocialTile(
-                                    label = "Pinterest",
-                                    iconRes = com.example.photo.R.drawable.ic_social_pinterest,
-                                    onClick = { openAboutExternalUrl("https://www.pinterest.com/", "Pinterest") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(14.dp))
-                            HorizontalDivider(color = colors.border)
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Community",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.textSecondary
-                                )
+                            AboutRowCard(
+                                title = "Email",
+                                subtitle = "cybersudesh@gmail.com • Support & feedback",
+                                iconRes = com.example.photo.R.drawable.ic_social_gmail,
+                                onClick = {
+                                    val emailIntent = android.content.Intent(
+                                        android.content.Intent.ACTION_SENDTO,
+                                        android.net.Uri.parse("mailto:cybersudesh@gmail.com")
+                                    )
+                                    try {
+                                        context.startActivity(emailIntent)
+                                    } catch (_: android.content.ActivityNotFoundException) {
+                                        Toast.makeText(context, "Email: cybersudesh@gmail.com", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                AboutSocialTile(
-                                    label = "Telegram",
-                                    iconRes = com.example.photo.R.drawable.ic_social_telegram,
-                                    onClick = { openAboutExternalUrl("https://telegram.org/", "Telegram") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                AboutSocialTile(
-                                    label = "Discord",
-                                    iconRes = com.example.photo.R.drawable.ic_social_discord,
-                                    onClick = { openAboutExternalUrl("https://discord.com/", "Discord") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
                         }
 
-                        Spacer(modifier = Modifier.height(22.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        AboutSectionHeader(title = "Social Media")
+                        var activeQrModal by remember { mutableStateOf<Triple<String, String, Int>?>(null) }
+                        activeQrModal?.let { (qrTitle, qrSubtitle, qrRes) ->
+                            val qrDialogShape = RoundedCornerShape(24.dp)
+                            androidx.compose.ui.window.Dialog(onDismissRequest = { activeQrModal = null }) {
+                                androidx.compose.material3.Surface(
+                                    shape = qrDialogShape,
+                                    color = if (colors.isDark) Color(0xFF161614) else Color(0xFFFAF6EE),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, colors.cardBorderBrush, qrDialogShape)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(22.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = qrTitle,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.textPrimary
+                                            )
+                                        )
+                                        Text(
+                                            text = qrSubtitle,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = colors.textSecondary
+                                            )
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .background(Color.White)
+                                                .padding(14.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            androidx.compose.foundation.Image(
+                                                painter = androidx.compose.ui.res.painterResource(id = qrRes),
+                                                contentDescription = "$qrTitle QR Code",
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(240.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                            )
+                                        }
+                                        Text(
+                                            text = "Scan to follow / join",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = colors.textSecondary
+                                            )
+                                        )
+                                        androidx.compose.material3.TextButton(onClick = { activeQrModal = null }) {
+                                            Text("Close", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            AboutRowCard(
+                                title = "Instagram",
+                                subtitle = "@sudesh_surywanshi_ • Tap icon for QR",
+                                iconRes = com.example.photo.R.drawable.ic_social_instagram,
+                                onClick = { openAboutExternalUrl("https://www.instagram.com/sudesh_surywanshi_", "Instagram") },
+                                onIconClick = {
+                                    activeQrModal = Triple(
+                                        "Instagram",
+                                        "@sudesh_surywanshi_",
+                                        com.example.photo.R.drawable.qr_instagram
+                                    )
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            )
+                            AboutRowCard(
+                                title = "X (Twitter)",
+                                subtitle = "@glimpse_app • News & announcements",
+                                iconRes = com.example.photo.R.drawable.ic_social_x,
+                                onClick = { openAboutExternalUrl("https://x.com/", "X") },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            )
+                            AboutRowCard(
+                                title = "YouTube",
+                                subtitle = "@sudeshsurywanshi • Tutorials & walkthroughs",
+                                iconRes = com.example.photo.R.drawable.ic_social_youtube,
+                                onClick = { openAboutExternalUrl("https://www.youtube.com/@sudeshsurywanshi", "YouTube") },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            )
+                            AboutRowCard(
+                                title = "YouTube (Sudesh Creation)",
+                                subtitle = "@sudeshcreation • Releases & showcases",
+                                iconRes = com.example.photo.R.drawable.ic_social_youtube,
+                                onClick = { openAboutExternalUrl("https://youtube.com/@sudeshcreation", "YouTube") },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            )
+                            AboutRowCard(
+                                title = "LinkedIn",
+                                subtitle = "in/sudeshsurywanshi",
+                                iconRes = com.example.photo.R.drawable.ic_social_linkedin,
+                                onClick = { openAboutExternalUrl("https://www.linkedin.com/in/sudeshsurywanshi/", "LinkedIn") },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            )
+                            AboutRowCard(
+                                title = "Pinterest",
+                                subtitle = "@officialsudeshsurywanshi",
+                                iconRes = com.example.photo.R.drawable.ic_social_pinterest,
+                                onClick = { openAboutExternalUrl("https://in.pinterest.com/officialsudeshsurywanshi/", "Pinterest") },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        AboutSectionHeader(title = "Community")
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            AboutRowCard(
+                                title = "Telegram Community",
+                                subtitle = "Chat with users • Tap icon for QR",
+                                iconRes = com.example.photo.R.drawable.ic_social_telegram,
+                                onClick = { openAboutExternalUrl("https://telegram.org/", "Telegram Community") },
+                                onIconClick = {
+                                    activeQrModal = Triple(
+                                        "Telegram",
+                                        "Community & updates",
+                                        com.example.photo.R.drawable.qr_telegram
+                                    )
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            )
+                            AboutRowCard(
+                                title = "Discord Server",
+                                subtitle = "Join discussion channels & support",
+                                iconRes = com.example.photo.R.drawable.ic_social_discord,
+                                onClick = { openAboutExternalUrl("https://discord.com/", "Discord Server") },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(24.dp))
 
                         Column(
                             modifier = Modifier
@@ -2026,19 +2513,11 @@ fun SettingsSectionDetailScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "Glimpse",
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.textSecondary
-                                )
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                text = "Glimpse • Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontSize = 12.sp,
-                                    color = colors.textSecondary.copy(alpha = 0.8f)
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textSecondary.copy(alpha = 0.85f)
                                 )
                             )
                             Spacer(modifier = Modifier.height(4.dp))
@@ -2054,22 +2533,6 @@ fun SettingsSectionDetailScreen(
                 }
 
                 "accessibility" -> {
-                    item {
-                        SettingsCard(title = "Video Player Experience") {
-                            GlassSettingsCard(
-                                title = "YouTube-style video player & mini-window",
-                                subtitle = "Collapsible watch screen, floating mini-player & Up Next queue",
-                                icon = Icons.Outlined.SmartDisplay,
-                                onClick = onOpenYouTubePlayerSettings,
-                                trailingContent = {
-                                    SettingsStatusPillBadge(
-                                        label = if (ytVideoExperienceEnabled) "On" else "Off",
-                                        active = ytVideoExperienceEnabled
-                                    )
-                                }
-                            )
-                        }
-                    }
                     item {
                         SettingsCard(title = "Gestures & Quick Actions") {
                             ToggleRow(
@@ -2791,85 +3254,119 @@ private fun SettingsStatusPillBadge(label: String, active: Boolean) {
 }
 
 @Composable
-private fun AboutActionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    trailingIcon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit
-) {
+private fun AboutSectionHeader(title: String) {
     val colors = LocalAppColors.current
-    Row(
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge.copy(
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textSecondary
+        ),
+        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun AboutStatusPill(
+    label: String,
+    tint: Color
+) {
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(CircleShape)
+            .background(tint.copy(alpha = 0.14f))
+            .border(1.dp, tint.copy(alpha = 0.35f), CircleShape)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = colors.textSecondary,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(modifier = Modifier.width(14.dp))
         Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.textPrimary
-            ),
-            modifier = Modifier.weight(1f)
-        )
-        Icon(
-            imageVector = trailingIcon,
-            contentDescription = null,
-            tint = colors.textSecondary.copy(alpha = 0.7f),
-            modifier = Modifier.size(18.dp)
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = tint
+            )
         )
     }
 }
 
 @Composable
-private fun AboutSocialTile(
-    label: String,
-    @androidx.annotation.DrawableRes iconRes: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun AboutRowCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    @androidx.annotation.DrawableRes iconRes: Int? = null,
+    iconTint: Color = Color(0xFF38BDF8),
+    onClick: (() -> Unit)? = null,
+    onIconClick: (() -> Unit)? = null,
+    trailingContent: @Composable () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val circleBg = if (colors.isDark) Color.White.copy(alpha = 0.92f) else colors.surfaceElevated
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    val cardShape = RoundedCornerShape(16.dp)
+    val badgeBg = if (iconRes != null) {
+        if (colors.isDark) Color.White.copy(alpha = 0.92f) else colors.surfaceElevated
+    } else {
+        iconTint.copy(alpha = if (colors.isDark) 0.18f else 0.12f)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.cardFillBrush)
+            .border(1.dp, colors.cardBorderBrush, cardShape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(40.dp)
                 .clip(CircleShape)
-                .background(circleBg)
-                .border(1.dp, colors.border.copy(alpha = 0.65f), CircleShape),
+                .background(badgeBg)
+                .border(1.dp, colors.border.copy(alpha = 0.45f), CircleShape)
+                .then(if (onIconClick != null) Modifier.clickable(onClick = onIconClick) else Modifier),
             contentAlignment = Alignment.Center
         ) {
-            Image(
-                painter = painterResource(id = iconRes),
-                contentDescription = label,
-                modifier = Modifier.size(26.dp)
+            if (iconRes != null) {
+                Image(
+                    painter = painterResource(id = iconRes),
+                    contentDescription = title,
+                    modifier = Modifier.size(22.dp)
+                )
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary
+                ),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(1.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.sp,
+                    color = colors.textSecondary
+                ),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.textSecondary
-            ),
-            maxLines = 1
-        )
+        Spacer(modifier = Modifier.width(8.dp))
+        trailingContent()
     }
 }

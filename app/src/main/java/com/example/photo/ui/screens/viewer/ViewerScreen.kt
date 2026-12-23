@@ -254,6 +254,7 @@ fun ViewerScreen(
     onEditClick: ((Long) -> Unit)? = null,
     onRenameMedia: ((Long, String, Boolean) -> MediaRepository.MediaRenameResult)? = null,
     onJumpToDateInTimeline: ((ScreenshotItem) -> Unit)? = null,
+    onOpenInFolder: ((ScreenshotItem) -> Unit)? = null,
     onEnsureImageAnalyzed: (suspend (ScreenshotItem) -> Unit)? = null,
     onOpenFaceFeedback: ((Long) -> Unit)? = null,
     onRescanFaces: (suspend (ScreenshotItem) -> Int)? = null,
@@ -320,11 +321,11 @@ fun ViewerScreen(
 
     // Pre-warm settledPage - 1 and settledPage + 1 frames on Dispatchers.IO for 0-jank 120FPS swiping
     LaunchedEffect(pagerState.settledPage, pagerItems) {
-        val settled = pagerState.settledPage
+        if (pagerItems.isEmpty()) return@LaunchedEffect
+        val settled = pagerState.settledPage.coerceIn(0, (pagerItems.size - 1).coerceAtLeast(0))
         val neighborModels = listOf(settled - 1, settled + 1)
-            .filter { it in pagerItems.indices }
-            .map { idx ->
-                val neighbor = pagerItems[idx]
+            .mapNotNull { idx ->
+                val neighbor = pagerItems.getOrNull(idx) ?: return@mapNotNull null
                 neighbor.vaultFilePath?.let { java.io.File(it) } ?: neighbor.uri
             }
         if (neighborModels.isNotEmpty()) {
@@ -338,14 +339,22 @@ fun ViewerScreen(
         com.example.photo.engine.cloud.ShareTargetRepository.prewarmShareTargets(context)
     }
 
-    LaunchedEffect(item.id) {
-        val targetIdx = pagerItems.indexOfFirst { it.id == item.id }
-        if (targetIdx >= 0 && pagerState.currentPage != targetIdx) {
+    LaunchedEffect(item.id, pagerItems.size) {
+        if (pagerItems.isEmpty()) return@LaunchedEffect
+        val maxPage = (pagerItems.size - 1).coerceAtLeast(0)
+        val rawTarget = pagerItems.indexOfFirst { it.id == item.id }
+        val targetIdx = if (rawTarget >= 0) {
+            rawTarget.coerceIn(0, maxPage)
+        } else {
+            pagerState.currentPage.coerceIn(0, maxPage)
+        }
+        if (pagerState.currentPage != targetIdx) {
             pagerState.scrollToPage(targetIdx)
         }
     }
 
-    val rawCurrentImage = pagerItems.getOrElse(pagerState.currentPage) { item }
+    val safeCurrentPage = pagerState.currentPage.coerceIn(0, (pagerItems.size - 1).coerceAtLeast(0))
+    val rawCurrentImage = pagerItems.getOrNull(safeCurrentPage) ?: item
     val currentImage = remember(rawCurrentImage, optimisticIceOverrides) {
         val iceOverride = optimisticIceOverrides[rawCurrentImage.id]
         if (iceOverride != null && iceOverride != rawCurrentImage.isEmergencyIce) {
@@ -1392,7 +1401,7 @@ fun ViewerScreen(
                                             modifier = Modifier.fillMaxSize()
                                         )
 
-                                        if (isCurrentPage && showFaceHighlights && detectedPeople.isNotEmpty() &&
+                                        if (isCurrentPage && showFaceHighlights && !isManualFaceTagMode && detectedPeople.isNotEmpty() &&
                                             intrinsicImageSize.width > 0f && intrinsicImageSize.height > 0f
                                         ) {
                                             val density = LocalDensity.current
@@ -2371,10 +2380,9 @@ fun ViewerScreen(
                                                     }
                                                 } else {
                                                     val currentIndex = pagerItems.indexOfFirst { it.id == targetId }
-                                                    val nextItem = if (currentIndex != -1 && currentIndex + 1 < pagerItems.size) {
-                                                        pagerItems[currentIndex + 1]
-                                                    } else if (currentIndex > 0) {
-                                                        pagerItems[currentIndex - 1]
+                                                    val nextItem = if (currentIndex >= 0) {
+                                                        pagerItems.getOrNull(currentIndex + 1)
+                                                            ?: pagerItems.getOrNull(currentIndex - 1)
                                                     } else null
 
                                                     optimisticRemovedIds = optimisticRemovedIds + targetId
@@ -2423,10 +2431,9 @@ fun ViewerScreen(
                                                 val targetId = currentImage.id
                                                 val newArchived = !currentImage.isArchived
                                                 val currentIndex = pagerItems.indexOfFirst { it.id == targetId }
-                                                val nextItem = if (currentIndex != -1 && currentIndex + 1 < pagerItems.size) {
-                                                    pagerItems[currentIndex + 1]
-                                                } else if (currentIndex > 0) {
-                                                    pagerItems[currentIndex - 1]
+                                                val nextItem = if (currentIndex >= 0) {
+                                                    pagerItems.getOrNull(currentIndex + 1)
+                                                        ?: pagerItems.getOrNull(currentIndex - 1)
                                                 } else null
 
                                                 optimisticRemovedIds = optimisticRemovedIds + targetId
@@ -2532,11 +2539,17 @@ fun ViewerScreen(
                                                                 onOpenFaceFeedback?.invoke(target.id)
                                                             }
                                                         } else {
+                                                            // Clear existing face box selection safely without touching currentImage/AsyncImage
+                                                            showFaceHighlights = false
+                                                            namingPersonTarget = null
                                                             manualFaceBounds = null
                                                             isManualFaceTagMode = true
                                                         }
                                                     }
                                                 }
+                                            } else null,
+                                            onOpenInFolder = if (!currentImage.isRecycled && onOpenInFolder != null && currentImage.filePath.isNotBlank()) {
+                                                { onOpenInFolder(currentImage) }
                                             } else null,
                                             onToggleEmergencyIce = onToggleEmergencyIce?.let { callback ->
                                                 { ice ->
@@ -2599,18 +2612,21 @@ fun ViewerScreen(
 
                         // Manual Face Tag Mode overlay (fallback when Rescan Faces finds 0 new faces)
                         if (isManualFaceTagMode) {
+                            val effectiveImgW = if (activeIntrinsicImageSize.width > 0f) activeIntrinsicImageSize.width else currentImage.width.toFloat().coerceAtLeast(1f)
+                            val effectiveImgH = if (activeIntrinsicImageSize.height > 0f) activeIntrinsicImageSize.height else currentImage.height.toFloat().coerceAtLeast(1f)
                             BoxWithConstraints(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .pointerInput(currentImage.id, currentImage.width, currentImage.height) {
+                                    .background(Color.Transparent)
+                                    .pointerInput(currentImage.id, effectiveImgW, effectiveImgH) {
                                         detectTapGestures { tapOffset ->
                                             val mapped = com.example.photo.engine.ai.FaceRescanHelper.mapViewTapToImageNormalized(
                                                 tapX = tapOffset.x,
                                                 tapY = tapOffset.y,
                                                 viewWidth = size.width.toFloat(),
                                                 viewHeight = size.height.toFloat(),
-                                                imageWidth = currentImage.width.coerceAtLeast(1),
-                                                imageHeight = currentImage.height.coerceAtLeast(1)
+                                                imageWidth = effectiveImgW.toInt().coerceAtLeast(1),
+                                                imageHeight = effectiveImgH.toInt().coerceAtLeast(1)
                                             )
                                             if (mapped != null) {
                                                 manualFaceBounds = com.example.photo.engine.ai.FaceRescanHelper.buildClampedManualBounds(
@@ -2623,9 +2639,7 @@ fun ViewerScreen(
                             ) {
                                 val vpW = constraints.maxWidth.toFloat()
                                 val vpH = constraints.maxHeight.toFloat()
-                                val imgAspect = if (currentImage.height > 0) {
-                                    currentImage.width.toFloat() / currentImage.height.toFloat()
-                                } else 1f
+                                val imgAspect = if (effectiveImgH > 0f) effectiveImgW / effectiveImgH else 1f
                                 val vpAspect = if (vpH > 0f) vpW / vpH else 1f
                                 val (rw, rh, ox, oy) = if (imgAspect > vpAspect) {
                                     val w = vpW
@@ -2681,6 +2695,7 @@ fun ViewerScreen(
                                                 val target = currentImage
                                                 isManualFaceTagMode = false
                                                 manualFaceBounds = null
+                                                if (detectedPeople.isNotEmpty()) showFaceHighlights = true
                                                 scope.launch {
                                                     val saved = onSaveManualFaceRegion?.invoke(target, chosen) ?: false
                                                     if (saved) {
@@ -2710,6 +2725,7 @@ fun ViewerScreen(
                                             .clickable {
                                                 isManualFaceTagMode = false
                                                 manualFaceBounds = null
+                                                if (detectedPeople.isNotEmpty()) showFaceHighlights = true
                                             }
                                             .padding(2.dp)
                                     )

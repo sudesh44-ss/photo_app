@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -37,12 +36,12 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,9 +64,69 @@ import com.example.photo.ui.theme.LocalAppColors
 import java.text.BreakIterator
 
 /**
+ * Explicit high-contrast color tokens for Light & Dark modes so text can never become invisible
+ * (no white-on-white or dark-on-dark mismatches).
+ */
+private data class OnboardingPalette(
+    val cardBg: Color,
+    val cardBorder: Color,
+    val primaryText: Color,
+    val subtitleText: Color,
+    val tileBg: Color,
+    val tileBorder: Color,
+    val selectedBorder: Color,
+    val selectedBg: Color,
+    val primaryBtnBg: Color,
+    val primaryBtnText: Color,
+    val disabledBtnBg: Color,
+    val disabledBtnText: Color,
+    val secondaryText: Color
+)
+
+@Composable
+private fun rememberOnboardingPalette(): OnboardingPalette {
+    val isDark = LocalAppColors.current.isDark
+    return remember(isDark) {
+        if (isDark) {
+            OnboardingPalette(
+                cardBg = Color(0xFF1C1C22),
+                cardBorder = Color(0x1FFFFFFF),
+                primaryText = Color(0xFFF5F5F7),
+                subtitleText = Color(0xFFA0A3AD),
+                tileBg = Color(0xFF282830),
+                tileBorder = Color(0xFF3E3E4A),
+                selectedBorder = Color(0xFF4A90E2),
+                selectedBg = Color(0x264A90E2),
+                primaryBtnBg = Color(0xFFFFFFFF),
+                primaryBtnText = Color(0xFF111114),
+                disabledBtnBg = Color(0xFF8E9199).copy(alpha = 0.30f),
+                disabledBtnText = Color(0xFF8E9199).copy(alpha = 0.70f),
+                secondaryText = Color(0xFFE5E7EB)
+            )
+        } else {
+            OnboardingPalette(
+                cardBg = Color(0xFFF4F5F7),
+                cardBorder = Color(0x14000000),
+                primaryText = Color(0xFF111114),
+                subtitleText = Color(0xFF5A5D66),
+                tileBg = Color(0xFFFFFFFF),
+                tileBorder = Color(0xFFDADCE0),
+                selectedBorder = Color(0xFF4A90E2),
+                selectedBg = Color(0x264A90E2),
+                primaryBtnBg = Color(0xFF111114),
+                primaryBtnText = Color(0xFFFFFFFF),
+                disabledBtnBg = Color(0xFF8E9199).copy(alpha = 0.30f),
+                disabledBtnText = Color(0xFF8E9199).copy(alpha = 0.70f),
+                secondaryText = Color(0xFF111114)
+            )
+        }
+    }
+}
+
+/**
  * Mandatory, non-dismissible 2-step first-launch onboarding dialog (NO Skip button):
  * - Step 1: Enter Name (`Next ->` enabled only when trimmed name is non-empty).
- * - Step 2: Pick Greeting Vibe (`Auto (Smart)`, `+ Custom`, or scrollable 5-column emoji grid).
+ * - Step 2: Pick Greeting Vibe (`Auto (Smart)`, `+ Custom`, or individual 4-column emoji tiles).
  */
 @Composable
 fun OnboardingGreetingDialog(
@@ -76,7 +135,7 @@ fun OnboardingGreetingDialog(
     initialCustomEmoji: String = GreetingProvider.DEFAULT_CUSTOM_EMOJI,
     onComplete: (name: String, emojiMode: String, customEmoji: String) -> Unit
 ) {
-    val colors = LocalAppColors.current
+    val palette = rememberOnboardingPalette()
     var step by remember { mutableIntStateOf(0) }
     var nameInput by remember { mutableStateOf(initialName) }
     var selectedMode by remember { mutableStateOf<String?>(null) }
@@ -94,15 +153,13 @@ fun OnboardingGreetingDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .widthIn(max = 420.dp),
+                .fillMaxWidth(0.88f)
+                .widthIn(max = 400.dp),
             shape = RoundedCornerShape(28.dp),
-            color = colors.surfaceElevated.copy(alpha = 0.96f),
-            tonalElevation = 8.dp,
-            border = BorderStroke(1.dp, colors.border.copy(alpha = 0.7f))
+            color = palette.cardBg,
+            tonalElevation = 0.dp,
+            border = BorderStroke(1.dp, palette.cardBorder)
         ) {
-            val accentColor = MaterialTheme.colorScheme.primary
             AnimatedContent(
                 targetState = step,
                 transitionSpec = {
@@ -121,38 +178,29 @@ fun OnboardingGreetingDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
+                            .padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = "Welcome to Glimpse!",
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary
-                            ),
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.primaryText,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "What should we call you?",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                color = colors.textSecondary
-                            ),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = palette.subtitleText,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(20.dp))
@@ -161,12 +209,12 @@ fun OnboardingGreetingDialog(
                             onValueChange = { nameInput = it },
                             placeholder = {
                                 Text(
-                                    text = "Your name (e.g. Sudesh)",
-                                    color = colors.textSecondary.copy(alpha = 0.65f)
+                                    text = "Your name",
+                                    color = palette.subtitleText
                                 )
                             },
                             singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.Words,
                                 imeAction = ImeAction.Next
@@ -177,47 +225,57 @@ fun OnboardingGreetingDialog(
                                 }
                             ),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = colors.border,
-                                focusedTextColor = colors.textPrimary,
-                                unfocusedTextColor = colors.textPrimary,
-                                cursorColor = MaterialTheme.colorScheme.primary
+                                focusedContainerColor = palette.tileBg,
+                                unfocusedContainerColor = palette.tileBg,
+                                focusedBorderColor = palette.selectedBorder,
+                                unfocusedBorderColor = palette.tileBorder,
+                                focusedTextColor = palette.primaryText,
+                                unfocusedTextColor = palette.primaryText,
+                                cursorColor = palette.selectedBorder
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.height(20.dp))
-                        Button(
-                            onClick = { step = 1 },
-                            enabled = trimmedName.isNotEmpty(),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = Color.White,
-                                disabledContainerColor = colors.border.copy(alpha = 0.5f),
-                                disabledContentColor = colors.textSecondary.copy(alpha = 0.6f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Next →",
-                                style = MaterialTheme.typography.titleSmall.copy(
+                            Button(
+                                onClick = { step = 1 },
+                                enabled = trimmedName.isNotEmpty(),
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.primaryBtnBg,
+                                    contentColor = palette.primaryBtnText,
+                                    disabledContainerColor = palette.disabledBtnBg,
+                                    disabledContentColor = palette.disabledBtnText
+                                ),
+                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Text(
+                                    text = "Next →",
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                            )
+                            }
                         }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        OnboardingPaginationDots(activeIndex = 0, activeColor = palette.primaryText)
                     }
                 } else {
                     GreetingEmojiPickerContent(
+                        palette = palette,
                         title = "Pick your vibe!",
-                        subtitle = "Choose a greeting emoji for ${nameInput.trim()}",
+                        subtitle = "Choose an emoji for your greeting",
                         selectedMode = selectedMode,
                         selectedEmoji = selectedEmoji,
                         showCustomInput = showCustomInput,
                         customInput = customInput,
                         primaryLabel = "Get Started",
                         secondaryLabel = "← Back",
+                        showDots = true,
                         onSelectAuto = {
                             selectedMode = GreetingProvider.EMOJI_MODE_AUTO
                             showCustomInput = false
@@ -271,7 +329,7 @@ fun GreetingEmojiPickerDialog(
     onDismiss: () -> Unit,
     onSave: (emojiMode: String, customEmoji: String) -> Unit
 ) {
-    val colors = LocalAppColors.current
+    val palette = rememberOnboardingPalette()
     var selectedMode by remember { mutableStateOf<String?>(currentMode) }
     var selectedEmoji by remember { mutableStateOf(currentCustomEmoji) }
     var showCustomInput by remember { mutableStateOf(false) }
@@ -293,30 +351,29 @@ fun GreetingEmojiPickerDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .widthIn(max = 420.dp),
+                .fillMaxWidth(0.88f)
+                .widthIn(max = 400.dp),
             shape = RoundedCornerShape(28.dp),
-            color = colors.surfaceElevated.copy(alpha = 0.96f),
-            tonalElevation = 8.dp,
-            border = BorderStroke(1.dp, colors.border.copy(alpha = 0.7f))
+            color = palette.cardBg,
+            tonalElevation = 0.dp,
+            border = BorderStroke(1.dp, palette.cardBorder)
         ) {
             GreetingEmojiPickerContent(
+                palette = palette,
                 title = "Greeting Emoji",
-                subtitle = "Pick Auto (Smart) or your favorite emoji",
+                subtitle = "Choose an emoji for your greeting",
                 selectedMode = selectedMode,
                 selectedEmoji = selectedEmoji,
                 showCustomInput = showCustomInput,
                 customInput = customInput,
                 primaryLabel = "Save",
                 secondaryLabel = "Cancel",
+                showDots = false,
                 onSelectAuto = {
                     selectedMode = GreetingProvider.EMOJI_MODE_AUTO
                     showCustomInput = false
                 },
-                onToggleCustom = {
-                    showCustomInput = !showCustomInput
-                },
+                onToggleCustom = { showCustomInput = !showCustomInput },
                 onCustomInputChange = { raw ->
                     val single = firstGrapheme(raw)
                     customInput = single
@@ -356,7 +413,7 @@ fun GreetingNameEditDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
-    val colors = LocalAppColors.current
+    val palette = rememberOnboardingPalette()
     var nameInput by remember { mutableStateOf(currentName) }
     val trimmed = nameInput.trim()
 
@@ -366,38 +423,40 @@ fun GreetingNameEditDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
+                .fillMaxWidth(0.88f)
                 .widthIn(max = 380.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = colors.surfaceElevated.copy(alpha = 0.96f),
-            tonalElevation = 8.dp,
-            border = BorderStroke(1.dp, colors.border.copy(alpha = 0.7f))
+            shape = RoundedCornerShape(28.dp),
+            color = palette.cardBg,
+            tonalElevation = 0.dp,
+            border = BorderStroke(1.dp, palette.cardBorder)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(22.dp)
+                    .padding(24.dp)
             ) {
                 Text(
                     text = "Your Name",
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary
-                    )
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.primaryText
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "Displayed inside your Home greeting.",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        color = colors.textSecondary
-                    )
+                    fontSize = 13.sp,
+                    color = palette.subtitleText
                 )
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 OutlinedTextField(
                     value = nameInput,
                     onValueChange = { nameInput = it },
-                    placeholder = { Text("Your name (e.g. Sudesh)") },
+                    placeholder = {
+                        Text(
+                            text = "Your name",
+                            color = palette.subtitleText
+                        )
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(
@@ -410,38 +469,40 @@ fun GreetingNameEditDialog(
                         }
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = colors.border,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary,
-                        cursorColor = MaterialTheme.colorScheme.primary
+                        focusedContainerColor = palette.tileBg,
+                        unfocusedContainerColor = palette.tileBg,
+                        focusedBorderColor = palette.selectedBorder,
+                        unfocusedBorderColor = palette.tileBorder,
+                        focusedTextColor = palette.primaryText,
+                        unfocusedTextColor = palette.primaryText,
+                        cursorColor = palette.selectedBorder
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(20.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, colors.border),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, palette.tileBorder),
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
                     ) {
-                        Text(text = "Cancel", color = colors.textPrimary)
+                        Text(text = "Cancel", color = palette.secondaryText)
                     }
                     Button(
                         onClick = { onSave(trimmed) },
                         enabled = trimmed.isNotEmpty(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = Color.White,
-                            disabledContainerColor = colors.border.copy(alpha = 0.5f),
-                            disabledContentColor = colors.textSecondary.copy(alpha = 0.6f)
+                            containerColor = palette.primaryBtnBg,
+                            contentColor = palette.primaryBtnText,
+                            disabledContainerColor = palette.disabledBtnBg,
+                            disabledContentColor = palette.disabledBtnText
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -457,6 +518,7 @@ fun GreetingNameEditDialog(
 
 @Composable
 private fun GreetingEmojiPickerContent(
+    palette: OnboardingPalette,
     title: String,
     subtitle: String,
     selectedMode: String?,
@@ -465,6 +527,7 @@ private fun GreetingEmojiPickerContent(
     customInput: String,
     primaryLabel: String,
     secondaryLabel: String,
+    showDots: Boolean,
     onSelectAuto: () -> Unit,
     onToggleCustom: () -> Unit,
     onCustomInputChange: (String) -> Unit,
@@ -472,7 +535,6 @@ private fun GreetingEmojiPickerContent(
     onSecondaryClick: () -> Unit,
     onPrimaryClick: () -> Unit
 ) {
-    val colors = LocalAppColors.current
     val isAutoSelected = selectedMode == GreetingProvider.EMOJI_MODE_AUTO
     val canConfirm = isAutoSelected ||
         (selectedMode == GreetingProvider.EMOJI_MODE_CUSTOM && selectedEmoji.isNotBlank())
@@ -480,28 +542,26 @@ private fun GreetingEmojiPickerContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(20.dp),
+            .padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary
-            ),
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.primaryText,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = subtitle,
-            style = MaterialTheme.typography.bodySmall.copy(
-                color = colors.textSecondary
-            ),
+            fontSize = 14.sp,
+            color = palette.subtitleText,
             textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        // Top action pills: Auto (Smart) + Custom
+        // Top 2 Special Pills: Auto (Smart) + Custom
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -509,27 +569,22 @@ private fun GreetingEmojiPickerContent(
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .height(40.dp)
+                    .height(42.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onSelectAuto),
                 shape = RoundedCornerShape(14.dp),
-                color = if (isAutoSelected) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                } else {
-                    colors.background.copy(alpha = 0.6f)
-                },
+                color = if (isAutoSelected) palette.selectedBg else palette.tileBg,
                 border = BorderStroke(
-                    width = if (isAutoSelected) 1.5.dp else 1.dp,
-                    color = if (isAutoSelected) MaterialTheme.colorScheme.primary else colors.border
+                    width = if (isAutoSelected) 2.dp else 1.dp,
+                    color = if (isAutoSelected) palette.selectedBorder else palette.tileBorder
                 )
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = "✨ Auto (Smart)",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isAutoSelected) MaterialTheme.colorScheme.primary else colors.textPrimary
-                        )
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isAutoSelected) palette.selectedBorder else palette.primaryText
                     )
                 }
             }
@@ -537,18 +592,14 @@ private fun GreetingEmojiPickerContent(
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .height(40.dp)
+                    .height(42.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onToggleCustom),
                 shape = RoundedCornerShape(14.dp),
-                color = if (showCustomInput) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                } else {
-                    colors.background.copy(alpha = 0.6f)
-                },
+                color = if (showCustomInput) palette.selectedBg else palette.tileBg,
                 border = BorderStroke(
-                    width = if (showCustomInput) 1.5.dp else 1.dp,
-                    color = if (showCustomInput) MaterialTheme.colorScheme.primary else colors.border
+                    width = if (showCustomInput) 2.dp else 1.dp,
+                    color = if (showCustomInput) palette.selectedBorder else palette.tileBorder
                 )
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -560,10 +611,9 @@ private fun GreetingEmojiPickerContent(
                         } else {
                             "+ Custom"
                         },
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (showCustomInput) MaterialTheme.colorScheme.primary else colors.textPrimary
-                        )
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (showCustomInput) palette.selectedBorder else palette.primaryText
                     )
                 }
             }
@@ -577,111 +627,124 @@ private fun GreetingEmojiPickerContent(
                     onValueChange = onCustomInputChange,
                     placeholder = {
                         Text(
-                            text = "Type any single emoji (e.g. 😎)",
-                            color = colors.textSecondary.copy(alpha = 0.65f)
+                            text = "Type any single emoji",
+                            color = palette.subtitleText
                         )
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = colors.border,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary,
-                        cursorColor = MaterialTheme.colorScheme.primary
+                        focusedContainerColor = palette.tileBg,
+                        unfocusedContainerColor = palette.tileBg,
+                        focusedBorderColor = palette.selectedBorder,
+                        unfocusedBorderColor = palette.tileBorder,
+                        focusedTextColor = palette.primaryText,
+                        unfocusedTextColor = palette.primaryText,
+                        cursorColor = palette.selectedBorder
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-        // Scrollable 5-column emoji grid
-        Box(
+        // Individual rounded square emoji tiles directly on the dialog surface (NO big grey box)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(4),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 260.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(colors.background.copy(alpha = 0.45f))
-                .border(1.dp, colors.border.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                .heightIn(max = 220.dp)
         ) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(5),
-                contentPadding = PaddingValues(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(GreetingProvider.onboardingEmojis) { emoji ->
-                    val isSelected = selectedMode == GreetingProvider.EMOJI_MODE_CUSTOM &&
-                        selectedEmoji == emoji
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                                else Color.Transparent
-                            )
-                            .border(
-                                width = if (isSelected) 2.dp else 0.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                            .clickable { onSelectEmoji(emoji) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = emoji,
-                            fontSize = 24.sp,
-                            textAlign = TextAlign.Center
+            items(GreetingProvider.onboardingEmojis) { emoji ->
+                val isSelected = selectedMode == GreetingProvider.EMOJI_MODE_CUSTOM &&
+                    selectedEmoji == emoji
+                Box(
+                    modifier = Modifier
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isSelected) palette.selectedBg else palette.tileBg)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) palette.selectedBorder else palette.tileBorder,
+                            shape = RoundedCornerShape(16.dp)
                         )
-                    }
+                        .clickable { onSelectEmoji(emoji) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = emoji,
+                        fontSize = 24.sp,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(
-                onClick = onSecondaryClick,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, colors.border),
-                modifier = Modifier
-                    .weight(0.9f)
-                    .height(48.dp)
-            ) {
+            TextButton(onClick = onSecondaryClick) {
                 Text(
                     text = secondaryLabel,
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Medium
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.secondaryText
                 )
             }
-            Spacer(modifier = Modifier.width(2.dp))
             Button(
                 onClick = onPrimaryClick,
                 enabled = canConfirm,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White,
-                    disabledContainerColor = colors.border.copy(alpha = 0.5f),
-                    disabledContentColor = colors.textSecondary.copy(alpha = 0.6f)
+                    containerColor = palette.primaryBtnBg,
+                    contentColor = palette.primaryBtnText,
+                    disabledContainerColor = palette.disabledBtnBg,
+                    disabledContentColor = palette.disabledBtnText
                 ),
-                modifier = Modifier
-                    .weight(1.2f)
-                    .height(48.dp)
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                modifier = Modifier.height(44.dp)
             ) {
                 Text(
                     text = primaryLabel,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
+        }
+
+        if (showDots) {
+            Spacer(modifier = Modifier.height(14.dp))
+            OnboardingPaginationDots(activeIndex = 1, activeColor = palette.primaryText)
+        }
+    }
+}
+
+@Composable
+private fun OnboardingPaginationDots(
+    activeIndex: Int,
+    activeColor: Color
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        repeat(2) { index ->
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (index == activeIndex) activeColor
+                        else activeColor.copy(alpha = 0.30f)
+                    )
+            )
         }
     }
 }

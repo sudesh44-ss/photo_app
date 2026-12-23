@@ -1378,22 +1378,18 @@ class MainViewModel(
             val uncertain = repository.getUncertainFaceImageIds(confidenceThreshold = 90, limit = 80)
             val orderedIds = buildList<Long> {
                 val seen = HashSet<Long>()
+                // Always pin the source image tapped by the user to index 0 (1 / N)
+                if (anchorImageId > 0L && seen.add(anchorImageId)) {
+                    add(anchorImageId)
+                }
                 for ((imgId, _) in uncertain) {
                     if (seen.add(imgId)) add(imgId)
                 }
-                if (anchorImageId > 0L && seen.add(anchorImageId)) {
-                    add(0, anchorImageId)
-                }
             }
             val resolvedItems = orderedIds.mapNotNull { id -> resolveImageItemForEditor(id) }
-            val startIndex = if (anchorImageId > 0L) {
-                resolvedItems.indexOfFirst { it.id == anchorImageId }.coerceAtLeast(0)
-            } else {
-                0
-            }
             com.example.photo.engine.ai.FaceReviewQueueState(
                 items = resolvedItems,
-                startIndex = startIndex
+                startIndex = 0
             )
         }
 
@@ -2639,36 +2635,48 @@ class MainViewModel(
     fun deleteVideos(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val app = getApplication<Application>()
-        if (com.example.photo.engine.storage.MediaStorageManager.hasAllFilesAccess()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                val removedDirect = com.example.photo.engine.storage.MediaStorageManager.deleteMediaDirectlyIfPermitted(
-                    context = app,
-                    uris = uris
-                )
-                if (removedDirect) {
-                    refreshCollectionsHubMedia()
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    runCatching {
-                        val pi = MediaStore.createDeleteRequest(app.contentResolver, uris)
-                        pendingConsentAction = PendingConsentAction.VideoDelete(uris)
-                        _intentSenderRequest.tryEmit(IntentSenderRequest.Builder(pi.intentSender).build())
+        val videoIds = uris.mapNotNull { runCatching { ContentUris.parseId(it) }.getOrNull() }.toSet()
+        // Move videos to Recycle Bin (soft delete / MediaStore trash) instead of permanent delete.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (com.example.photo.engine.storage.MediaStorageManager.canInstantManageMedia(app)) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    val trashedDirect = com.example.photo.engine.storage.MediaStorageManager.trashMediaDirectlyIfPermitted(
+                        context = app,
+                        uris = uris,
+                        isTrashed = true
+                    )
+                    if (trashedDirect) {
+                        if (videoIds.isNotEmpty()) {
+                            _recentlyTrashedIds.value = _recentlyTrashedIds.value + videoIds
+                            repository.moveToRecycleBin(videoIds)
+                        }
+                        refreshCollectionsHubMedia()
+                        reconcileSystemRecycleBinNow()
+                    } else {
+                        runCatching {
+                            val pi = MediaStore.createTrashRequest(app.contentResolver, uris, true)
+                            pendingConsentAction = PendingConsentAction.Trash(videoIds)
+                            _intentSenderRequest.tryEmit(IntentSenderRequest.Builder(pi.intentSender).build())
+                        }
                     }
                 }
-            }
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val pi = MediaStore.createDeleteRequest(app.contentResolver, uris)
-                pendingConsentAction = PendingConsentAction.VideoDelete(uris)
-                _intentSenderRequest.tryEmit(IntentSenderRequest.Builder(pi.intentSender).build())
                 return
-            } catch (_: Exception) {}
+            }
+            val requested = runCatching {
+                val pi = MediaStore.createTrashRequest(app.contentResolver, uris, true)
+                pendingConsentAction = PendingConsentAction.Trash(videoIds)
+                _intentSenderRequest.tryEmit(IntentSenderRequest.Builder(pi.intentSender).build())
+                true
+            }.getOrDefault(false)
+            if (requested) return
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val resolver = app.contentResolver
-            uris.forEach { uri -> runCatching { resolver.delete(uri, null, null) } }
+            if (videoIds.isNotEmpty()) {
+                _recentlyTrashedIds.value = _recentlyTrashedIds.value + videoIds
+                repository.moveToRecycleBin(videoIds)
+            }
             refreshCollectionsHubMedia()
+            reconcileSystemRecycleBinNow()
         }
     }
 
@@ -2829,32 +2837,39 @@ class MainViewModel(
             return
         }
 
-        _optimisticallyRemovedIds.value = _optimisticallyRemovedIds.value + ids
-        repository.applyOptimisticPermanentDelete(ids)
+        // Capture URIs & paths BEFORE optimistic removal / Room deletion so MediaStore & disk deletion always have valid targets.
+        val preDeletePaths = (allItems.value + recycledItems.value + hiddenItems.value)
+            .filter { it.id in ids }
+            .mapNotNull { it.filePath.takeIf(String::isNotBlank) }
+            .distinct()
         clearSelection()
         viewModelScope.launch(Dispatchers.IO) {
-            repository.permanentlyDelete(ids)
+            val preDeleteUris = resolveMediaStoreUrisForIds(ids)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 com.example.photo.engine.storage.MediaStorageManager.canInstantManageMedia(app)
             ) {
-                val uris = resolveMediaStoreUrisForIds(ids)
-                val knownPaths = (allItems.value + recycledItems.value + hiddenItems.value)
-                    .filter { it.id in ids }
-                    .mapNotNull { it.filePath.takeIf(String::isNotBlank) }
                 val deleted = com.example.photo.engine.storage.MediaStorageManager.deleteMediaDirectlyIfPermitted(
                     app,
-                    uris,
-                    knownPaths
+                    preDeleteUris,
+                    preDeletePaths
                 )
                 if (deleted) {
+                    _optimisticallyRemovedIds.value = _optimisticallyRemovedIds.value + ids
+                    repository.applyOptimisticPermanentDelete(ids)
+                    repository.permanentlyDelete(ids)
                     reconcileSystemRecycleBinNow()
                 } else {
                     runCatching {
-                        val pi = MediaStore.createDeleteRequest(app.contentResolver, uris)
+                        val pi = MediaStore.createDeleteRequest(app.contentResolver, preDeleteUris)
                         pendingConsentAction = PendingConsentAction.Delete(ids)
                         _intentSenderRequest.tryEmit(IntentSenderRequest.Builder(pi.intentSender).build())
                     }
                 }
+            } else {
+                _optimisticallyRemovedIds.value = _optimisticallyRemovedIds.value + ids
+                repository.applyOptimisticPermanentDelete(ids)
+                repository.permanentlyDelete(ids)
+                reconcileSystemRecycleBinNow()
             }
         }
     }
@@ -3202,6 +3217,106 @@ class MainViewModel(
     fun setDevelopmentEnabled(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             repository.userPreferencesRepository.setDevelopmentEnabled(enabled)
+        }
+    }
+
+    val advanceFeaturesEnabled: StateFlow<Boolean> =
+        repository.userPreferencesRepository.advanceFeaturesEnabledFlow
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setAdvanceFeaturesEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.userPreferencesRepository.setAdvanceFeaturesEnabled(enabled)
+        }
+    }
+
+    val suspiciousModeEnabled: StateFlow<Boolean> =
+        repository.userPreferencesRepository.suspiciousModeEnabledFlow
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val _activeSecurityAlert = MutableStateFlow<com.example.photo.engine.security.SecurityAlertItem?>(null)
+    val activeSecurityAlert: StateFlow<com.example.photo.engine.security.SecurityAlertItem?> =
+        _activeSecurityAlert.asStateFlow()
+
+    fun setSuspiciousModeEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.userPreferencesRepository.setSuspiciousModeEnabled(enabled)
+            if (enabled) {
+                runMediaSecurityScan(deep = true)
+            }
+        }
+    }
+
+    fun showSecurityAlert(alert: com.example.photo.engine.security.SecurityAlertItem) {
+        _activeSecurityAlert.value = alert
+    }
+
+    fun dismissSecurityAlert() {
+        _activeSecurityAlert.value = null
+    }
+
+    fun trustSecurityAlert(alert: com.example.photo.engine.security.SecurityAlertItem) {
+        val appCtx = getApplication<Application>()
+        com.example.photo.engine.security.MediaSecurityScanner.trustFile(appCtx, alert)
+        _activeSecurityAlert.value = null
+        android.widget.Toast.makeText(appCtx, "Trusted ${alert.fileName}", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    fun trashSecurityAlert(alert: com.example.photo.engine.security.SecurityAlertItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val matchedItem = allItems.value.firstOrNull { it.filePath == alert.filePath }
+            if (matchedItem != null) {
+                withContext(Dispatchers.Main) {
+                    moveToRecycleBin(matchedItem.id)
+                }
+            } else {
+                val moved = runCatching {
+                    val file = java.io.File(alert.filePath)
+                    file.exists() && file.delete()
+                }.getOrDefault(false)
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        appCtx,
+                        if (moved) "Removed ${alert.fileName}" else "Could not remove ${alert.fileName} — please review in file manager",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            _activeSecurityAlert.value = null
+        }
+    }
+
+    fun runMediaSecurityScan(deep: Boolean = suspiciousModeEnabled.value) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val candidates = allItems.value
+                .asSequence()
+                .map { it.filePath }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(400)
+                .toList()
+            var flaggedCount = 0
+            for (path in candidates) {
+                val alert = com.example.photo.engine.security.MediaSecurityScanner.scanFile(
+                    file = java.io.File(path),
+                    suspiciousMode = deep
+                ) ?: continue
+                if (com.example.photo.engine.security.MediaSecurityScanner.postAlertNotification(appCtx, alert)) {
+                    flaggedCount++
+                }
+            }
+            if (deep) {
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        appCtx,
+                        if (flaggedCount > 0) "Security scan found $flaggedCount suspicious file(s)"
+                        else "Security scan complete — no suspicious files found",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         }
     }
 

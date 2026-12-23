@@ -1403,13 +1403,13 @@ fun YtStyleVideoWatchSheet(
                                         totalDy += delta.y
                                         if (abs(totalDx) > touchSlopPx && abs(totalDx) >= abs(totalDy)) break
                                         if (abs(totalDy) > touchSlopPx && abs(totalDy) > abs(totalDx)) {
-                                            verticalLocked = true
                                             if (verticalZone == PlayerVerticalGestureZone.CENTER_OR_BOTTOM_DRAWER) {
+                                                verticalLocked = true
                                                 isDraggingExpandSheet = true
                                             } else {
-                                                isDraggingWatchHud = true
-                                                isWatchHudVisible = true
-                                                change.consume()
+                                                // Inline/portrait mode: disable left/right Brightness & Volume vertical swipes
+                                                // so scrolling or accidental touches never change volume or brightness.
+                                                break
                                             }
                                         }
                                     } else {

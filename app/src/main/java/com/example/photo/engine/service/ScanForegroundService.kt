@@ -95,23 +95,30 @@ class ScanForegroundService : Service() {
                 releaseWakeLock()
                 coordinator.cancelScan()
                 stopForegroundAndSelf()
+                return START_NOT_STICKY
             }
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun promoteToForeground(progress: com.example.photo.model.ScanProgressInfo) {
         val notification = ScanNotificationHelper.buildNotification(this, progress)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this,
-                ScanNotificationHelper.NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(ScanNotificationHelper.NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this,
+                    ScanNotificationHelper.NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(ScanNotificationHelper.NOTIFICATION_ID, notification)
+            }
+        } catch (se: SecurityException) {
+            android.util.Log.w("ScanForegroundSvc", "SecurityException promoting dataSync FGS", se)
+        } catch (t: Throwable) {
+            android.util.Log.w("ScanForegroundSvc", "Failed promoting dataSync FGS", t)
         }
     }
 
@@ -176,7 +183,7 @@ class ScanForegroundService : Service() {
                 setReferenceCounted(false)
             }.also { scanWakeLock = it }
             if (!lock.isHeld) {
-                lock.acquire(2L * 60L * 60L * 1000L) // 2-hour safety timeout
+                lock.acquire(10L * 60L * 1000L) // 10-minute finite safety timeout
             }
         } catch (_: Exception) {
         }

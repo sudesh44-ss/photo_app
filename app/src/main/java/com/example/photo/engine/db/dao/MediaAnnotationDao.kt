@@ -18,6 +18,16 @@ data class MediaAnnotationRecord(
     val updatedAt: Long
 )
 
+data class SavedNoteEntry(
+    val mediaKey: String,
+    val mediaId: Long,
+    val isVideo: Boolean,
+    val hasNote: Boolean,
+    val hasVoiceMemo: Boolean,
+    val audioDurationMs: Long,
+    val updatedAt: Long
+)
+
 /**
  * Lightweight local AEAD cipher helper with deterministic JVM/device key derivation
  * so private media notes are encrypted at rest while staying testable in JVM unit tests.
@@ -63,6 +73,22 @@ object NotePayloadCipher {
  * attached to any photo or video, with keyword lookup indexed into local search & FTS.
  */
 class MediaAnnotationDao(private val db: SQLiteDatabase) {
+
+    companion object {
+        private val changeListeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+
+        fun addChangeListener(listener: () -> Unit) {
+            changeListeners.add(listener)
+        }
+
+        fun removeChangeListener(listener: () -> Unit) {
+            changeListeners.remove(listener)
+        }
+
+        private fun notifyChanged() {
+            changeListeners.forEach { runCatching { it() } }
+        }
+    }
 
     fun ensureTable() {
         db.execSQL(
@@ -154,6 +180,7 @@ class MediaAnnotationDao(private val db: SQLiteDatabase) {
             put("updated_at", System.currentTimeMillis())
         }
         db.insertWithOnConflict("media_annotations", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        notifyChanged()
 
         // Also mirror keywords into search_fts for photos so FTS5 queries hit directly
         if (!isVideo && mediaId > 0L) {
@@ -184,6 +211,50 @@ class MediaAnnotationDao(private val db: SQLiteDatabase) {
             "UPDATE media_annotations SET audio_path = NULL, audio_duration_ms = 0, updated_at = ? WHERE media_key = ?",
             arrayOf(System.currentTimeMillis().toString(), mediaKey)
         )
+        notifyChanged()
+    }
+
+    /**
+     * Returns all media annotation rows that have a non-blank text note OR an attached voice memo.
+     */
+    fun getAllSavedNotes(): List<SavedNoteEntry> {
+        ensureTable()
+        val result = ArrayList<SavedNoteEntry>()
+        db.rawQuery(
+            """
+            SELECT media_key, media_id, is_video, note_cipher, note_search_text, audio_path, audio_duration_ms, updated_at
+            FROM media_annotations
+            WHERE TRIM(COALESCE(note_cipher, '')) != ''
+               OR TRIM(COALESCE(note_search_text, '')) != ''
+               OR TRIM(COALESCE(audio_path, '')) != ''
+            ORDER BY updated_at DESC
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val mediaKey = c.getString(0) ?: continue
+                val mediaId = c.getLong(1)
+                val isVideo = c.getInt(2) == 1
+                val cipher = c.getString(3) ?: ""
+                val searchText = c.getString(4) ?: ""
+                val audioPath = c.getString(5)?.takeIf { it.isNotBlank() }
+                val hasNote = cipher.isNotBlank() || searchText.isNotBlank()
+                val hasMemo = audioPath != null
+                if (!hasNote && !hasMemo) continue
+                result.add(
+                    SavedNoteEntry(
+                        mediaKey = mediaKey,
+                        mediaId = mediaId,
+                        isVideo = isVideo,
+                        hasNote = hasNote,
+                        hasVoiceMemo = hasMemo,
+                        audioDurationMs = c.getLong(6),
+                        updatedAt = c.getLong(7)
+                    )
+                )
+            }
+        }
+        return result
     }
 
     /**

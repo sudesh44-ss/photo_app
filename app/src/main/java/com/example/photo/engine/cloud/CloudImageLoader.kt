@@ -120,7 +120,7 @@ object CloudImageLoader {
             .okHttpClient(httpClient)
             .memoryCache {
                 MemoryCache.Builder(context)
-                    .maxSizePercent(0.18)
+                    .maxSizePercent(0.08)
                     .build()
             }
             .diskCache {

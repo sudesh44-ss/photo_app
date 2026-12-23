@@ -1,11 +1,18 @@
 import type { Metadata, Viewport } from "next";
-import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { Instrument_Serif, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
 const plusJakarta = Plus_Jakarta_Sans({
   variable: "--font-sans",
   subsets: ["latin"],
   weight: ["400", "500", "600", "700", "800"],
+});
+
+const instrumentSerif = Instrument_Serif({
+  variable: "--font-serif",
+  subsets: ["latin"],
+  weight: ["400"],
+  style: ["normal", "italic"],
 });
 
 const jetBrainsMono = JetBrains_Mono({
@@ -17,24 +24,24 @@ const jetBrainsMono = JetBrains_Mono({
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#000000",
+  themeColor: "#f1eadc",
 };
 
 export const metadata: Metadata = {
-  title: "Glimpse — AI Media Vault | Liquid Glass Android Gallery",
+  title: "Glimpse — AI that works inside your phone",
   description:
-    "Your Gallery, Reimagined in Liquid Glass. 100% on-device AI face clustering, offline OCR search, multi-cloud Backblaze B2 & Google Takeout vault, and AMOLED #000000 design.",
+    "Glimpse organizes your photos, screenshots, and receipts 100% locally on Android—with zero cloud uploads. Download Multi-ABI v2.0.0 release APKs directly.",
   openGraph: {
     title: "Glimpse — AI Media Vault",
     description:
-      "Flagship offline-first AI Media Vault for Android. Download Multi-ABI v2.0.0 release APKs directly.",
+      "What if your gallery worked 100% offline? On-device OCR, face clustering, space manager, and encrypted vault for Android.",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
     title: "Glimpse — AI Media Vault",
     description:
-      "100% On-Device AI, Zero Cloud Tracking, Dual-Cloud Freedom, and Frosted Liquid Glass UI.",
+      "100% On-Device AI, Zero Cloud Uploads, and warm editorial design for Android.",
   },
 };
 
@@ -42,9 +49,18 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      data-theme="dark"
-      className={`${plusJakarta.variable} ${jetBrainsMono.variable}`}
+      data-theme="light"
+      data-skin="editorial"
+      suppressHydrationWarning
+      className={`${plusJakarta.variable} ${instrumentSerif.variable} ${jetBrainsMono.variable}`}
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem('glimpse_theme');var s=localStorage.getItem('glimpse_skin');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);if(s==='app'||s==='editorial')document.documentElement.setAttribute('data-skin',s);}catch(e){}})();`,
+          }}
+        />
+      </head>
       <body>{children}</body>
     </html>
   );

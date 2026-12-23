@@ -196,14 +196,14 @@ private class PersistentThumbnailInterceptor(
 
 /**
  * Singleton Coil ImageLoader configured for 120fps Jetpack Compose grid scrolling:
- * - Memory Cache: 25% of available app RAM.
+ * - Memory Cache: 12% of available app RAM (balanced to prevent LOW_MEMORY kills alongside ML models).
  * - Disk Cache: 250 MB for processed thumbnails.
  * - Hardware bitmaps + RGB_565 config (50% less RAM, 2x decode throughput).
  * - Crossfade disabled to avoid frame/pop-in stutter during fast scrolling.
  */
 object AppImageLoader {
 
-    const val MEMORY_CACHE_MAX_PERCENT: Double = 0.25
+    const val MEMORY_CACHE_MAX_PERCENT: Double = 0.12
     const val DISK_CACHE_MAX_BYTES: Long = 250L * 1024L * 1024L
     const val GRID_THUMB_SIZE: Int = 360
     const val VIEWER_PREWARM_WIDTH: Int = 1080

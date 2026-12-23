@@ -482,8 +482,39 @@ private fun ScanDashboardCard(
     val isScanningActive = isRunning || isPaused
 
     val useLiveCounts = isScanningActive || scanProgress.totalDiscovered > 0 || scanProgress.state == ScanState.COMPLETED
-    val displayDiscovered = if (useLiveCounts) scanProgress.totalDiscovered else libraryTotalCount
-    val displayProcessed = if (useLiveCounts) scanProgress.imagesProcessed.coerceIn(0, displayDiscovered) else libraryAnalyzedCount
+    var maxDiscoveredInSession by remember { mutableIntStateOf(0) }
+    var maxProcessedInSession by remember { mutableIntStateOf(0) }
+    var maxPercentInSession by remember { mutableIntStateOf(0) }
+
+    val isSessionResetState = scanProgress.state == ScanState.IDLE ||
+        scanProgress.state == ScanState.INITIAL ||
+        scanProgress.state == ScanState.CANCELLED
+
+    val rawDiscovered = if (useLiveCounts) scanProgress.totalDiscovered else libraryTotalCount
+    val rawProcessed = if (useLiveCounts) scanProgress.imagesProcessed else libraryAnalyzedCount
+    val rawPercent = scanProgress.progressPercent.coerceIn(0, 100)
+
+    val displayDiscovered: Int
+    val displayProcessed: Int
+    val displayPercent: Int
+    if (isSessionResetState) {
+        maxDiscoveredInSession = 0
+        maxProcessedInSession = 0
+        maxPercentInSession = 0
+        displayDiscovered = rawDiscovered
+        displayProcessed = rawProcessed.coerceIn(0, displayDiscovered)
+        displayPercent = rawPercent
+    } else {
+        val nextDiscovered = maxOf(rawDiscovered, maxDiscoveredInSession, rawProcessed)
+        val nextProcessed = maxOf(rawProcessed, maxProcessedInSession).coerceIn(0, nextDiscovered)
+        val nextPercent = maxOf(rawPercent, maxPercentInSession).coerceIn(0, 100)
+        maxDiscoveredInSession = nextDiscovered
+        maxProcessedInSession = nextProcessed
+        maxPercentInSession = nextPercent
+        displayDiscovered = nextDiscovered
+        displayProcessed = nextProcessed
+        displayPercent = nextPercent
+    }
     val displayPending = if (useLiveCounts) (displayDiscovered - displayProcessed).coerceAtLeast(0) else libraryPendingCount
     val displayDuplicates = if (useLiveCounts) maxOf(scanProgress.duplicateImages, effectiveDuplicatesCount) else effectiveDuplicatesCount
     val displayScreenshots = if (scanProgress.screenshotsCount > 0) scanProgress.screenshotsCount else libraryScreenshotsCount
@@ -929,14 +960,40 @@ private fun ScanDashboardCard(
                         trackColor = colors.surfaceElevated
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (isPaused) {
-                            "Paused at ${scanProgress.progressPercent}% (${scanProgress.pendingAnalysis} remaining)"
+                    val rawStatusLine = if (isPaused) {
+                        "Paused at $displayPercent% ($displayPending remaining)"
+                    } else {
+                        ScanTelemetryFormatter.formatProgressSubtitle(
+                            scanProgress.copy(
+                                totalDiscovered = displayDiscovered,
+                                imagesProcessed = displayProcessed,
+                                pendingAnalysis = displayPending
+                            )
+                        )
+                    }
+                    val pctToken = "$displayPercent%"
+                    val styledStatus = androidx.compose.ui.text.buildAnnotatedString {
+                        val idx = rawStatusLine.indexOf(pctToken)
+                        if (idx >= 0) {
+                            append(rawStatusLine.substring(0, idx))
+                            pushStyle(
+                                androidx.compose.ui.text.SpanStyle(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = colors.textPrimary
+                                )
+                            )
+                            append(pctToken)
+                            pop()
+                            append(rawStatusLine.substring(idx + pctToken.length))
                         } else {
-                            ScanTelemetryFormatter.formatProgressSubtitle(scanProgress)
-                        },
+                            append(rawStatusLine)
+                        }
+                    }
+                    Text(
+                        text = styledStatus,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             color = colors.textSecondary
                         ),
                         maxLines = 1,
@@ -1189,7 +1246,7 @@ private fun ScanPhaseStepChip(
     }
     Row(
         modifier = modifier
-            .height(46.dp)
+            .height(36.dp)
             .clip(CircleShape)
             .background(bg)
             .border(1.dp, accent.copy(alpha = if (isActive || isDone) 0.55f else 0.25f), CircleShape)
@@ -1202,18 +1259,20 @@ private fun ScanPhaseStepChip(
                 imageVector = Icons.Rounded.CheckCircle,
                 contentDescription = null,
                 tint = accent,
-                modifier = Modifier.size(11.dp)
+                modifier = Modifier.size(14.dp)
             )
-            Spacer(modifier = Modifier.width(3.dp))
+            Spacer(modifier = Modifier.width(4.dp))
         }
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                fontWeight = if (isActive || isDone) FontWeight.SemiBold else FontWeight.Medium,
+                fontSize = 12.sp,
+                letterSpacing = (-0.2).sp,
+                fontWeight = FontWeight.SemiBold,
                 color = if (isActive || isDone) colors.textPrimary else colors.textMuted
             ),
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }

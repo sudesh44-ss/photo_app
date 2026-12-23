@@ -166,11 +166,11 @@ fun FaceFeedbackScreen(
         }
     }
 
-    // Load active slide faces immediately and prefetch adjacent slides (+1 / -1)
+    // Load active slide faces immediately and prefetch sliding window (+1 / +2 / -1)
     LaunchedEffect(pagerState.currentPage, reviewItems) {
         selectedSlotIndex = 0
         val currentIdx = pagerState.currentPage
-        val loadIndices = listOf(currentIdx, currentIdx + 1, currentIdx - 1)
+        val loadIndices = listOf(currentIdx, currentIdx + 1, currentIdx + 2, currentIdx - 1)
             .filter { it in reviewItems.indices }
             .distinct()
         for (idx in loadIndices) {

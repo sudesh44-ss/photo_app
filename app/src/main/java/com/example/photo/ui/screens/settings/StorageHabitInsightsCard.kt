@@ -336,16 +336,11 @@ fun StorageHabitInsightsCard(
             }
         )
 
+        var showAutoCleanConfirm by remember { mutableStateOf(false) }
+
         Button(
             enabled = activeCleanCount > 0,
-            onClick = {
-                if (ruleArchiveOtp && summary.archiveOtpPaymentsIds.isNotEmpty()) {
-                    onArchiveOtpScreenshots(summary.archiveOtpPaymentsIds)
-                }
-                if (ruleCleanWhatsapp && summary.duplicateWhatsappIds.isNotEmpty()) {
-                    onTrashDuplicateWhatsapp(summary.duplicateWhatsappIds)
-                }
-            },
+            onClick = { showAutoCleanConfirm = true },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(44.dp),
@@ -362,6 +357,127 @@ fun StorageHabitInsightsCard(
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp
             )
+        }
+
+        if (showAutoCleanConfirm) {
+            val accentRed = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+            val badgeBg = accentRed.copy(alpha = if (colors.isDark) 0.16f else 0.10f)
+            androidx.compose.ui.window.Dialog(onDismissRequest = { showAutoCleanConfirm = false }) {
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = if (colors.isDark) colors.surfaceElevated else Color(0xFFFAFAFC),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .background(badgeBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoDelete,
+                                contentDescription = null,
+                                tint = accentRed,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Text(
+                            text = "Run Auto-Clean Rules?",
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary
+                            )
+                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Based on your enabled rules, $activeCleanCount item${if (activeCleanCount == 1) "" else "s"} will be processed:",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = colors.textSecondary,
+                                    lineHeight = 18.sp
+                                )
+                            )
+                            if (ruleArchiveOtp && summary.archiveOtpPaymentsIds.isNotEmpty()) {
+                                Text(
+                                    text = "• ${summary.archiveOtpPaymentsIds.size} OTP & Payment Screenshots (>30d) will be moved to Archive",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.Medium,
+                                        lineHeight = 18.sp
+                                    )
+                                )
+                            }
+                            if (ruleCleanWhatsapp && summary.duplicateWhatsappIds.isNotEmpty()) {
+                                Text(
+                                    text = "• ${summary.duplicateWhatsappIds.size} Duplicate WhatsApp Forwards will be moved to Recycle Bin",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.Medium,
+                                        lineHeight = 18.sp
+                                    )
+                                )
+                            }
+                            Text(
+                                text = "You can restore them anytime.",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = Color(0xFF34D399),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { showAutoCleanConfirm = false },
+                                shape = RoundedCornerShape(50),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text("Cancel", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                            }
+                            Button(
+                                onClick = {
+                                    showAutoCleanConfirm = false
+                                    if (ruleArchiveOtp && summary.archiveOtpPaymentsIds.isNotEmpty()) {
+                                        onArchiveOtpScreenshots(summary.archiveOtpPaymentsIds)
+                                    }
+                                    if (ruleCleanWhatsapp && summary.duplicateWhatsappIds.isNotEmpty()) {
+                                        onTrashDuplicateWhatsapp(summary.duplicateWhatsappIds)
+                                    }
+                                },
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.primaryButtonFill,
+                                    contentColor = colors.primaryButtonContent
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text("Confirm & Clean", fontWeight = FontWeight.SemiBold, maxLines = 1, fontSize = 12.5.sp)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -155,6 +155,7 @@ fun HomeScreen(
     onCategoryClick: (CategoryItem) -> Unit,
     onNavigateToCategories: () -> Unit = {},
     isScanning: Boolean = false,
+    isUpdateAvailable: Boolean = false,
     onNavigateToNotifications: () -> Unit = {},
     unreadNotificationCount: Int = 0,
     showBellBadgeDot: Boolean = true,
@@ -247,7 +248,8 @@ fun HomeScreen(
                         onScanClick = onNavigateToScan,
                         onSearchClick = onNavigateToSearch,
                         onSettingsClick = onNavigateToSettings,
-                        isScanning = isScanning
+                        isScanning = isScanning,
+                        isUpdateAvailable = isUpdateAvailable
                     )
                 }
             }
@@ -764,7 +766,8 @@ private fun HomeTopBar(
     onScanClick: () -> Unit,
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit,
-    isScanning: Boolean = false
+    isScanning: Boolean = false,
+    isUpdateAvailable: Boolean = false
 ) {
     val colors = LocalAppColors.current
     val bellPulseScale = remember { Animatable(1f) }
@@ -929,13 +932,25 @@ private fun HomeTopBar(
                     iconSize = iconSize,
                     contentDescription = "Search"
                 )
-                GlassIconButton(
-                    icon = AppIcons.Settings,
-                    onClick = onSettingsClick,
-                    size = buttonSize,
-                    iconSize = iconSize,
-                    contentDescription = "Settings"
-                )
+                Box(contentAlignment = Alignment.TopEnd) {
+                    GlassIconButton(
+                        icon = AppIcons.Settings,
+                        onClick = onSettingsClick,
+                        size = buttonSize,
+                        iconSize = iconSize,
+                        contentDescription = "Settings"
+                    )
+                    if (isUpdateAvailable) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 1.dp, end = 1.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFF3B30))
+                                .border(1.dp, colors.surfaceElevated, CircleShape)
+                        )
+                    }
+                }
             }
         }
     }

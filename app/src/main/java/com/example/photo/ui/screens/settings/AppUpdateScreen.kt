@@ -20,10 +20,25 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -626,18 +641,12 @@ fun AppUpdateScreen(
 
                     HorizontalDivider(color = colors.border.copy(alpha = 0.55f))
 
-                    Text(
-                        text = activeRelease?.releaseNotes ?: buildString {
-                            appendLine("• Unified Pro Video Player with Hardware/Software decoder switching, Audio & Subtitles suite, and 12s auto-hide HUD.")
-                            appendLine("• On-Device AI Face Clustering with pinned My Face slot, hold-to-merge gestures, and complete offline search.")
-                            appendLine("• Non-destructive Photo & Video Editors, Encrypted Portable Backup & Restore, and Frosted Liquid Glass UI.")
-                        }.trim(),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = colors.textSecondary,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp
-                        )
-                    )
+                    val rawNotes = activeRelease?.releaseNotes ?: buildString {
+                        appendLine("• Unified Pro Video Player with Hardware/Software decoder switching, Audio & Subtitles suite, and 12s auto-hide HUD.")
+                        appendLine("• On-Device AI Face Clustering with pinned My Face slot, hold-to-merge gestures, and complete offline search.")
+                        appendLine("• Non-destructive Photo & Video Editors, Encrypted Portable Backup & Restore, and Frosted Liquid Glass UI.")
+                    }.trim()
+                    RichReleaseNotesContent(rawNotes = rawNotes)
                 }
             }
 
@@ -791,6 +800,249 @@ fun AppUpdateScreen(
                             tint = accentBlue,
                             modifier = Modifier.size(18.dp)
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private sealed interface RichNoteBlock {
+    data class Heading(val text: String) : RichNoteBlock
+    data class Bullet(val text: String, val isSubBullet: Boolean) : RichNoteBlock
+    data class Paragraph(val text: String) : RichNoteBlock
+}
+
+private val APP_UPDATE_HTML_IMG_REGEX =
+    """<img[^>]+src=["'](https?://[^"']+)["'][^>]*>""".toRegex(RegexOption.IGNORE_CASE)
+private val APP_UPDATE_MD_IMG_REGEX =
+    """!\[.*?]\((https?://[^)\s]+)\)""".toRegex()
+private val APP_UPDATE_BR_REGEX = """<br\s*/?>""".toRegex(RegexOption.IGNORE_CASE)
+private val APP_UPDATE_HTML_TAG_REGEX = """<[^>]+>""".toRegex()
+private val APP_UPDATE_INLINE_REGEX = """\*\*(.+?)\*\*|`([^`]+)`""".toRegex()
+
+private fun parseRichReleaseNotes(rawBody: String): Pair<List<RichNoteBlock>, List<String>> {
+    val blocks = mutableListOf<RichNoteBlock>()
+    val imageUrls = mutableListOf<String>()
+
+    val normalized = rawBody.replace(APP_UPDATE_BR_REGEX, "\n")
+    for (rawLine in normalized.lines()) {
+        val trimmed = rawLine.trim()
+        if (trimmed.isEmpty()) continue
+
+        val htmlImgs = APP_UPDATE_HTML_IMG_REGEX.findAll(trimmed).map { it.groupValues[1] }.toList()
+        val mdImgs = APP_UPDATE_MD_IMG_REGEX.findAll(trimmed).map { it.groupValues[1] }.toList()
+        if (htmlImgs.isNotEmpty() || mdImgs.isNotEmpty()) {
+            imageUrls.addAll(htmlImgs)
+            imageUrls.addAll(mdImgs)
+            val rest = trimmed
+                .replace(APP_UPDATE_HTML_IMG_REGEX, "")
+                .replace(APP_UPDATE_MD_IMG_REGEX, "")
+                .replace(APP_UPDATE_HTML_TAG_REGEX, "")
+                .trim()
+            if (rest.isNotEmpty()) {
+                blocks.add(RichNoteBlock.Paragraph(rest))
+            }
+            continue
+        }
+
+        if (trimmed.matches("""^(-{3,}|\*{3,})$""".toRegex())) continue
+
+        val cleaned = trimmed.replace(APP_UPDATE_HTML_TAG_REGEX, "").trim()
+        if (cleaned.isEmpty()) continue
+
+        when {
+            cleaned.startsWith("#") -> {
+                val h = cleaned.replace("""^#+\s*""".toRegex(), "").trim()
+                if (h.isNotEmpty()) blocks.add(RichNoteBlock.Heading(h))
+            }
+            rawLine.startsWith("  - ") || rawLine.startsWith("  * ") ||
+                cleaned.startsWith("o ") || cleaned.startsWith("◦ ") -> {
+                val text = cleaned
+                    .removePrefix("- ")
+                    .removePrefix("* ")
+                    .removePrefix("o ")
+                    .removePrefix("◦ ")
+                    .trim()
+                if (text.isNotEmpty()) blocks.add(RichNoteBlock.Bullet(text, isSubBullet = true))
+            }
+            cleaned.startsWith("- ") || cleaned.startsWith("* ") || cleaned.startsWith("• ") -> {
+                val text = cleaned
+                    .removePrefix("- ")
+                    .removePrefix("* ")
+                    .removePrefix("• ")
+                    .trim()
+                if (text.isNotEmpty()) blocks.add(RichNoteBlock.Bullet(text, isSubBullet = false))
+            }
+            else -> {
+                blocks.add(RichNoteBlock.Paragraph(cleaned))
+            }
+        }
+    }
+    return blocks to imageUrls.distinct()
+}
+
+private fun formatInlineMarkdown(
+    text: String,
+    boldColor: Color,
+    codeBgColor: Color
+): AnnotatedString = buildAnnotatedString {
+    var cursor = 0
+    for (match in APP_UPDATE_INLINE_REGEX.findAll(text)) {
+        if (match.range.first > cursor) {
+            append(text.substring(cursor, match.range.first))
+        }
+        val boldGroup = match.groups[1]?.value
+        val codeGroup = match.groups[2]?.value
+        when {
+            boldGroup != null -> {
+                pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor))
+                append(boldGroup)
+                pop()
+            }
+            codeGroup != null -> {
+                pushStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        background = codeBgColor,
+                        color = boldColor
+                    )
+                )
+                append(" $codeGroup ")
+                pop()
+            }
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < text.length) {
+        append(text.substring(cursor))
+    }
+}
+
+@Composable
+private fun RichReleaseNotesContent(rawNotes: String) {
+    val colors = LocalAppColors.current
+    val (blocks, imageUrls) = remember(rawNotes) { parseRichReleaseNotes(rawNotes) }
+    val codeBg = if (colors.isDark) Color(0x26FFFFFF) else Color(0x14000000)
+    var fullscreenImageUrl by remember { mutableStateOf<String?>(null) }
+
+    fullscreenImageUrl?.let { url ->
+        Dialog(
+            onDismissRequest = { fullscreenImageUrl = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xDD000000))
+                    .clickable { fullscreenImageUrl = null }
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = url,
+                    contentDescription = "Release preview",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                )
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        blocks.forEachIndexed { index, block ->
+            when (block) {
+                is RichNoteBlock.Heading -> {
+                    Text(
+                        text = block.text,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            color = colors.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        modifier = Modifier.padding(
+                            top = if (index == 0) 2.dp else 10.dp,
+                            bottom = 2.dp
+                        )
+                    )
+                }
+                is RichNoteBlock.Bullet -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = if (block.isSubBullet) 24.dp else 12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = if (block.isSubBullet) "◦" else "•",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = colors.textSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp
+                            ),
+                            modifier = Modifier.width(12.dp)
+                        )
+                        Text(
+                            text = formatInlineMarkdown(block.text, colors.textPrimary, codeBg),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = colors.textSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                is RichNoteBlock.Paragraph -> {
+                    Text(
+                        text = formatInlineMarkdown(block.text, colors.textPrimary, codeBg),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = colors.textSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
+                    )
+                }
+            }
+        }
+
+        if (imageUrls.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Previews",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(imageUrls) { imgUrl ->
+                    var failed by remember(imgUrl) { mutableStateOf(false) }
+                    if (!failed) {
+                        Box(
+                            modifier = Modifier
+                                .width(140.dp)
+                                .aspectRatio(9f / 16f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surfaceElevated)
+                                .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+                                .clickable { fullscreenImageUrl = imgUrl }
+                        ) {
+                            AsyncImage(
+                                model = imgUrl,
+                                contentDescription = "Release screenshot preview",
+                                contentScale = ContentScale.Crop,
+                                onError = { failed = true },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
             }

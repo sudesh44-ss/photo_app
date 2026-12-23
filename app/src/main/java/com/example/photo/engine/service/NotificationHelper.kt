@@ -151,6 +151,7 @@ object NotificationHelper {
         )
         AppNotificationRouter.ensureActivityChannel(context, showBadge = showBadge)
         ScanNotificationHelper.createNotificationChannel(context)
+        com.example.photo.engine.security.MediaSecurityScanner.ensureSecurityChannel(context)
     }
 
     /**

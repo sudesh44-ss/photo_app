@@ -49,13 +49,16 @@ export function DownloadHubModal({
       <div className={styles.modal}>
         <div className={styles.modalHeader}>
           <div className={styles.modalTitleWrap}>
-            <GlimpseLogo size={36} />
-            <div>
-              <h2 id="download-hub-modal-title" className={styles.modalTitle}>
-                Download Glimpse {RELEASE_VERSION}
-              </h2>
+            <GlimpseLogo size={32} />
+            <div style={{ minWidth: 0 }}>
+              <div className={styles.modalTitleRow}>
+                <h2 id="download-hub-modal-title" className={styles.modalTitle}>
+                  Download Glimpse
+                </h2>
+                <span className={styles.modalVersionBadge}>{RELEASE_VERSION}</span>
+              </div>
               <p className={styles.modalSub}>
-                Official Multi-ABI Signed Android Release Hub
+                Signed Multi-ABI Android Release Hub
               </p>
             </div>
           </div>

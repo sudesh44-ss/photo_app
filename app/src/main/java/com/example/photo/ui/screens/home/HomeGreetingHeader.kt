@@ -46,8 +46,18 @@ import com.example.photo.ui.theme.LocalAppColors
 import kotlinx.coroutines.delay
 
 /**
+ * Process-scoped session flag so the greeting expand-to-compact animation plays ONCE per
+ * fresh launch / return from background (`MainActivity.onStop`), NEVER replaying on tab switches.
+ */
+object GreetingAnimationSession {
+    @Volatile
+    var hasPlayedSinceForeground: Boolean = false
+}
+
+/**
  * Dynamic Smart Greeting Header placed above `Memories & Stories` on Home:
- * - Starts expanded (~42.sp bold title, 16.sp subtitle, 64.dp 3D icon) when `enableGreetingAnimation == true`.
+ * - Starts expanded (~38.sp bold title, 16.sp subtitle, 64.dp 3D icon) when `enableGreetingAnimation == true`
+ *   and `!GreetingAnimationSession.hasPlayedSinceForeground`.
  * - Smoothly glides down (600ms FastOutSlowInEasing) into the compact state (18.sp / 13.sp / 34.dp)
  *   after 12 seconds OR immediately on scroll.
  * - Live-syncs `showGreetingIcon` and `enableGreetingAnimation` from `Settings -> Appearance`.
@@ -110,7 +120,11 @@ fun HomeGreetingHeader(
     )
 
     var isCollapsed by remember(enableGreetingAnimation) {
-        mutableStateOf(!enableGreetingAnimation)
+        val shouldSkipExpand = !enableGreetingAnimation || GreetingAnimationSession.hasPlayedSinceForeground
+        if (!shouldSkipExpand) {
+            GreetingAnimationSession.hasPlayedSinceForeground = true
+        }
+        mutableStateOf(shouldSkipExpand)
     }
 
     // 12-second auto-collapse timer (only when animation is enabled and expanded)

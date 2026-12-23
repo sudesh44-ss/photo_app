@@ -54,12 +54,27 @@ object GreetingProvider {
 
     const val PREFS_NAME = "glimpse_home_greeting_prefs"
     const val KEY_LAST_GREETING_ID = "last_shown_greeting_id"
+    const val KEY_LAST_GREETING_TEXT = "last_greeting_text"
+    const val KEY_LAST_GREETING_SUBTITLE = "last_greeting_subtitle"
+    const val KEY_LAST_GREETING_ICON = "last_greeting_icon"
+    const val KEY_LAST_GREETING_BUCKET = "last_greeting_bucket"
+    const val KEY_LAST_GREETING_UPDATED_AT = "last_greeting_updated_at"
     const val KEY_SHOW_GREETING_ICON = "show_greeting_icon"
     const val KEY_ENABLE_GREETING_ANIMATION = "enable_greeting_animation"
     const val KEY_HAS_COMPLETED_ONBOARDING = "has_completed_onboarding"
     const val KEY_USER_NAME = "user_name"
     const val KEY_GREETING_EMOJI_MODE = "greeting_emoji_mode"
     const val KEY_CUSTOM_GREETING_EMOJI = "custom_greeting_emoji"
+
+    /** Refresh cooldown window: 2.5 hours. */
+    const val GREETING_COOLDOWN_MS = 150L * 60L * 1000L
+
+    fun bucketForHour(hourOfDay: Int): String = when (hourOfDay) {
+        in 5..11 -> "MORNING"
+        in 12..16 -> "AFTERNOON"
+        in 17..20 -> "EVENING"
+        else -> "NIGHT"
+    }
 
     const val EMOJI_MODE_AUTO = "AUTO"
     const val EMOJI_MODE_CUSTOM = "CUSTOM"
@@ -206,15 +221,54 @@ object GreetingProvider {
         random: Random = Random.Default
     ): GreetingItem {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val lastId = prefs.getString(KEY_LAST_GREETING_ID, null)
+        val hourOfDay = calendar.get(Calendar.HOUR_OF_DAY)
+        val currentBucket = bucketForHour(hourOfDay)
+        val nowMs = calendar.timeInMillis
+        val currentName = state.userName.trim().ifBlank { "Friend" }
+
+        val savedId = prefs.getString(KEY_LAST_GREETING_ID, null).orEmpty()
+        val savedTitle = prefs.getString(KEY_LAST_GREETING_TEXT, null).orEmpty()
+        val savedSubtitle = prefs.getString(KEY_LAST_GREETING_SUBTITLE, null).orEmpty()
+        val savedIconName = prefs.getString(KEY_LAST_GREETING_ICON, null)
+        val savedBucket = prefs.getString(KEY_LAST_GREETING_BUCKET, null).orEmpty()
+        val savedUpdatedAt = prefs.getLong(KEY_LAST_GREETING_UPDATED_AT, 0L)
+
+        val bucketChanged = currentBucket != savedBucket
+        val cooldownExpired = (nowMs - savedUpdatedAt) >= GREETING_COOLDOWN_MS || savedUpdatedAt <= 0L
+        val isEmpty = savedTitle.isBlank() || savedSubtitle.isBlank()
+
+        if (!isEmpty && !bucketChanged && !cooldownExpired) {
+            val iconType = savedIconName?.let { name ->
+                runCatching { GreetingIconType.valueOf(name) }.getOrNull()
+            } ?: GreetingIconType.WAVE
+            // Preserve the exact saved greeting phrase across tab switches & recompositions,
+            // updating only the user's name live if they renamed themselves in Settings.
+            val resolvedTitle = savedTitle.replace("{NAME}", currentName)
+            return GreetingItem(
+                id = savedId.ifBlank { "cached" },
+                title = resolvedTitle,
+                subtitle = savedSubtitle,
+                iconType = iconType
+            )
+        }
+
         val picked = selectGreeting(
-            hourOfDay = calendar.get(Calendar.HOUR_OF_DAY),
+            hourOfDay = hourOfDay,
             dayOfWeek = calendar.get(Calendar.DAY_OF_WEEK),
-            state = state,
-            lastShownId = lastId,
+            state = state.copy(userName = currentName),
+            lastShownId = savedId.takeIf { it.isNotBlank() },
             random = random
         )
-        prefs.edit().putString(KEY_LAST_GREETING_ID, picked.id).apply()
+        // Store title template with {NAME} placeholder so renaming keeps the same phrase
+        val titleTemplate = picked.title.replace(currentName, "{NAME}")
+        prefs.edit()
+            .putString(KEY_LAST_GREETING_ID, picked.id)
+            .putString(KEY_LAST_GREETING_TEXT, titleTemplate)
+            .putString(KEY_LAST_GREETING_SUBTITLE, picked.subtitle)
+            .putString(KEY_LAST_GREETING_ICON, picked.iconType.name)
+            .putString(KEY_LAST_GREETING_BUCKET, currentBucket)
+            .putLong(KEY_LAST_GREETING_UPDATED_AT, nowMs)
+            .apply()
         return picked
     }
 

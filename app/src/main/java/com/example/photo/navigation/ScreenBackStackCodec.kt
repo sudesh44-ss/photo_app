@@ -62,6 +62,7 @@ object ScreenBackStackCodec {
         Screen.FailedImages -> "FAILED"
         Screen.BlurryPhotos -> "BLURRY"
         Screen.LargeVideos -> "LARGE_VIDEOS"
+        Screen.SavedNotes -> "SAVED_NOTES"
         Screen.PhotosViewSettings -> "SET_PHOTOS_VIEW"
         Screen.PhotoGridPlaybackSettings -> "SET_GRID_PLAYBACK"
         Screen.MemoriesSettings -> "SET_MEMORIES"
@@ -69,6 +70,9 @@ object ScreenBackStackCodec {
         Screen.CreationsSettings -> "SET_CREATIONS"
         Screen.OrganizeOutfitsSettings -> "SET_OUTFITS"
         Screen.PermissionsSettings -> "SET_PERMISSIONS"
+        Screen.Extensions -> "SET_EXTENSIONS"
+        Screen.FontStyle -> "SET_FONT_STYLE"
+        Screen.Language -> "SET_LANGUAGE"
         Screen.Settings -> "SETTINGS"
         Screen.BugReport -> "BUG_REPORT"
         Screen.AppUpdate -> "APP_UPDATE"
@@ -164,6 +168,7 @@ object ScreenBackStackCodec {
             "FAILED" -> Screen.FailedImages
             "BLURRY" -> Screen.BlurryPhotos
             "LARGE_VIDEOS" -> Screen.LargeVideos
+            "SAVED_NOTES" -> Screen.SavedNotes
             "SET_PHOTOS_VIEW" -> Screen.PhotosViewSettings
             "SET_GRID_PLAYBACK" -> Screen.PhotoGridPlaybackSettings
             "SET_MEMORIES" -> Screen.MemoriesSettings
@@ -171,6 +176,9 @@ object ScreenBackStackCodec {
             "SET_CREATIONS" -> Screen.CreationsSettings
             "SET_OUTFITS" -> Screen.OrganizeOutfitsSettings
             "SET_PERMISSIONS" -> Screen.PermissionsSettings
+            "SET_EXTENSIONS" -> Screen.Extensions
+            "SET_FONT_STYLE" -> Screen.FontStyle
+            "SET_LANGUAGE" -> Screen.Language
             "SETTINGS" -> Screen.Settings
             "BUG_REPORT" -> Screen.BugReport
             "APP_UPDATE" -> Screen.AppUpdate

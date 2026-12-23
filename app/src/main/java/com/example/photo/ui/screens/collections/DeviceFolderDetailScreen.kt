@@ -103,12 +103,20 @@ fun DeviceFolderDetailScreen(
     var selectedPersonId by rememberSaveable(bucketId) { mutableStateOf<Long?>(null) }
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
     val isSelectionMode = selectedIds.isNotEmpty()
-    var isInitialLoading by remember(bucketId) { mutableStateOf(items.isEmpty()) }
-    LaunchedEffect(bucketId, items.size) {
+    var cachedFolderItems by remember(bucketId) { mutableStateOf(items) }
+    LaunchedEffect(bucketId, items) {
         if (items.isNotEmpty()) {
+            cachedFolderItems = items
+        }
+    }
+    val effectiveItems = if (items.isNotEmpty()) items else cachedFolderItems
+
+    var isInitialLoading by remember(bucketId) { mutableStateOf(effectiveItems.isEmpty()) }
+    LaunchedEffect(bucketId, effectiveItems.size) {
+        if (effectiveItems.isNotEmpty()) {
             isInitialLoading = false
         } else if (isInitialLoading) {
-            kotlinx.coroutines.delay(350L)
+            kotlinx.coroutines.delay(900L)
             isInitialLoading = false
         }
     }
@@ -118,8 +126,8 @@ fun DeviceFolderDetailScreen(
             ?: DeviceFolderFilterPill.ALL
     }
 
-    val peopleInFolder = remember(items, allPeopleClusters) {
-        FolderSmartFilterEngine.extractPeopleInFolder(items, allPeopleClusters)
+    val peopleInFolder = remember(effectiveItems, allPeopleClusters) {
+        FolderSmartFilterEngine.extractPeopleInFolder(effectiveItems, allPeopleClusters)
     }
 
     val peopleImageIds = remember(peopleInFolder) {
@@ -389,7 +397,7 @@ fun DeviceFolderDetailScreen(
                         .padding(top = topGridPadding),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isInitialLoading && items.isEmpty()) {
+                    if (isInitialLoading && effectiveItems.isEmpty()) {
                         androidx.compose.material3.CircularProgressIndicator(
                             color = colors.textPrimary,
                             strokeWidth = 2.5.dp,

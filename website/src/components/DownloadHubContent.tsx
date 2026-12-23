@@ -19,9 +19,20 @@ interface DownloadHubContentProps {
 
 export function DownloadHubContent({ device }: DownloadHubContentProps) {
   const [copiedId, setCopiedId] = useState<AbiVariant | null>(null);
-  const [qrAbi, setQrAbi] = useState<AbiVariant>("arm64-v8a");
+  const [manualQrAbi, setManualQrAbi] = useState<AbiVariant | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [showAllBuilds, setShowAllBuilds] = useState(false);
 
+  const recommendedAbiId = device.ready
+    ? device.recommendedAbi
+    : (RELEASE_ASSETS.find((a) => a.recommended)?.id ?? RELEASE_ASSETS[0].id);
+  const visibleAssets = showAllBuilds
+    ? RELEASE_ASSETS
+    : RELEASE_ASSETS.filter((a) => a.id === recommendedAbiId);
+  const otherAssets = RELEASE_ASSETS.filter((a) => a.id !== recommendedAbiId);
+  const otherLabels = otherAssets.map((a) => a.label.split(" ")[0]).join(", ");
+
+  const qrAbi = manualQrAbi ?? device.recommendedAbi;
   const qrAsset =
     RELEASE_ASSETS.find((a) => a.id === qrAbi) ?? RELEASE_ASSETS[0];
 
@@ -61,9 +72,9 @@ export function DownloadHubContent({ device }: DownloadHubContentProps) {
               : "Scan QR on Android or Download Signed APK Directly"}
           </h3>
           <p className={styles.bannerText}>
-            Signed release builds for {MIN_ANDROID_VERSION} ({RELEASE_DATE}).
-            Every APK is R8-minified, Play-Protect clean, and verifiable via its
-            SHA-256 checksum below.
+            {device.desktopHint
+              ? device.desktopHint
+              : `Signed release builds for ${MIN_ANDROID_VERSION} (${RELEASE_DATE}). Every APK is R8-minified, Play-Protect clean, and verifiable via its SHA-256 checksum below.`}
           </p>
         </div>
 
@@ -74,12 +85,10 @@ export function DownloadHubContent({ device }: DownloadHubContentProps) {
         )}
       </div>
 
-      {/* 5 Multi-ABI Release Builds */}
+      {/* 5 Multi-ABI Release Builds (collapsed to Recommended by default) */}
       <div className={styles.abiList}>
-        {RELEASE_ASSETS.map((asset) => {
-          const isDeviceRecommended = device.ready
-            ? asset.id === device.recommendedAbi
-            : Boolean(asset.recommended);
+        {visibleAssets.map((asset) => {
+          const isDeviceRecommended = asset.id === recommendedAbiId;
 
           return (
             <div
@@ -97,7 +106,7 @@ export function DownloadHubContent({ device }: DownloadHubContentProps) {
                         isDeviceRecommended ? styles.abiBadgeRec : ""
                       }`}
                     >
-                      {isDeviceRecommended ? "Recommended for You" : asset.badge}
+                      {isDeviceRecommended ? device.badgeLabel : asset.badge}
                     </span>
                   )}
                 </div>
@@ -131,7 +140,7 @@ export function DownloadHubContent({ device }: DownloadHubContentProps) {
                     className={`${styles.qrSelectBtn} ${
                       qrAbi === asset.id ? styles.qrSelectBtnActive : ""
                     }`}
-                    onClick={() => setQrAbi(asset.id)}
+                    onClick={() => setManualQrAbi(asset.id)}
                   >
                     {qrAbi === asset.id ? "QR Active" : "Show QR"}
                   </button>
@@ -165,6 +174,37 @@ export function DownloadHubContent({ device }: DownloadHubContentProps) {
           );
         })}
       </div>
+
+      {otherAssets.length > 0 && (
+        <div style={{ display: "flex", justifyContent: "center", marginTop: "14px" }}>
+          <button
+            type="button"
+            onClick={() => setShowAllBuilds((prev) => !prev)}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "8px",
+              border: "1px solid var(--hairline-strong, rgba(255,255,255,0.2))",
+              background: "var(--pill-bg, rgba(255,255,255,0.06))",
+              color: "var(--text-primary)",
+              borderRadius: "999px",
+              padding: "9px 18px",
+              fontSize: "0.82rem",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            {showAllBuilds ? (
+              <span>Hide other architectures ↑</span>
+            ) : (
+              <span>
+                Show other architectures ({otherAssets.length}) ↓{" "}
+                <span style={{ opacity: 0.65, fontWeight: 500 }}>({otherLabels})</span>
+              </span>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* Collapsible 3-Step Quick Install Guide */}
       <div className={styles.guideCard}>

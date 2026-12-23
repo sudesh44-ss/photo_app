@@ -896,6 +896,53 @@ open class SearchDao(private val db: SQLiteDatabase) {
         }
         val likeMs = System.currentTimeMillis() - tLikeStart
 
+        // Priority 4C: Lightweight OCR Homoglyph Fallback (0<->o, 1<->i<->l, 5<->s) when few/no hits found
+        if (matchingIds.size < 5 && queryTokens.size == 1 && cleanQuery.length >= 3 && ocrEnabled) {
+            val base = cleanQuery.lowercase()
+            val homoglyphVariants = linkedSetOf<String>()
+            for (i in base.indices) {
+                if (homoglyphVariants.size >= 6) break
+                val repls = when (base[i]) {
+                    'o' -> charArrayOf('0')
+                    '0' -> charArrayOf('o')
+                    'i' -> charArrayOf('1', 'l')
+                    'l' -> charArrayOf('1', 'i')
+                    '1' -> charArrayOf('i', 'l')
+                    's' -> charArrayOf('5')
+                    '5' -> charArrayOf('s')
+                    else -> null
+                } ?: continue
+                for (r in repls) {
+                    if (homoglyphVariants.size >= 6) break
+                    val variant = base.substring(0, i) + r + base.substring(i + 1)
+                    if (variant != base) homoglyphVariants.add(variant)
+                }
+            }
+            if (homoglyphVariants.isNotEmpty()) {
+                val fuzzyFts = homoglyphVariants.joinToString(" OR ") { "$it*" }
+                try {
+                    matchingIds.addAll(queryFtsStandalone(fuzzyFts, 40))
+                } catch (_: Exception) {}
+                if (matchingIds.size < 5) {
+                    val sqlFuzzy = StringBuilder("SELECT DISTINCT i.id FROM images i WHERE i.is_recycled = 0 AND i.is_hidden = 0")
+                    val fuzzyArgs = mutableListOf<String>()
+                    appendFilterClauses(sqlFuzzy, fuzzyArgs, filter)
+                    sqlFuzzy.append(" AND (")
+                    homoglyphVariants.forEachIndexed { idx, v ->
+                        if (idx > 0) sqlFuzzy.append(" OR ")
+                        appendMultiFieldTermClause(sqlFuzzy, fuzzyArgs, v, ocrEnabled, topicEnabled)
+                    }
+                    sqlFuzzy.append(") ORDER BY i.date_added DESC LIMIT 40")
+                    try {
+                        db.rawQuery(sqlFuzzy.toString(), fuzzyArgs.toTypedArray()).use { c ->
+                            val idCol = c.getColumnIndexOrThrow("id")
+                            while (c.moveToNext()) matchingIds.add(c.getLong(idCol))
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
         try {
             android.util.Log.i(
                 "SearchPerf",

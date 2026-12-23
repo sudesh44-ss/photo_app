@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Glimpse</string>
+    <string name="nav_home">होम</string>
+    <string name="nav_library">लाइब्रेरी</string>
+    <string name="nav_search">खोजें</string>
+    <string name="nav_collections">फ़ोल्डर</string>
+    <string name="settings_title">सेटिंग्स</string>
+    <string name="categories_title">श्रेणियाँ</string>
+    <string name="smart_collections_title">स्मार्ट संग्रह</string>
+    <string name="appearance_title">दिखावट</string>
+    <string name="privacy_title">गोपनीयता और सुरक्षा</string>
+    <string name="language_title">भाषा</string>
+    <string name="font_style_title">फ़ॉन्ट शैली</string>
+    <string name="bug_report_title">बग रिपोर्ट</string>
+    <string name="about_title">परिचय और निदान</string>
+    <string name="action_cancel">रद्द करें</string>
+    <string name="action_save">सहेजें</string>
+    <string name="action_close">बंद करें</string>
+</resources>

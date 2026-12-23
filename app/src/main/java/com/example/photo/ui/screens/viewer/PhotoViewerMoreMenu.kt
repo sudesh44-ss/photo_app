@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.FaceRetouchingNatural
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MedicalInformation
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.AlertDialog
@@ -216,7 +217,8 @@ fun PhotoViewerMoreMenu(
     onCompareAdjacent: (() -> Unit)? = null,
     onSafeViewLock: (() -> Unit)? = null,
     onToggleEmergencyIce: ((Boolean) -> Unit)? = null,
-    onRescanFaces: (() -> Unit)? = null
+    onRescanFaces: (() -> Unit)? = null,
+    onOpenInFolder: (() -> Unit)? = null
 ) {
     val colors = LocalAppColors.current
     val menuContainerColor = if (!colors.isDark) Color(0xFFFDFDFE) else Color(0xEB0E0E11)
@@ -243,6 +245,13 @@ fun PhotoViewerMoreMenu(
             icon = Icons.Rounded.DriveFileRenameOutline,
             onClick = { onDismiss(); onRename() }
         )
+        if (!item.isRecycled && onOpenInFolder != null) {
+            MoreMenuEntry(
+                label = "Open in Folder",
+                icon = Icons.Rounded.FolderOpen,
+                onClick = { onDismiss(); onOpenInFolder() }
+            )
+        }
         if (!item.isRecycled && onPinFloating != null) {
             MoreMenuEntry(
                 label = "Pin Floating Bubble",

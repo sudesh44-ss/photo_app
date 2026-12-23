@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import type { DeviceInfo } from "@/hooks/useDeviceDetector";
-import { MIN_ANDROID_VERSION, RELEASE_VERSION } from "@/data/releases";
+import { GITHUB_REPO_URL, MIN_ANDROID_VERSION, RELEASE_VERSION } from "@/data/releases";
 import { GlimpseLogo } from "./GlimpseLogo";
+import { OrbitalHeroRing } from "./OrbitalHeroRing";
 import { PhoneMockup } from "./PhoneMockup";
 import styles from "./HeroSection.module.css";
 
@@ -18,7 +20,9 @@ export function HeroSection({ device, onOpenDownloadHub }: HeroSectionProps) {
         <div className={styles.copyCol}>
           <div className={styles.emblemStage}>
             <div className={styles.emblemHalo} aria-hidden="true" />
-            <GlimpseLogo size={82} className={styles.emblemSvg} />
+            <OrbitalHeroRing>
+              <GlimpseLogo size={82} className={styles.emblemSvg} />
+            </OrbitalHeroRing>
           </div>
 
           <div className={styles.launchBadge}>
@@ -71,7 +75,32 @@ export function HeroSection({ device, onOpenDownloadHub }: HeroSectionProps) {
               <span>Explore Features</span>
               <span aria-hidden="true">→</span>
             </a>
+
+            <Link href="/releases" className={styles.secondaryCta}>
+              <span>Changelog</span>
+            </Link>
+
+            <a
+              href={`${GITHUB_REPO_URL}/releases`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.secondaryCta}
+            >
+              <span>GitHub ↗</span>
+            </a>
           </div>
+
+          <Link
+            href="/releases"
+            style={{
+              fontSize: "0.82rem",
+              fontWeight: 600,
+              color: "#60a5fa",
+              textDecoration: "none",
+            }}
+          >
+            View Past APKs &amp; Full Changelog →
+          </Link>
 
           <p className={styles.deviceHint}>
             {device.ready ? (

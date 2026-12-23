@@ -73,7 +73,8 @@
 
     <application
         android:name=".GlimpseApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:localeConfig="@xml/locales_config"
         android:hasFragileUserData="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"

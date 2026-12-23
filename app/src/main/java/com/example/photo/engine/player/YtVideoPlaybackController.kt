@@ -355,6 +355,10 @@ class YtVideoPlaybackController(
             initializationDurationMs: Long
         ) {
             activeVideoDecoderName = decoderName
+            android.util.Log.d(
+                "GlimpsePlayer",
+                "VideoDecoder: $decoderName (init=${initializationDurationMs}ms, mode=$decoderMode)"
+            )
             refreshTelemetrySnapshot()
         }
 
@@ -365,6 +369,10 @@ class YtVideoPlaybackController(
             initializationDurationMs: Long
         ) {
             activeAudioDecoderName = decoderName
+            android.util.Log.d(
+                "GlimpsePlayer",
+                "AudioDecoder: $decoderName (init=${initializationDurationMs}ms)"
+            )
             refreshTelemetrySnapshot()
         }
 
@@ -374,6 +382,12 @@ class YtVideoPlaybackController(
             elapsedMs: Long
         ) {
             droppedVideoFramesCount += droppedFrames
+            if (droppedFrames >= 5) {
+                android.util.Log.w(
+                    "GlimpsePlayer",
+                    "DroppedVideoFrames: count=$droppedFrames in ${elapsedMs}ms (decoder=$activeVideoDecoderName)"
+                )
+            }
             val suggestion = playbackHealthMonitor.recordDroppedFrames(
                 count = droppedFrames,
                 nowMs = SystemClock.elapsedRealtime()
@@ -426,6 +440,15 @@ class YtVideoPlaybackController(
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             val uriKey = currentVideo?.uri?.toString()
+            val player = playerInstance
+            if (player != null &&
+                UniversalPlayerFactory.tryDisableSubtitlesAndRetry("YtVideoPlaybackController", player, error, uriKey)
+            ) {
+                return
+            }
+            if (player == null) {
+                UniversalPlayerFactory.logPlaybackError("YtVideoPlaybackController", error, uriKey)
+            }
             if (uriKey != null &&
                 UniversalPlayerFactory.shouldTriggerAutoSoftwareDecoderFallback(
                     currentMode = decoderMode,

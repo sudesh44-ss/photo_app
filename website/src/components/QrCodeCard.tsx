@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo } from "react";
-import { generateQrMatrix } from "@/lib/qr";
+import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 
 interface QrCodeCardProps {
   url: string;
@@ -9,10 +9,29 @@ interface QrCodeCardProps {
 }
 
 export function QrCodeCard({ url, label }: QrCodeCardProps) {
-  const matrix = useMemo(() => generateQrMatrix(url), [url]);
-  const size = matrix.length;
-  const quiet = 2;
-  const viewBoxSize = size + quiet * 2;
+  const [dataUrl, setDataUrl] = useState<string>("");
+
+  useEffect(() => {
+    let active = true;
+    QRCode.toDataURL(url, {
+      errorCorrectionLevel: "M",
+      margin: 4,
+      width: 320,
+      color: {
+        dark: "#0b1120",
+        light: "#ffffff",
+      },
+    })
+      .then((res) => {
+        if (active) setDataUrl(res);
+      })
+      .catch(() => {
+        if (active) setDataUrl("");
+      });
+    return () => {
+      active = false;
+    };
+  }, [url]);
 
   return (
     <div
@@ -23,35 +42,37 @@ export function QrCodeCard({ url, label }: QrCodeCardProps) {
         gap: "10px",
         padding: "14px",
         borderRadius: "20px",
-        background: "rgba(255, 255, 255, 0.96)",
+        background: "#ffffff",
         color: "#0b1120",
         boxShadow: "0 14px 30px -12px rgba(0, 0, 0, 0.45)",
       }}
     >
-      <svg
-        width="136"
-        height="136"
-        viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
-        shapeRendering="crispEdges"
-        role="img"
-        aria-label={`QR code to download ${label}`}
-      >
-        <rect width={viewBoxSize} height={viewBoxSize} fill="#ffffff" />
-        {matrix.map((row, r) =>
-          row.map((dark, c) =>
-            dark ? (
-              <rect
-                key={`${r}-${c}`}
-                x={c + quiet}
-                y={r + quiet}
-                width={1}
-                height={1}
-                fill="#0b1120"
-              />
-            ) : null
-          )
-        )}
-      </svg>
+      {dataUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={dataUrl}
+          alt={`QR code to download ${label}`}
+          width={168}
+          height={168}
+          style={{
+            width: "168px",
+            height: "168px",
+            display: "block",
+            borderRadius: "10px",
+            imageRendering: "pixelated",
+          }}
+        />
+      ) : (
+        <div
+          style={{
+            width: "168px",
+            height: "168px",
+            borderRadius: "10px",
+            background: "#f3f4f6",
+          }}
+          aria-hidden="true"
+        />
+      )}
       <span
         style={{
           fontSize: "0.72rem",

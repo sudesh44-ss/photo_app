@@ -49,7 +49,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -174,9 +178,46 @@ fun FloatingBottomNavigation(
         val iconSize = if (isVeryNarrowFreeform) 20.dp else 22.dp
         val photosIconSize = if (isVeryNarrowFreeform) 22.dp else 24.dp
 
+        val ambientAlpha = if (colors.isDark) 0.24f else 0.16f
+        val ambientGlowBrush = Brush.horizontalGradient(
+            colors = listOf(
+                Color(0xFF4285F4).copy(alpha = ambientAlpha),
+                Color(0xFF34A853).copy(alpha = ambientAlpha * 0.90f),
+                Color(0xFFFBBC05).copy(alpha = ambientAlpha * 0.85f),
+                Color(0xFFEA4335).copy(alpha = ambientAlpha * 0.92f)
+            )
+        )
+        val ambientVerticalFade = Brush.verticalGradient(
+            colors = listOf(
+                Color.Transparent,
+                if (colors.isDark) Color(0xFF4285F4).copy(alpha = 0.10f) else Color(0xFF4285F4).copy(alpha = 0.06f),
+                if (colors.isDark) Color(0xFF34A853).copy(alpha = 0.12f) else Color(0xFF34A853).copy(alpha = 0.08f),
+                Color.Transparent
+            )
+        )
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .drawBehind {
+                    val glowInsetX = outerHorizontalPadding.toPx() * 0.6f
+                    val glowTop = outerVerticalPadding.toPx() * 0.35f
+                    val glowWidth = (size.width - glowInsetX * 2f).coerceAtLeast(0f)
+                    val glowHeight = (size.height - glowTop * 0.5f).coerceAtLeast(0f)
+                    val radius = glowHeight * 0.5f
+                    drawRoundRect(
+                        brush = ambientGlowBrush,
+                        topLeft = Offset(glowInsetX, glowTop),
+                        size = Size(glowWidth, glowHeight),
+                        cornerRadius = CornerRadius(radius, radius)
+                    )
+                    drawRoundRect(
+                        brush = ambientVerticalFade,
+                        topLeft = Offset(glowInsetX * 0.5f, 0f),
+                        size = Size((size.width - glowInsetX).coerceAtLeast(0f), size.height),
+                        cornerRadius = CornerRadius(radius, radius)
+                    )
+                }
                 .padding(horizontal = outerHorizontalPadding, vertical = outerVerticalPadding),
             horizontalArrangement = Arrangement.spacedBy(splitGap),
             verticalAlignment = Alignment.CenterVertically

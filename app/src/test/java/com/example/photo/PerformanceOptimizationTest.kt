@@ -78,7 +78,7 @@ class PerformanceOptimizationTest {
 
     @Test
     fun `AppImageLoader and FrostedGlassStyleConfig enforce 120FPS cache and zero-blur budgets`() {
-        assertEquals(0.25, AppImageLoader.MEMORY_CACHE_MAX_PERCENT, 0.0001)
+        assertEquals(0.12, AppImageLoader.MEMORY_CACHE_MAX_PERCENT, 0.0001)
         assertEquals(250L * 1024L * 1024L, AppImageLoader.DISK_CACHE_MAX_BYTES)
         assertEquals(360, AppImageLoader.GRID_THUMB_SIZE)
         assertEquals(1080, AppImageLoader.VIEWER_PREWARM_WIDTH)

@@ -133,6 +133,7 @@ fun LibraryScreen(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
     jumpToItemId: Long? = null,
+    jumpToDateMillis: Long? = null,
     onConsumeJumpToItem: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -197,6 +198,7 @@ fun LibraryScreen(
                     columns = columns,
                     gridState = gridState,
                     jumpToItemId = jumpToItemId,
+                    jumpToDateMillis = jumpToDateMillis,
                     onConsumeJumpToItem = onConsumeJumpToItem,
                     selectedIds = selectedIds,
                     isSelectionMode = isSelectionMode,

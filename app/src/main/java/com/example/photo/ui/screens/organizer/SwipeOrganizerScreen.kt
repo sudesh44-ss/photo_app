@@ -1372,9 +1372,13 @@ private fun BottomSystemFolderDock(
             // Item #1 (Pinned Left): `+ New Folder`
             item(key = "sys_new_folder") {
                 val isHovered = hoveredKey == "__NEW_FOLDER__"
+                val purpleGlow = Color(0xFFA855F7)
                 val scale by animateFloatAsState(
-                    targetValue = if (isHovered) 1.12f else 1f,
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    targetValue = if (isHovered) 1.22f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.65f,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
                     label = "newFolderDockScale"
                 )
                 Column(
@@ -1391,36 +1395,35 @@ private fun BottomSystemFolderDock(
                             }
                         }
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (isHovered) activeHighlight.copy(alpha = 0.20f) else Color.Transparent)
                         .clickable { onNewFolderClick() }
                         .padding(vertical = 6.dp, horizontal = 4.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(if (isHovered) activeHighlight.copy(alpha = 0.26f) else colors.surfaceElevated)
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isHovered) Color.White else colors.surfaceElevated)
                             .border(
-                                width = if (isHovered) 1.5.dp else 1.dp,
-                                color = if (isHovered) activeHighlight else dockBorder,
-                                shape = CircleShape
+                                width = if (isHovered) 3.dp else 1.dp,
+                                color = if (isHovered) purpleGlow else dockBorder,
+                                shape = RoundedCornerShape(14.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.CreateNewFolder,
                             contentDescription = "New Folder",
-                            tint = if (isHovered) activeHighlight else goldAccent,
-                            modifier = Modifier.size(21.dp)
+                            tint = purpleGlow,
+                            modifier = Modifier.size(if (isHovered) 24.dp else 21.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(5.dp))
                     Text(
                         text = "New Folder",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.5.sp
+                            color = if (isHovered) purpleGlow else colors.textPrimary,
+                            fontWeight = if (isHovered) FontWeight.Bold else FontWeight.SemiBold,
+                            fontSize = 11.sp
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1440,9 +1443,13 @@ private fun BottomSystemFolderDock(
             // Device System Folders ONLY (`Camera`, `Screenshots`, `WhatsApp`, `Pictures`, etc.)
             items(folders, key = { it.id }) { folder ->
                 val isHovered = hoveredKey == folder.relativeDestFolder
+                val purpleGlow = Color(0xFFA855F7)
                 val scale by animateFloatAsState(
-                    targetValue = if (isHovered) 1.12f else 1f,
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    targetValue = if (isHovered) 1.22f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.65f,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
                     label = "folderDockScale"
                 )
                 Column(
@@ -1459,36 +1466,35 @@ private fun BottomSystemFolderDock(
                             }
                         }
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (isHovered) activeHighlight.copy(alpha = 0.20f) else Color.Transparent)
                         .clickable { onFolderClick(folder) }
                         .padding(vertical = 6.dp, horizontal = 4.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(if (isHovered) activeHighlight.copy(alpha = 0.26f) else colors.surfaceElevated)
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isHovered) Color.White else colors.surfaceElevated)
                             .border(
-                                width = if (isHovered) 1.5.dp else 1.dp,
-                                color = if (isHovered) activeHighlight else dockBorder,
-                                shape = CircleShape
+                                width = if (isHovered) 3.dp else 1.dp,
+                                color = if (isHovered) purpleGlow else dockBorder,
+                                shape = RoundedCornerShape(14.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Folder,
                             contentDescription = folder.displayName,
-                            tint = if (isHovered) activeHighlight else goldAccent,
-                            modifier = Modifier.size(21.dp)
+                            tint = if (isHovered) purpleGlow else goldAccent,
+                            modifier = Modifier.size(if (isHovered) 24.dp else 21.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(5.dp))
                     Text(
                         text = folder.displayName,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 10.5.sp
+                            color = if (isHovered) purpleGlow else colors.textPrimary,
+                            fontWeight = if (isHovered) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 11.sp
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

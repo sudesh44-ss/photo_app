@@ -1,6 +1,6 @@
 package com.example.photo.ui.screens.cloud
 
-import android.app.DatePickerDialog
+import com.example.photo.ui.components.GlimpseDatePickerDialog
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -1829,25 +1829,29 @@ fun GooglePhotosHubScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     item(key = "pick_exact_date") {
+                                        var showCloudDatePicker by remember { mutableStateOf(false) }
+                                        if (showCloudDatePicker) {
+                                            val cal = Calendar.getInstance()
+                                            GlimpseDatePickerDialog(
+                                                initialYear = cal.get(Calendar.YEAR),
+                                                initialMonthZeroBased = cal.get(Calendar.MONTH),
+                                                initialDayOfMonth = cal.get(Calendar.DAY_OF_MONTH),
+                                                confirmLabel = "Done",
+                                                onDismiss = { showCloudDatePicker = false },
+                                                onDateSelected = { y, m, d ->
+                                                    selectedYearMonth = null
+                                                    selectedDayKey = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d)
+                                                    showCloudDatePicker = false
+                                                }
+                                            )
+                                        }
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
                                                 .clip(CircleShape)
                                                 .background(if (selectedDayKey != null) colors.primaryButtonFill else pillBg)
                                                 .border(1.dp, pillBorder, CircleShape)
-                                                .clickable {
-                                                    val cal = Calendar.getInstance()
-                                                    DatePickerDialog(
-                                                        context,
-                                                        { _, y, m, d ->
-                                                            selectedYearMonth = null
-                                                            selectedDayKey = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d)
-                                                        },
-                                                        cal.get(Calendar.YEAR),
-                                                        cal.get(Calendar.MONTH),
-                                                        cal.get(Calendar.DAY_OF_MONTH)
-                                                    ).show()
-                                                }
+                                                .clickable { showCloudDatePicker = true }
                                                 .padding(horizontal = 12.dp, vertical = 7.dp)
                                         ) {
                                             Icon(

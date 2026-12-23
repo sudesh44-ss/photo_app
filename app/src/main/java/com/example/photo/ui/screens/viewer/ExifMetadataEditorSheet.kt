@@ -1,8 +1,8 @@
 package com.example.photo.ui.screens.viewer
 
 import android.app.Activity
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
+import com.example.photo.ui.components.GlimpseDatePickerDialog
+import com.example.photo.ui.components.GlimpseTimePickerDialog
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -166,35 +166,59 @@ fun ExifMetadataEditorSheet(
 
             // Date & Time Picker Card
             val displayFmt = remember { SimpleDateFormat("EEE, dd MMM yyyy • hh:mm a", Locale.getDefault()) }
+            val timeSubtitleFmt = remember { SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault()) }
+            var showCustomDatePicker by remember { mutableStateOf(false) }
+            var showCustomTimePicker by remember { mutableStateOf(false) }
+            var pendingPickedDateMs by remember { mutableLongStateOf(editedDateMs) }
+
+            if (showCustomDatePicker) {
+                val cal = Calendar.getInstance().apply { timeInMillis = editedDateMs }
+                GlimpseDatePickerDialog(
+                    initialYear = cal.get(Calendar.YEAR),
+                    initialMonthZeroBased = cal.get(Calendar.MONTH),
+                    initialDayOfMonth = cal.get(Calendar.DAY_OF_MONTH),
+                    confirmLabel = "Next",
+                    onDismiss = { showCustomDatePicker = false },
+                    onDateSelected = { y, m, d ->
+                        val nextCal = Calendar.getInstance().apply {
+                            timeInMillis = editedDateMs
+                            set(Calendar.YEAR, y)
+                            set(Calendar.MONTH, m)
+                            set(Calendar.DAY_OF_MONTH, d)
+                        }
+                        pendingPickedDateMs = nextCal.timeInMillis
+                        showCustomDatePicker = false
+                        showCustomTimePicker = true
+                    }
+                )
+            }
+
+            if (showCustomTimePicker) {
+                val cal = Calendar.getInstance().apply { timeInMillis = pendingPickedDateMs }
+                GlimpseTimePickerDialog(
+                    initialHour24 = cal.get(Calendar.HOUR_OF_DAY),
+                    initialMinute = cal.get(Calendar.MINUTE),
+                    dateSubtitle = timeSubtitleFmt.format(Date(pendingPickedDateMs)),
+                    onDismiss = { showCustomTimePicker = false },
+                    onTimeSelected = { hr, min ->
+                        val finalCal = Calendar.getInstance().apply {
+                            timeInMillis = pendingPickedDateMs
+                            set(Calendar.HOUR_OF_DAY, hr)
+                            set(Calendar.MINUTE, min)
+                        }
+                        editedDateMs = finalCal.timeInMillis
+                        showCustomTimePicker = false
+                    }
+                )
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(colors.cardFill)
                     .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-                    .clickable {
-                        val cal = Calendar.getInstance().apply { timeInMillis = editedDateMs }
-                        DatePickerDialog(
-                            context,
-                            { _, y, m, d ->
-                                cal.set(y, m, d)
-                                TimePickerDialog(
-                                    context,
-                                    { _, hr, min ->
-                                        cal.set(Calendar.HOUR_OF_DAY, hr)
-                                        cal.set(Calendar.MINUTE, min)
-                                        editedDateMs = cal.timeInMillis
-                                    },
-                                    cal.get(Calendar.HOUR_OF_DAY),
-                                    cal.get(Calendar.MINUTE),
-                                    false
-                                ).show()
-                            },
-                            cal.get(Calendar.YEAR),
-                            cal.get(Calendar.MONTH),
-                            cal.get(Calendar.DAY_OF_MONTH)
-                        ).show()
-                    }
+                    .clickable { showCustomDatePicker = true }
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically

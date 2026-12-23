@@ -1,6 +1,7 @@
 package com.example.photo.ui.screens.collections
 
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.StickyNote2
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
@@ -392,6 +393,8 @@ fun CollectionsSectionSeeAllScreen(
     onNavigateToLargeVideos: () -> Unit = {},
     largeVideosCount: Int = 0,
     largeVideosTotalBytes: Long = 0L,
+    onNavigateToSavedNotes: () -> Unit = {},
+    savedNotesCount: Int = 0,
     onPersonClick: (PersonCluster) -> Unit,
     onPlaceClick: (PlaceCluster) -> Unit,
     onDocumentClick: (DocumentGroup) -> Unit,
@@ -535,6 +538,17 @@ fun CollectionsSectionSeeAllScreen(
                             accentColor = Color(0xFF38BDF8),
                             lightIconTint = Color(0xFF0284C7),
                             onClick = onNavigateToLargeVideos
+                        )
+                    }
+                    item(key = "see_all_saved_notes") {
+                        SmartSystemCollectionCard(
+                            title = "Saved Notes",
+                            subtitle = "Photos with notes or voice memos",
+                            itemCount = savedNotesCount,
+                            icon = Icons.Rounded.StickyNote2,
+                            accentColor = Color(0xFF2DD4BF),
+                            lightIconTint = Color(0xFF0D9488),
+                            onClick = onNavigateToSavedNotes
                         )
                     }
                 }
