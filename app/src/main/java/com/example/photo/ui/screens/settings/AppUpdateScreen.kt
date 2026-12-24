@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1240,29 +1241,57 @@ private fun RichReleaseNotesContent(rawNotes: String) {
                 )
             )
             Spacer(modifier = Modifier.height(4.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                items(imageUrls) { imgUrl ->
+                imageUrls.forEach { imgUrl ->
                     var failed by remember(imgUrl) { mutableStateOf(false) }
+                    var naturalRatio by remember(imgUrl) { mutableStateOf<Float?>(null) }
                     if (!failed) {
+                        val effectiveRatio = (naturalRatio ?: (16f / 9f)).coerceIn(0.42f, 3.0f)
+                        val isPortrait = effectiveRatio < 0.95f
                         Box(
                             modifier = Modifier
-                                .width(140.dp)
-                                .aspectRatio(9f / 16f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.surfaceElevated)
-                                .border(1.dp, colors.border, RoundedCornerShape(14.dp))
-                                .clickable { fullscreenImageUrl = imgUrl }
+                                .fillMaxWidth()
+                                .then(
+                                    if (isPortrait) {
+                                        Modifier.padding(horizontal = 24.dp)
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            AsyncImage(
-                                model = imgUrl,
-                                contentDescription = "Release screenshot preview",
-                                contentScale = ContentScale.Crop,
-                                onError = { failed = true },
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .then(
+                                        if (isPortrait) {
+                                            Modifier.heightIn(max = 380.dp).aspectRatio(effectiveRatio)
+                                        } else {
+                                            Modifier.fillMaxWidth().aspectRatio(effectiveRatio)
+                                        }
+                                    )
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.surfaceElevated)
+                                    .border(1.dp, colors.border.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                                    .clickable { fullscreenImageUrl = imgUrl },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AsyncImage(
+                                    model = imgUrl,
+                                    contentDescription = "Release screenshot preview",
+                                    contentScale = ContentScale.Fit,
+                                    onSuccess = { state ->
+                                        val size = state.painter.intrinsicSize
+                                        if (size.width > 0f && size.height > 0f) {
+                                            naturalRatio = size.width / size.height
+                                        }
+                                    },
+                                    onError = { failed = true },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
                 }
