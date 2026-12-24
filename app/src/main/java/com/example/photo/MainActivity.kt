@@ -419,16 +419,49 @@ class MainActivity : FragmentActivity() {
         if (intent == null) return
         val incomingUri = intent.data
         if (incomingUri != null &&
+            incomingUri.scheme.equals(com.example.photo.engine.share.ShareLinkGenerator.APP_LINK_SCHEME, ignoreCase = true) &&
+            incomingUri.host.equals(com.example.photo.engine.share.ShareLinkGenerator.APP_LINK_HOST, ignoreCase = true) &&
+            incomingUri.path?.startsWith(com.example.photo.engine.share.ShareLinkGenerator.APP_LINK_PATH_PREFIX) == true
+        ) {
+            intent.data = null
+            when (val parsed = com.example.photo.engine.share.ShareLinkGenerator.parseIncomingAppLink(incomingUri)) {
+                is com.example.photo.engine.share.ShareLinkParseResult.Valid -> {
+                    android.widget.Toast.makeText(
+                        this,
+                        "Opening private share session (${parsed.sessionId.take(10)}…). Expires in ${parsed.remainingSeconds}s.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+                is com.example.photo.engine.share.ShareLinkParseResult.Expired -> {
+                    android.widget.Toast.makeText(
+                        this,
+                        "This private share link has expired.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+                is com.example.photo.engine.share.ShareLinkParseResult.Invalid -> {
+                    android.widget.Toast.makeText(
+                        this,
+                        "Invalid or incomplete share link: ${parsed.reason}",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            return
+        }
+        if (incomingUri != null &&
             incomingUri.scheme.equals("glimpse", ignoreCase = true) &&
             incomingUri.host.equals("nearby", ignoreCase = true)
         ) {
-            val sessionId = incomingUri.getQueryParameter("id")?.trim().orEmpty().ifEmpty { "demo-session" }
-            val ttlSeconds = incomingUri.getQueryParameter("ttl")?.toIntOrNull()?.coerceAtLeast(1) ?: 300
+            val sessionId = incomingUri.getQueryParameter("id")?.trim().orEmpty()
+            val expSec = incomingUri.getQueryParameter("exp")?.toLongOrNull()
+            val hasSecretKey = !incomingUri.fragment.isNullOrBlank()
             intent.data = null
-            val message = if (sessionId.startsWith("demo-", ignoreCase = true)) {
-                "Connected to demo share session ($sessionId). Expires in ${ttlSeconds}s."
-            } else {
-                "Opening Nearby Share session ($sessionId). Expires in ${ttlSeconds}s."
+            val message = when {
+                sessionId.isEmpty() -> "Invalid Nearby Share link."
+                expSec != null && expSec <= (System.currentTimeMillis() / 1000L) -> "This private share link has expired."
+                !hasSecretKey -> "Opening Nearby Share session ($sessionId)…"
+                else -> "Opening private Nearby Share session (${sessionId.take(10)}…)."
             }
             android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
             return

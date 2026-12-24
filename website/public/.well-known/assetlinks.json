@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.example.photo",
+      "sha256_cert_fingerprints": [
+        "5E:57:11:67:10:C3:B0:E0:74:AC:BB:E4:B3:B7:4A:A2:75:49:4A:45:61:7F:8D:C4:A2:F3:FF:84:9F:90:12:B3"
+      ]
+    }
+  }
+]

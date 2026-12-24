@@ -3,58 +3,30 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useLanguage } from "@/hooks/useLanguage";
+import catalogData from "../../public/extensions/catalog.json";
 import styles from "./LegalPage.module.css";
 import extStyles from "./ExtensionsContent.module.css";
 
 interface ExtensionCatalogItem {
   id: string;
-  name: string;
-  description: string;
+  packageId: string;
+  title: string;
   version: string;
+  sizeLabel: string;
+  type: string;
+  requiresInternet: boolean;
+  badgeLabel: string;
+  description: string;
+  previewImageUrl: string;
+  previewImagePath: string;
+  downloadUrl: string;
+  downloadPath: string;
   filename: string;
-  badgeNote: string;
-  downloadHref: string;
-  previewImage: string;
-  previewAlt: string;
+  pageUrl: string;
   steps: readonly string[];
 }
 
-const WEBSITE_EXTENSIONS_CATALOG: readonly ExtensionCatalogItem[] = [
-  {
-    id: "com.glimpse.video.title.tvmaze",
-    name: "Clean Video Title (TVMaze)",
-    version: "1.0.0",
-    filename: "video_title_tvmaze.videoexclusive",
-    badgeNote: "614 Bytes",
-    downloadHref: "/extensions/video_title_tvmaze.videoexclusive",
-    previewImage: "/plugin_images/title.png",
-    previewAlt: "Clean Video Title (TVMaze) preview inside Glimpse video player",
-    description:
-      "Cleans messy local filenames (like S01E01, 1080p, HEVC tags) using regex and fetches official show titles from TVMaze, caching them locally so repeat playback stays fast and offline.",
-    steps: [
-      "Download .videoexclusive",
-      "Import in Settings → Extensions",
-      "Enable & Play",
-    ],
-  },
-  {
-    id: "com.glimpse.video.episodes.local",
-    name: "Local Seasons & Episodes",
-    version: "1.0.0",
-    filename: "video_episodes_local.videoexclusive",
-    badgeNote: "100% Offline",
-    downloadHref: "/extensions/video_episodes_local.videoexclusive",
-    previewImage: "/plugin_images/episode.png",
-    previewAlt: "Local Seasons & Episodes side drawer preview inside Glimpse video player",
-    description:
-      "Groups only the videos stored on your phone into Season tabs and Episode lists with local thumbnails. Empty seasons and missing episodes are automatically hidden — no internet required.",
-    steps: [
-      "Download .videoexclusive",
-      "Import in Settings → Extensions",
-      "Open Episodes Drawer",
-    ],
-  },
-];
+const WEBSITE_EXTENSIONS_CATALOG: readonly ExtensionCatalogItem[] = catalogData.extensions;
 
 export function ExtensionsContent() {
   const { strings } = useLanguage();
@@ -65,11 +37,14 @@ export function ExtensionsContent() {
     if (!q) return WEBSITE_EXTENSIONS_CATALOG;
     return WEBSITE_EXTENSIONS_CATALOG.filter((ext) => {
       const haystack = [
-        ext.name,
+        ext.title,
         ext.id,
+        ext.packageId,
         ext.filename,
         ext.version,
-        ext.badgeNote,
+        ext.type,
+        ext.sizeLabel,
+        ext.badgeLabel,
         ext.description,
         ...ext.steps,
       ]
@@ -167,26 +142,32 @@ export function ExtensionsContent() {
             ) : (
               <div className={extStyles.grid}>
                 {filteredExtensions.map((ext) => (
-                  <article key={ext.id} className={extStyles.extCard}>
+                  <article
+                    key={ext.id}
+                    id={ext.id}
+                    className={extStyles.extCard}
+                    style={{ scrollMarginTop: "88px" }}
+                  >
                     <div className={extStyles.previewFrame}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={ext.previewImage}
-                        alt={ext.previewAlt}
+                        src={ext.previewImagePath}
+                        alt={`${ext.title} preview inside Glimpse`}
                         className={extStyles.previewImage}
                       />
                     </div>
 
                     <div className={extStyles.headerRow}>
-                      <h3 className={extStyles.cardTitle}>{ext.name}</h3>
+                      <h3 className={extStyles.cardTitle}>{ext.title}</h3>
                       <div className={extStyles.badges}>
                         <span className={extStyles.pill}>v{ext.version}</span>
                         <span className={extStyles.pill}>{ext.filename}</span>
                         <span
                           className={`${extStyles.pill} ${
-                            ext.badgeNote.includes("Offline") ? extStyles.pillAccent : ""
+                            !ext.requiresInternet ? extStyles.pillAccent : ""
                           }`}
                         >
-                          {ext.badgeNote}
+                          {ext.sizeLabel}
                         </span>
                       </div>
                     </div>
@@ -200,7 +181,7 @@ export function ExtensionsContent() {
                     </ol>
 
                     <a
-                      href={ext.downloadHref}
+                      href={ext.downloadPath}
                       download={ext.filename}
                       className={extStyles.downloadBtn}
                     >

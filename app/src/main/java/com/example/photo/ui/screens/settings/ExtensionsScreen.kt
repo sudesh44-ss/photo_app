@@ -1,5 +1,7 @@
 package com.example.photo.ui.screens.settings
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,15 +38,19 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,17 +67,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.photo.R
 import com.example.photo.engine.extensions.ExtensionItem
 import com.example.photo.engine.extensions.ExtensionManager
@@ -78,10 +85,13 @@ import com.example.photo.engine.extensions.ExtensionPackManager
 import com.example.photo.engine.extensions.ImagePluginHost
 import com.example.photo.engine.extensions.ImagePluginInfo
 import com.example.photo.engine.extensions.InstalledExtensionPack
+import com.example.photo.engine.extensions.RemoteCatalogResult
+import com.example.photo.engine.extensions.RemoteExtensionCatalogRepository
+import com.example.photo.engine.extensions.RemoteExtensionItem
 import com.example.photo.ui.components.GlassTopBar
-import com.example.photo.ui.theme.AppRadii
 import com.example.photo.ui.theme.AppSpacing
 import com.example.photo.ui.theme.LocalAppColors
+import com.example.photo.util.AppImageLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -106,31 +116,24 @@ fun ExtensionsScreen(
     val installedPacks by packManager.packs.collectAsState()
     val companionPlugins = remember(context) { ImagePluginHost.getInstalledImagePlugins(context) }
 
-    val bundledCatalog = remember {
-        listOf(
-            BundledPluginEntry(
-                id = "com.glimpse.video.title.tvmaze",
-                name = "Clean Video Title (TVMaze)",
-                version = "1.0.0",
-                type = "VIDEO_TITLE",
-                badgeNote = "614 Bytes",
-                requiresInternet = true,
-                description = "Cleans messy local filenames (like S01E01, 1080p, HEVC tags) and fetches official show titles from TVMaze, caching them locally.",
-                assetPath = "extensions/video_title_tvmaze.videoexclusive",
-                previewResId = R.drawable.plugin_preview_title
-            ),
-            BundledPluginEntry(
-                id = "com.glimpse.video.episodes.local",
-                name = "Local Seasons & Episodes",
-                version = "1.0.0",
-                type = "VIDEO_EPISODES",
-                badgeNote = "100% Offline",
-                requiresInternet = false,
-                description = "Groups only the videos stored on your phone into Season tabs and Episode lists with local thumbnails — empty seasons stay hidden.",
-                assetPath = "extensions/video_episodes_local.videoexclusive",
-                previewResId = R.drawable.plugin_preview_episode
-            )
-        )
+    var remoteCatalog by remember { mutableStateOf<List<RemoteExtensionItem>>(emptyList()) }
+    var isCatalogLoading by remember { mutableStateOf(true) }
+    var catalogError by remember { mutableStateOf<String?>(null) }
+    var catalogRefreshToken by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(catalogRefreshToken) {
+        isCatalogLoading = true
+        catalogError = null
+        when (val res = RemoteExtensionCatalogRepository.fetchCatalog(context)) {
+            is RemoteCatalogResult.Success -> {
+                remoteCatalog = res.items
+                catalogError = null
+            }
+            is RemoteCatalogResult.Error -> {
+                catalogError = res.message
+            }
+        }
+        isCatalogLoading = false
     }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -372,64 +375,36 @@ fun ExtensionsScreen(
 
                 if (filtered.isEmpty() && filteredPacks.isEmpty()) {
                     item(key = "ext_empty_state") {
-                        val shape = RoundedCornerShape(AppRadii.cardLarge)
-                        Column(
+                        val shape = RoundedCornerShape(14.dp)
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(shape)
                                 .background(colors.cardFillBrush)
                                 .border(BorderStroke(1.dp, colors.cardBorderBrush), shape)
-                                .padding(horizontal = 24.dp, vertical = 32.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.surfaceElevated)
-                                    .border(1.dp, colors.border, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Extension,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Extension,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
                                 text = when {
                                     q.isNotEmpty() -> "No matching extensions found"
-                                    selectedTab == 1 -> "No extensions installed yet"
-                                    else -> "No extensions available yet"
+                                    selectedTab == 1 -> "No installed extensions yet • Install from file or browse below"
+                                    else -> "No installed extensions yet • Install from file or browse below"
                                 },
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "Optional add-ons & plugins stay decoupled so the core Glimpse app stays fast and lightweight.",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = colors.textSecondary,
-                                    lineHeight = 18.sp
+                                    fontSize = 12.sp
                                 ),
-                                textAlign = TextAlign.Center
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            OutlinedButton(
-                                onClick = { importLauncher.launch(arrayOf("*/*")) },
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, colors.border)
-                            ) {
-                                Text(
-                                    text = "Install from file (.videoexclusive / .imgexclusive)",
-                                    color = colors.textPrimary,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
                         }
                     }
                 } else if (filtered.isNotEmpty()) {
@@ -443,53 +418,111 @@ fun ExtensionsScreen(
                     }
                 }
 
-                // Companion Image Plugins (Apps discovered via com.glimpse.action.IMAGE_PLUGIN)
-                val installedPackIds = installedPacks.map { it.id }.toSet()
-                val availableBundled = bundledCatalog.filter { entry ->
+                // Available Official Extensions (live from https://glimpse.sudeshcreation.shop/extensions/catalog.json)
+                val installedVersionById = installedPacks.associate { it.id to it.manifest.version }
+                val filteredRemote = remoteCatalog.filter { entry ->
                     val matchesTab = selectedTab != 1 // Show in All & Available
                     val matchesSearch = q.isEmpty() ||
-                        entry.name.lowercase().contains(q) ||
+                        entry.title.lowercase().contains(q) ||
                         entry.type.lowercase().contains(q) ||
-                        entry.description.lowercase().contains(q)
-                    entry.id !in installedPackIds && matchesTab && matchesSearch
+                        entry.description.lowercase().contains(q) ||
+                        entry.id.lowercase().contains(q) ||
+                        entry.packageId.lowercase().contains(q)
+                    matchesTab && matchesSearch
                 }
-                if (availableBundled.isNotEmpty()) {
-                    item(key = "ext_bundled_header") {
-                        Text(
-                            text = "Available Official Extensions",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                color = colors.textSecondary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp
-                            ),
-                            modifier = Modifier.padding(top = 6.dp, start = 2.dp)
-                        )
+                if (selectedTab != 1) {
+                    item(key = "ext_remote_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp, start = 2.dp, end = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Available Official Extensions",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    color = colors.textSecondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp
+                                )
+                            )
+                            IconButton(
+                                onClick = { catalogRefreshToken += 1 },
+                                enabled = !isCatalogLoading,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                if (isCatalogLoading) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Refresh catalog",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
-                    items(availableBundled, key = { "bundled_${it.id}" }) { entry ->
-                        BundledExtensionPreviewCard(
-                            entry = entry,
-                            onInstallClick = {
-                                scope.launch {
-                                    val result = withContext(Dispatchers.IO) {
-                                        packManager.importExtensionFromAsset(entry.assetPath)
-                                    }
-                                    result.onSuccess { pack ->
-                                        storageBytes = manager.totalStorageBytes()
+
+                    if (filteredRemote.isEmpty() && catalogError != null && !isCatalogLoading) {
+                        item(key = "ext_remote_error") {
+                            val shape = RoundedCornerShape(16.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(colors.cardFillBrush)
+                                    .border(BorderStroke(1.dp, colors.cardBorderBrush), shape)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = catalogError ?: "Couldn't load catalog",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = colors.textSecondary
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = { catalogRefreshToken += 1 },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, colors.border)
+                                ) {
+                                    Text("Retry", fontSize = 12.sp, color = colors.textPrimary)
+                                }
+                            }
+                        }
+                    } else {
+                        items(filteredRemote, key = { "remote_${it.id}" }) { entry ->
+                            val installedVer = installedVersionById[entry.packageId]
+                            val hasUpdate = installedVer != null &&
+                                RemoteExtensionCatalogRepository.isRemoteNewer(entry.version, installedVer)
+                            RemoteExtensionPreviewCard(
+                                entry = entry,
+                                isInstalled = installedVer != null,
+                                hasUpdate = hasUpdate,
+                                onActionClick = {
+                                    runCatching {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(entry.pageUrl))
+                                        context.startActivity(intent)
+                                    }.onFailure {
                                         Toast.makeText(
                                             context,
-                                            "Installed ${pack.manifest.name}",
+                                            "Could not open ${entry.pageUrl}",
                                             Toast.LENGTH_SHORT
-                                        ).show()
-                                    }.onFailure { err ->
-                                        Toast.makeText(
-                                            context,
-                                            err.message ?: "Failed to install extension",
-                                            Toast.LENGTH_LONG
                                         ).show()
                                     }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
 
@@ -992,23 +1025,14 @@ private fun CompanionImagePluginCard(plugin: ImagePluginInfo) {
     }
 }
 
-private data class BundledPluginEntry(
-    val id: String,
-    val name: String,
-    val version: String,
-    val type: String,
-    val badgeNote: String,
-    val requiresInternet: Boolean,
-    val description: String,
-    val assetPath: String,
-    val previewResId: Int
-)
-
 @Composable
-private fun BundledExtensionPreviewCard(
-    entry: BundledPluginEntry,
-    onInstallClick: () -> Unit
+private fun RemoteExtensionPreviewCard(
+    entry: RemoteExtensionItem,
+    isInstalled: Boolean,
+    hasUpdate: Boolean,
+    onActionClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val colors = LocalAppColors.current
     val shape = RoundedCornerShape(18.dp)
     val accentTint = if (entry.requiresInternet) Color(0xFFF59E0B) else Color(0xFF22C55E)
@@ -1022,16 +1046,26 @@ private fun BundledExtensionPreviewCard(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        androidx.compose.foundation.Image(
-            painter = painterResource(id = entry.previewResId),
-            contentDescription = entry.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(150.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .border(1.dp, colors.border, RoundedCornerShape(12.dp))
-        )
+        if (entry.previewImageUrl.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0D1117))
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(entry.previewImageUrl)
+                        .crossfade(true)
+                        .build(),
+                    imageLoader = AppImageLoader.get(context),
+                    contentDescription = entry.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1040,7 +1074,7 @@ private fun BundledExtensionPreviewCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = entry.name,
+                    text = entry.title,
                     style = MaterialTheme.typography.titleSmall.copy(
                         color = colors.textPrimary,
                         fontWeight = FontWeight.SemiBold
@@ -1049,10 +1083,11 @@ private fun BundledExtensionPreviewCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "v${entry.version} • ${entry.badgeNote}",
+                    text = "v${entry.version} • ${entry.sizeLabel}",
                     style = MaterialTheme.typography.labelSmall.copy(color = colors.textSecondary)
                 )
             }
+            Spacer(modifier = Modifier.width(8.dp))
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
@@ -1071,36 +1106,70 @@ private fun BundledExtensionPreviewCard(
             }
         }
 
-        Text(
-            text = entry.description,
-            style = MaterialTheme.typography.bodySmall.copy(
-                color = colors.textSecondary,
-                lineHeight = 17.sp
+        if (entry.description.isNotBlank()) {
+            Text(
+                text = entry.description,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = colors.textSecondary,
+                    lineHeight = 17.sp
+                ),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
             )
-        )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = if (entry.requiresInternet) "Uses Internet when enabled" else "100% Offline",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = accentTint,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            )
-            Button(
-                onClick = onInstallClick,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primaryButtonFill,
-                    contentColor = colors.primaryButtonContent
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text("Install", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(accentTint)
+                )
+                Text(
+                    text = entry.badgeLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = accentTint,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+            }
+            if (isInstalled && !hasUpdate) {
+                OutlinedButton(
+                    onClick = onActionClick,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, Color(0xFF22C55E).copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "Installed",
+                        color = Color(0xFF22C55E),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onActionClick,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primaryButtonFill,
+                        contentColor = colors.primaryButtonContent
+                    )
+                ) {
+                    Text(
+                        text = if (hasUpdate) "Update" else "Install",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }

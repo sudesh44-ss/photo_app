@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-24",
+  "extensions": [
+    {
+      "id": "video_title_tvmaze",
+      "packageId": "com.glimpse.video.title.tvmaze",
+      "title": "Clean Video Title (TVMaze)",
+      "version": "1.0.0",
+      "sizeLabel": "614 Bytes",
+      "type": "VIDEO_TITLE",
+      "requiresInternet": true,
+      "badgeLabel": "Uses Internet when enabled",
+      "description": "Cleans messy local filenames (like S01E01, 1080p, HEVC tags) and fetches official show titles from TVMaze, caching them locally so repeat playback stays fast and offline.",
+      "previewImageUrl": "https://glimpse.sudeshcreation.shop/extensions/previews/video_title_tvmaze.png",
+      "previewImagePath": "/extensions/previews/video_title_tvmaze.png",
+      "downloadUrl": "https://glimpse.sudeshcreation.shop/extensions/video_title_tvmaze.videoexclusive",
+      "downloadPath": "/extensions/video_title_tvmaze.videoexclusive",
+      "filename": "video_title_tvmaze.videoexclusive",
+      "pageUrl": "https://glimpse.sudeshcreation.shop/extensions/#video_title_tvmaze",
+      "steps": [
+        "Download .videoexclusive",
+        "Import in Settings → Extensions",
+        "Enable & Play"
+      ]
+    },
+    {
+      "id": "video_episodes_local",
+      "packageId": "com.glimpse.video.episodes.local",
+      "title": "Local Seasons & Episodes",
+      "version": "1.0.0",
+      "sizeLabel": "100% Offline",
+      "type": "VIDEO_EPISODES",
+      "requiresInternet": false,
+      "badgeLabel": "100% Offline",
+      "description": "Groups only the videos stored on your phone into Season tabs and Episode lists with local thumbnails. Empty seasons and missing episodes are automatically hidden — no internet required.",
+      "previewImageUrl": "https://glimpse.sudeshcreation.shop/extensions/previews/video_episodes_local.png",
+      "previewImagePath": "/extensions/previews/video_episodes_local.png",
+      "downloadUrl": "https://glimpse.sudeshcreation.shop/extensions/video_episodes_local.videoexclusive",
+      "downloadPath": "/extensions/video_episodes_local.videoexclusive",
+      "filename": "video_episodes_local.videoexclusive",
+      "pageUrl": "https://glimpse.sudeshcreation.shop/extensions/#video_episodes_local",
+      "steps": [
+        "Download .videoexclusive",
+        "Import in Settings → Extensions",
+        "Open Episodes Drawer"
+      ]
+    }
+  ]
+}

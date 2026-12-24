@@ -2,22 +2,16 @@
 
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
+import {
+  DEFAULT_SHARE_TTL_SECONDS,
+  createShareLink,
+  type EphemeralShareLink,
+} from "@/lib/shareLink";
 import styles from "./ColonyLanding.module.css";
 
 interface TestShareLinkModalProps {
   open: boolean;
   onClose: () => void;
-}
-
-const DEFAULT_TTL_SECONDS = 300;
-
-function generateDemoSessionId(): string {
-  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-  let suffix = "";
-  for (let i = 0; i < 6; i++) {
-    suffix += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return `demo-${suffix}`;
 }
 
 function formatCountdown(seconds: number): string {
@@ -28,29 +22,29 @@ function formatCountdown(seconds: number): string {
 }
 
 export function TestShareLinkModal({ open, onClose }: TestShareLinkModalProps) {
-  const [sessionId, setSessionId] = useState("demo-session");
-  const [remainingSec, setRemainingSec] = useState(DEFAULT_TTL_SECONDS);
+  const [shareLink, setShareLink] = useState<EphemeralShareLink | null>(null);
+  const [remainingSec, setRemainingSec] = useState(DEFAULT_SHARE_TTL_SECONDS);
   const [copied, setCopied] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
 
-  const shareUrl = `glimpse://nearby?id=${sessionId}&ttl=${DEFAULT_TTL_SECONDS}`;
-
   useEffect(() => {
     if (!open) return;
-    const freshId = generateDemoSessionId();
-    setSessionId(freshId);
-    setRemainingSec(DEFAULT_TTL_SECONDS);
+    const fresh = createShareLink(DEFAULT_SHARE_TTL_SECONDS);
+    setShareLink(fresh);
+    setRemainingSec(DEFAULT_SHARE_TTL_SECONDS);
     setCopied(false);
 
     const timer = window.setInterval(() => {
-      setRemainingSec((prev) => (prev > 0 ? prev - 1 : 0));
+      setRemainingSec(Math.max(0, Math.floor(fresh.expiresAtEpochSec - Date.now() / 1000)));
     }, 1000);
 
     return () => window.clearInterval(timer);
   }, [open]);
 
+  const shareUrl = shareLink?.url ?? "";
+
   useEffect(() => {
-    if (!open) return;
+    if (!open || !shareUrl) return;
     let cancelled = false;
     QRCode.toDataURL(shareUrl, {
       width: 176,
@@ -68,7 +62,7 @@ export function TestShareLinkModal({ open, onClose }: TestShareLinkModalProps) {
     };
   }, [open, shareUrl]);
 
-  if (!open) return null;
+  if (!open || !shareLink) return null;
 
   const handleCopy = async () => {
     try {
@@ -99,7 +93,7 @@ export function TestShareLinkModal({ open, onClose }: TestShareLinkModalProps) {
             marginBottom: "6px",
           }}
         >
-          <span className={styles.eyebrow}>Ephemeral Moment Link</span>
+          <span className={styles.eyebrow}>Ephemeral App Link</span>
           <span
             style={{
               fontFamily: "var(--font-mono), monospace",
@@ -120,17 +114,11 @@ export function TestShareLinkModal({ open, onClose }: TestShareLinkModalProps) {
           Test Share Link
         </h3>
         <p style={{ fontSize: "0.9rem", color: "var(--text-secondary)", marginBottom: "14px" }}>
-          In Glimpse, share links use direct peer-to-peer handshakes or local QR sessions with automatic expiry — never permanent cloud storage.
+          Every link uses a unique 128-bit session ID and a 256-bit secret key kept strictly in the URL fragment (#k=) so only the recipient can open it.
         </p>
 
         {qrDataUrl && (
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "center",
-              marginBottom: "14px",
-            }}
-          >
+          <div style={{ display: "flex", justifyContent: "center", marginBottom: "14px" }}>
             <div
               style={{
                 padding: "10px",
@@ -160,7 +148,7 @@ export function TestShareLinkModal({ open, onClose }: TestShareLinkModalProps) {
             background: "var(--code-bg)",
             border: "1px solid var(--hairline)",
             fontFamily: "var(--font-mono), monospace",
-            fontSize: "0.78rem",
+            fontSize: "0.74rem",
             marginBottom: "14px",
             wordBreak: "break-all",
           }}
@@ -169,7 +157,7 @@ export function TestShareLinkModal({ open, onClose }: TestShareLinkModalProps) {
         </code>
 
         <p style={{ fontSize: "0.76rem", color: "var(--text-secondary)", marginBottom: "16px" }}>
-          Works on Android with Glimpse installed.
+          Opens directly in Glimpse on Android, or falls back to the download page if not installed.
         </p>
 
         <div

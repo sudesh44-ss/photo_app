@@ -51,8 +51,8 @@ android {
         applicationId = "com.example.photo"
         minSdk = 24
         targetSdk = 37
-        versionCode = 6
-        versionName = "6.0"
+        versionCode = 8
+        versionName = "7.1"
 
         val builtInTmdbToken = (localProperties.getProperty("TMDB_READ_TOKEN")
             ?: System.getenv("TMDB_READ_TOKEN")
