@@ -178,7 +178,7 @@ import com.example.photo.engine.player.DubbingProgressState
 import com.example.photo.engine.player.LiveAudioDubbingEngine
 import com.example.photo.engine.player.LocalIsInPictureInPictureMode
 import com.example.photo.engine.extensions.ExtensionPackManager
-import com.example.photo.engine.extensions.VideoTitleExtensionService
+import com.example.photo.engine.extensions.DynamicPluginHost
 import com.example.photo.engine.player.MediaTitleArtResolver
 import com.example.photo.engine.player.MediaTrackChoice
 import com.example.photo.engine.player.PipController
@@ -410,11 +410,13 @@ fun YtStyleVideoWatchSheet(
         mutableStateOf<String?>(null)
     }
     LaunchedEffect(activeVideo.uri, effectiveTitle, extPacks) {
-        extensionResolvedTitle = VideoTitleExtensionService.resolveTitle(
+        extensionResolvedTitle = DynamicPluginHost.enrichItem(
             context = context,
-            mediaUri = activeVideo.uri.toString(),
-            fileName = effectiveTitle
-        )
+            itemKey = activeVideo.uri.toString(),
+            fileName = effectiveTitle,
+            filePath = effectiveFilePath,
+            folderName = activeVideo.bucketName.orEmpty()
+        )?.displayTitle
     }
     var resolvedTitleArt by remember(activeVideo.uri, effectiveTitle) {
         mutableStateOf<ResolvedMediaTitleArt?>(null)

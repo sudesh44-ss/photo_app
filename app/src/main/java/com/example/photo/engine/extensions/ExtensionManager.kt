@@ -82,7 +82,12 @@ class ExtensionManager private constructor(context: Context) {
     private val _activeCount = MutableStateFlow(0)
     val activeCount: StateFlow<Int> = _activeCount.asStateFlow()
 
+    private val packManager by lazy { ExtensionPackManager.getInstance(appContext) }
+
     init {
+        packManager.setOnPacksChangedListener { packs ->
+            updateActiveCount(_extensions.value, packs)
+        }
         refresh()
     }
 
@@ -132,7 +137,18 @@ class ExtensionManager private constructor(context: Context) {
             }
         val finalList = merged + locals
         _extensions.value = finalList
-        _activeCount.value = finalList.count { it.isInstalled && it.isEnabled }
+        updateActiveCount(finalList, packManager.getInstalledExtensions())
+    }
+
+    private fun updateActiveCount(
+        items: List<ExtensionItem>,
+        packs: List<InstalledExtensionPack>
+    ) {
+        val activeIds = buildSet {
+            items.forEach { if (it.isInstalled && it.isEnabled) add(it.id) }
+            packs.forEach { if (it.isEnabled) add(it.id) }
+        }
+        _activeCount.value = activeIds.size
     }
 
     fun install(id: String) {

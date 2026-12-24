@@ -851,6 +851,7 @@ private fun parseColumnAlignment(separatorCell: String): TextAlign = when {
     else -> TextAlign.Start
 }
 
+/** Parses GitHub release Markdown into structured blocks (headings, bullets, tables, code blocks) and preview URLs. */
 internal fun parseRichReleaseNotes(rawBody: String): Pair<List<RichNoteBlock>, List<String>> {
     val blocks = mutableListOf<RichNoteBlock>()
     val imageUrls = mutableListOf<String>()

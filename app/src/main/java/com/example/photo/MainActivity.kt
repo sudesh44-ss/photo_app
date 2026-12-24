@@ -181,6 +181,7 @@ class MainActivity : FragmentActivity() {
         ) {
             runCatching { AppImageLoader.get(this).memoryCache?.clear() }
             runCatching { com.example.photo.engine.cloud.CloudImageLoader.get(this).memoryCache?.clear() }
+            runCatching { com.example.photo.engine.ai.AiResourceLifecycleCoordinator.onTrimMemory(level) }
         }
     }
 

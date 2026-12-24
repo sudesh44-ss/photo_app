@@ -306,6 +306,10 @@ internal object ExtendedImageBinaryHelpers {
         var orientation = 1
         var stripOffsets = IntArray(0)
         var stripByteCounts = IntArray(0)
+        var tileWidth = 0
+        var tileLength = 0
+        var tileOffsets = IntArray(0)
+        var tileByteCounts = IntArray(0)
 
         for (i in 0 until entryCount) {
             val pos = ifdOffset + 2 + i * 12
@@ -322,35 +326,75 @@ internal object ExtendedImageBinaryHelpers {
                 277 -> samplesPerPixel = readScalarTag(buf, pos, type)
                 278 -> rowsPerStrip = readScalarTag(buf, pos, type)
                 279 -> stripByteCounts = readIntArrayTag(buf, bytes.size, pos, type, count)
+                322 -> tileWidth = readScalarTag(buf, pos, type)
+                323 -> tileLength = readScalarTag(buf, pos, type)
+                324 -> tileOffsets = readIntArrayTag(buf, bytes.size, pos, type, count)
+                325 -> tileByteCounts = readIntArrayTag(buf, bytes.size, pos, type, count)
             }
         }
 
         if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return null
+        if (width.toLong() * height.toLong() > 36_000_000L) return null
         if (samplesPerPixel != 1 && samplesPerPixel != 3 && samplesPerPixel != 4) return null
-        if (stripOffsets.isEmpty()) return null
         if (compression !in setOf(1, 5, 8, 32946, 32773)) return null
 
+        // Tiled TIFF path (tags 322-325)
+        if (tileWidth > 0 && tileLength > 0 && tileOffsets.isNotEmpty()) {
+            if (tileWidth > 4096 || tileLength > 4096) return null
+            val tilesAcross = (width + tileWidth - 1) / tileWidth
+            val tilesDown = (height + tileLength - 1) / tileLength
+            val expectedTileCount = tilesAcross * tilesDown
+            if (tileOffsets.size < expectedTileCount) return null
+            val expectedTileBytes = tileWidth.toLong() * tileLength.toLong() * samplesPerPixel.toLong()
+            if (expectedTileBytes <= 0L || expectedTileBytes > 64_000_000L) return null
+            val pixels = IntArray(width * height)
+            for (t in 0 until expectedTileCount) {
+                val off = tileOffsets[t]
+                val count = if (t < tileByteCounts.size && tileByteCounts[t] > 0) {
+                    tileByteCounts[t]
+                } else {
+                    expectedTileBytes.toInt()
+                }
+                if (off < 0 || count <= 0 || off.toLong() + count.toLong() > bytes.size.toLong()) return null
+                val decodedTile = decompressTiffChunk(bytes, off, count, compression, expectedTileBytes.toInt()) ?: return null
+                if (decodedTile.size < expectedTileBytes.toInt()) return null
+                val tx = (t % tilesAcross) * tileWidth
+                val ty = (t / tilesAcross) * tileLength
+                for (row in 0 until tileLength) {
+                    val dstY = ty + row
+                    if (dstY >= height) break
+                    for (col in 0 until tileWidth) {
+                        val dstX = tx + col
+                        if (dstX >= width) break
+                        val srcBase = (row * tileWidth + col) * samplesPerPixel
+                        pixels[dstY * width + dstX] = sampleToArgb(decodedTile, srcBase, samplesPerPixel)
+                    }
+                }
+            }
+            return DecodedArgb(width, height, pixels, orientation)
+        }
+
+        if (stripOffsets.isEmpty()) return null
+
         val effectiveRowsPerStrip = if (rowsPerStrip > 0) rowsPerStrip else height
-        val rawStream = ByteArrayOutputStream(width * height * samplesPerPixel)
+        val totalRawBytesLong = width.toLong() * height.toLong() * samplesPerPixel.toLong()
+        if (totalRawBytesLong <= 0L || totalRawBytesLong > 144_000_000L) return null
+        val rawStream = ByteArrayOutputStream(min(totalRawBytesLong, 4_000_000L).toInt())
 
         for (s in stripOffsets.indices) {
             val off = stripOffsets[s]
             val rowsInStrip = min(effectiveRowsPerStrip, height - s * effectiveRowsPerStrip).coerceAtLeast(0)
-            val expectedStripBytes = rowsInStrip * width * samplesPerPixel
+            val expectedStripBytesLong = rowsInStrip.toLong() * width.toLong() * samplesPerPixel.toLong()
+            if (expectedStripBytesLong < 0L || expectedStripBytesLong > 64_000_000L) return null
+            val expectedStripBytes = expectedStripBytesLong.toInt()
             val count = if (s < stripByteCounts.size && stripByteCounts[s] > 0) {
                 stripByteCounts[s]
             } else {
                 expectedStripBytes
             }
-            if (off < 0 || off + count > bytes.size) return null
+            if (off < 0 || count < 0 || off.toLong() + count.toLong() > bytes.size.toLong()) return null
 
-            val decodedStrip = when (compression) {
-                1 -> bytes.copyOfRange(off, off + count)
-                8, 32946 -> inflateDeflate(bytes, off, count) ?: return null
-                32773 -> decodePackBits(bytes, off, count, expectedStripBytes)
-                5 -> decodeTiffLzw(bytes, off, count, expectedStripBytes) ?: return null
-                else -> return null
-            }
+            val decodedStrip = decompressTiffChunk(bytes, off, count, compression, expectedStripBytes) ?: return null
             rawStream.write(decodedStrip, 0, min(decodedStrip.size, expectedStripBytes))
         }
 
@@ -359,29 +403,44 @@ internal object ExtendedImageBinaryHelpers {
         if (raw.size < requiredBytes) return null
 
         val pixels = IntArray(width * height)
-        var p = 0
         for (idx in 0 until width * height) {
-            pixels[idx] = when (samplesPerPixel) {
-                1 -> {
-                    val v = raw[p++].toInt() and 0xFF
-                    (0xFF shl 24) or (v shl 16) or (v shl 8) or v
-                }
-                3 -> {
-                    val r = raw[p++].toInt() and 0xFF
-                    val g = raw[p++].toInt() and 0xFF
-                    val b = raw[p++].toInt() and 0xFF
-                    (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-                }
-                else -> {
-                    val r = raw[p++].toInt() and 0xFF
-                    val g = raw[p++].toInt() and 0xFF
-                    val b = raw[p++].toInt() and 0xFF
-                    val a = raw[p++].toInt() and 0xFF
-                    (a shl 24) or (r shl 16) or (g shl 8) or b
-                }
-            }
+            pixels[idx] = sampleToArgb(raw, idx * samplesPerPixel, samplesPerPixel)
         }
         return DecodedArgb(width, height, pixels, orientation)
+    }
+
+    private fun decompressTiffChunk(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+        compression: Int,
+        expectedBytes: Int
+    ): ByteArray? = when (compression) {
+        1 -> bytes.copyOfRange(offset, offset + length)
+        8, 32946 -> inflateDeflate(bytes, offset, length)
+        32773 -> decodePackBits(bytes, offset, length, expectedBytes)
+        5 -> decodeTiffLzw(bytes, offset, length, expectedBytes)
+        else -> null
+    }
+
+    private fun sampleToArgb(src: ByteArray, base: Int, samplesPerPixel: Int): Int = when (samplesPerPixel) {
+        1 -> {
+            val v = src[base].toInt() and 0xFF
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        3 -> {
+            val r = src[base].toInt() and 0xFF
+            val g = src[base + 1].toInt() and 0xFF
+            val b = src[base + 2].toInt() and 0xFF
+            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        else -> {
+            val r = src[base].toInt() and 0xFF
+            val g = src[base + 1].toInt() and 0xFF
+            val b = src[base + 2].toInt() and 0xFF
+            val a = src[base + 3].toInt() and 0xFF
+            (a shl 24) or (r shl 16) or (g shl 8) or b
+        }
     }
 
     private fun readScalarTag(buf: ByteBuffer, pos: Int, type: Int): Int =

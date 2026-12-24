@@ -7,6 +7,7 @@ data class ExtensionManifest(
     val name: String,
     val version: String,
     val type: String,
+    val entryClass: String = "",
     val author: String = "",
     val minGlimpseVersion: Int = 1,
     val requiresInternet: Boolean = false,
@@ -24,6 +25,7 @@ data class ExtensionManifest(
                 name = name,
                 version = obj.optString("version", "1.0.0").trim().ifEmpty { "1.0.0" },
                 type = type,
+                entryClass = obj.optString("entryClass", "").trim(),
                 author = obj.optString("author", "").trim(),
                 minGlimpseVersion = obj.optInt("minGlimpseVersion", 1).coerceAtLeast(1),
                 requiresInternet = obj.optBoolean("requiresInternet", false),
@@ -37,32 +39,11 @@ data class ExtensionManifest(
         put("name", name)
         put("version", version)
         put("type", type)
+        put("entryClass", entryClass)
         put("author", author)
         put("minGlimpseVersion", minGlimpseVersion)
         put("requiresInternet", requiresInternet)
         put("configFile", configFile)
-    }
-}
-
-data class VideoTitleExtensionConfig(
-    val provider: String,
-    val searchUrl: String,
-    val titleJsonPath: String,
-    val filenameCleanRegex: String
-) {
-    companion object {
-        fun fromJson(raw: String): VideoTitleExtensionConfig? = runCatching {
-            val obj = JSONObject(raw)
-            val searchUrl = obj.optString("searchUrl").trim()
-            val titleJsonPath = obj.optString("titleJsonPath").trim()
-            if (searchUrl.isEmpty() || titleJsonPath.isEmpty()) return null
-            VideoTitleExtensionConfig(
-                provider = obj.optString("provider", "").trim(),
-                searchUrl = searchUrl,
-                titleJsonPath = titleJsonPath,
-                filenameCleanRegex = obj.optString("filenameCleanRegex", "").trim()
-            )
-        }.getOrNull()
     }
 }
 

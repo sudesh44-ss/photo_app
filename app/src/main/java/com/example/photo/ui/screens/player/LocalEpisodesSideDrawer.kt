@@ -45,8 +45,9 @@ import androidx.compose.material.icons.outlined.PlaylistPlay
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.zIndex
 import com.example.photo.data.VideoMediaItem
+import com.example.photo.engine.extensions.DynamicPluginHost
 import com.example.photo.engine.extensions.ExtensionPackManager
-import com.example.photo.engine.extensions.LocalEpisodeGrouper
+import com.example.photo.engine.extensions.GroupedMediaItem
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,7 +60,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.example.photo.engine.extensions.LocalEpisodeItem
 import com.example.photo.util.AppImageLoader
 import com.example.photo.util.MediaVideoThumbModel
 import java.util.Locale
@@ -77,13 +77,12 @@ fun BoxScope.LocalEpisodesExtensionOverlay(
     val packManager = remember(context) { ExtensionPackManager.getInstance(context) }
     val packs by packManager.packs.collectAsState()
     val activePack = remember(packs) { packManager.getActiveVideoEpisodesPack() }
-    val config = remember(activePack) { activePack?.let { packManager.readVideoEpisodesConfig(it) } }
-    val seasonsMap = remember(config, currentVideo, allVideosPool) {
-        val cfg = config ?: return@remember emptyMap()
-        LocalEpisodeGrouper.group(currentVideo, allVideosPool, cfg)
+    val seasonsMap = remember(activePack, currentVideo, allVideosPool) {
+        if (activePack == null) return@remember emptyMap()
+        DynamicPluginHost.groupItems(context, currentVideo, allVideosPool)
     }
     val (prevEp, nextEp) = remember(seasonsMap, activeUriString) {
-        LocalEpisodeGrouper.resolvePrevNext(seasonsMap, activeUriString)
+        DynamicPluginHost.resolvePrevNext(seasonsMap, activeUriString)
     }
     var drawerOpen by remember { mutableStateOf(false) }
 
@@ -125,7 +124,7 @@ fun BoxScope.LocalEpisodesExtensionOverlay(
         LocalEpisodesSideDrawer(
             seasonsMap = seasonsMap,
             currentUriString = activeUriString,
-            showNextPrevControls = config?.showNextPrevControls == true,
+            showNextPrevControls = true,
             prevEpisode = prevEp,
             nextEpisode = nextEp,
             onSelectEpisode = { episode ->
@@ -140,12 +139,12 @@ fun BoxScope.LocalEpisodesExtensionOverlay(
 
 @Composable
 fun LocalEpisodesSideDrawer(
-    seasonsMap: Map<Int, List<LocalEpisodeItem>>,
+    seasonsMap: Map<Int, List<GroupedMediaItem>>,
     currentUriString: String,
     showNextPrevControls: Boolean,
-    prevEpisode: LocalEpisodeItem?,
-    nextEpisode: LocalEpisodeItem?,
-    onSelectEpisode: (LocalEpisodeItem) -> Unit,
+    prevEpisode: GroupedMediaItem?,
+    nextEpisode: GroupedMediaItem?,
+    onSelectEpisode: (GroupedMediaItem) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -321,8 +320,8 @@ fun LocalEpisodesSideDrawer(
                             )
                             val dur = formatEpDuration(ep.video.durationMs)
                             Text(
-                                text = if (dur.isNotEmpty()) "Episode ${ep.episodeNumber} • $dur"
-                                else "Episode ${ep.episodeNumber}",
+                                text = if (dur.isNotEmpty()) "Episode ${ep.itemNumber} • $dur"
+                                else "Episode ${ep.itemNumber}",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = Color.White.copy(alpha = 0.65f),
                                     fontSize = 11.sp

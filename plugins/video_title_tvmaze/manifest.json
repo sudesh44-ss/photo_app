@@ -1,10 +1,11 @@
 {
   "id": "com.glimpse.video.title.tvmaze",
   "name": "Clean Video Title (TVMaze)",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "VIDEO_TITLE",
+  "entryClass": "com.glimpse.plugins.title.TitleEnrichmentPlugin",
   "author": "Sudesh",
-  "minGlimpseVersion": 6,
+  "minGlimpseVersion": 10,
   "requiresInternet": true,
   "configFile": "config.json"
 }

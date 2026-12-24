@@ -60,6 +60,15 @@ class FaceIndexWorker(
                 // Respect system Battery Saver for heavy backlog ML work.
                 return@withContext Result.success()
             }
+            if (com.example.photo.engine.ai.AiResourceLifecycleCoordinator.shouldDeferBackgroundAi()) {
+                enqueue(
+                    context = applicationContext,
+                    policy = ExistingWorkPolicy.APPEND_OR_REPLACE,
+                    initialDelayMinutes = CHAIN_DELAY_MINUTES,
+                    requireCharging = false
+                )
+                return@withContext Result.success()
+            }
 
             val repository = MediaRepository.getInstance(applicationContext)
             val hasMore = repository.processNextFaceBatch(DEFAULT_BATCH_SIZE)

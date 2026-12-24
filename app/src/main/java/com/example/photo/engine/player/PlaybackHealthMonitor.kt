@@ -136,6 +136,23 @@ class PlaybackHealthMonitor(
         const val DEFAULT_WINDOW_MS = 3_000L
         const val DEFAULT_DROP_RATIO_THRESHOLD = 0.20f
         const val MIN_DROPPED_FRAMES_FLOOR = 15
+        const val VLC_PACKAGE_NAME = "org.videolan.vlc"
+
+        /**
+         * True when Android fell back to a software AV1 decoder (e.g. `c2.android.av1-dav1d.decoder`)
+         * on high-resolution video where mid-range CPUs frequently stall or drop frames.
+         */
+        fun isSoftwareAv1HighRes(decoderName: String?, heightPx: Int): Boolean {
+            if (decoderName.isNullOrBlank() || heightPx < 1080) return false
+            val lower = decoderName.lowercase()
+            return lower.contains("av1") &&
+                (lower.startsWith("c2.android.") || lower.contains("dav1d") || lower.contains("sw"))
+        }
+
+        fun softwareAv1WarningMessage(heightPx: Int): String {
+            val res = if (heightPx >= 2160) "4K" else "${heightPx}p"
+            return "Using software AV1 decoding for $res (no hardware AV1 on this device)."
+        }
         const val MIN_SUGGESTION_SOURCE_HEIGHT = 1080
         const val RECOMMENDED_PROXY_HEIGHT = 720
     }

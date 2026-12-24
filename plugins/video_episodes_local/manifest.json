@@ -1,10 +1,11 @@
 {
   "id": "com.glimpse.video.episodes.local",
   "name": "Local Seasons & Episodes List",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "VIDEO_EPISODES",
+  "entryClass": "com.glimpse.plugins.episodes.LocalSeriesGrouperPlugin",
   "author": "Sudesh",
-  "minGlimpseVersion": 7,
+  "minGlimpseVersion": 10,
   "requiresInternet": false,
   "configFile": "config.json"
 }

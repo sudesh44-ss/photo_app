@@ -3,6 +3,8 @@ package com.example.photo
 import com.example.photo.engine.notifications.PlayfulNotificationRepository
 import com.example.photo.engine.player.PlaybackHealthMonitor
 import com.example.photo.ui.screens.collections.GifsCollectionHelper
+import com.example.photo.ui.screens.settings.RichNoteBlock
+import com.example.photo.ui.screens.settings.parseRichReleaseNotes
 import com.example.photo.util.ExtendedImageBinaryHelpers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -282,9 +284,9 @@ class MediaCompatibilityUnitTest {
             ```
         """.trimIndent()
 
-        val (blocks, _) = com.example.photo.ui.screens.settings.parseRichReleaseNotes(sample)
+        val (blocks, _) = parseRichReleaseNotes(sample)
         assertEquals(3, blocks.size)
-        val table = blocks[1] as com.example.photo.ui.screens.settings.RichNoteBlock.Table
+        val table = blocks[1] as RichNoteBlock.Table
         assertEquals(listOf("File", "Architecture", "Size"), table.headers)
         assertEquals(
             listOf(
@@ -296,7 +298,173 @@ class MediaCompatibilityUnitTest {
         )
         assertEquals(2, table.rows.size)
         assertEquals("`app-arm64-v8a-release.apk`", table.rows[0][0])
-        val codeBlock = blocks[2] as com.example.photo.ui.screens.settings.RichNoteBlock.CodeBlock
+        val codeBlock = blocks[2] as RichNoteBlock.CodeBlock
         assertEquals("sha256sum app-arm64-v8a-release.apk", codeBlock.code)
+    }
+
+    // ─── Tiled TIFF, RGBA Alpha, Malformed Inputs & Extractor Config ───
+
+    @Test
+    fun tiff_tiled2x2_decodesCorrectly() {
+        val tagCount = 9
+        val ifdOffset = 8
+        val ifdSize = 2 + tagCount * 12 + 4
+        var cursor = ifdOffset + ifdSize
+        val offsetsPos = cursor; cursor += 16 // 4 tiles
+        val countsPos = cursor; cursor += 16
+        val tiles = listOf(
+            byteArrayOf(255.toByte(), 0, 0),   // (0,0) Red
+            byteArrayOf(0, 255.toByte(), 0),   // (1,0) Green
+            byteArrayOf(0, 0, 255.toByte()),   // (0,1) Blue
+            byteArrayOf(255.toByte(), 255.toByte(), 255.toByte()) // (1,1) White
+        )
+        val tileOffsets = IntArray(4)
+        for (i in 0 until 4) { tileOffsets[i] = cursor; cursor += tiles[i].size }
+        val buf = ByteBuffer.allocate(cursor).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put('I'.code.toByte()); buf.put('I'.code.toByte()); buf.putShort(42); buf.putInt(ifdOffset)
+        buf.putShort(tagCount.toShort())
+        fun putTag(tag: Int, type: Int, count: Int, value: Int) {
+            buf.putShort(tag.toShort()); buf.putShort(type.toShort()); buf.putInt(count); buf.putInt(value)
+        }
+        putTag(256, 4, 1, 2) // width
+        putTag(257, 4, 1, 2) // height
+        putTag(259, 3, 1, 1) // uncompressed
+        putTag(277, 3, 1, 3) // RGB
+        putTag(322, 4, 1, 1) // tileWidth
+        putTag(323, 4, 1, 1) // tileLength
+        putTag(324, 4, 4, offsetsPos)
+        putTag(325, 4, 4, countsPos)
+        putTag(274, 3, 1, 1)
+        buf.putInt(0)
+        tileOffsets.forEach { buf.putInt(it) }
+        tiles.forEach { buf.putInt(it.size) }
+        tiles.forEach { buf.put(it) }
+
+        val decoded = ExtendedImageBinaryHelpers.decodeTiffToArgbPixels(buf.array())
+        assertNotNull(decoded)
+        assertEquals(0xFFFF0000.toInt(), decoded!!.pixels[0])
+        assertEquals(0xFF00FF00.toInt(), decoded.pixels[1])
+        assertEquals(0xFF0000FF.toInt(), decoded.pixels[2])
+        assertEquals(0xFFFFFFFF.toInt(), decoded.pixels[3])
+    }
+
+    @Test
+    fun tiff_malformedHugeOrTruncated_returnsNullSafely() {
+        assertNull(ExtendedImageBinaryHelpers.decodeTiffToArgbPixels(byteArrayOf()))
+        assertNull(ExtendedImageBinaryHelpers.decodeTiffToArgbPixels(ByteArray(32)))
+        val huge = buildSyntheticTiff(width = 9000, height = 9000, compression = 1, strips = listOf(byteArrayOf(0, 0, 0)))
+        assertNull(ExtendedImageBinaryHelpers.decodeTiffToArgbPixels(huge))
+    }
+
+    @Test
+    fun playerFactory_supportsExpectedContainersAndDecoderModes() {
+        val exts = com.example.photo.engine.player.UniversalPlayerFactory.SUPPORTED_VIDEO_EXTENSIONS
+        listOf("mp4", "mkv", "mov", "webm", "3gp", "ts", "m2ts", "flv", "ogg", "ogm", "avi").forEach {
+            assertTrue("Expected container $it to be registered", it in exts)
+        }
+        assertEquals(
+            androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+            com.example.photo.engine.player.UniversalPlayerFactory.resolveExtensionRendererMode(
+                com.example.photo.engine.player.VideoDecoderMode.AUTO
+            )
+        )
+    }
+
+    @Test
+    fun playPauseDecision_preservesIntentDuringBuffering() {
+        val factory = com.example.photo.engine.player.UniversalPlayerFactory
+        // Playing intent while buffering: tapping toggle MUST pause (never send duplicate play)
+        val pauseDuringBuffer = factory.computePlayPauseDecision(
+            isPlaying = false,
+            playWhenReady = true,
+            playbackState = androidx.media3.common.Player.STATE_BUFFERING
+        )
+        assertFalse(pauseDuringBuffer.shouldPlay)
+
+        // Paused intent while buffering: tapping toggle MUST resume play
+        val resumeDuringBuffer = factory.computePlayPauseDecision(
+            isPlaying = false,
+            playWhenReady = false,
+            playbackState = androidx.media3.common.Player.STATE_BUFFERING
+        )
+        assertTrue(resumeDuringBuffer.shouldPlay)
+
+        // Separate local vs network LoadControl instances build cleanly
+        assertNotNull(factory.buildLoadControl(isNetworkStream = false))
+        assertNotNull(factory.buildLoadControl(isNetworkStream = true))
+    }
+
+    @Test
+    fun playbackHealthMonitor_detectsSoftwareAv1HighRes() {
+        assertTrue(PlaybackHealthMonitor.isSoftwareAv1HighRes("c2.android.av1-dav1d.decoder", 2160))
+        assertTrue(PlaybackHealthMonitor.isSoftwareAv1HighRes("c2.android.av1.decoder", 1080))
+        assertFalse(PlaybackHealthMonitor.isSoftwareAv1HighRes("c2.android.av1-dav1d.decoder", 720))
+        assertFalse(PlaybackHealthMonitor.isSoftwareAv1HighRes("c2.mtk.hevc.decoder", 2160))
+        assertTrue(PlaybackHealthMonitor.softwareAv1WarningMessage(2160).contains("4K"))
+    }
+
+    @Test
+    fun aiResourceLifecycleCoordinator_releasesIdleOnly_andTracksPlayback() {
+        val coord = com.example.photo.engine.ai.AiResourceLifecycleCoordinator
+        coord.resetDiagnosticsForTest()
+
+        var idleReleased = 0
+        coord.registerIdleReleaser("idle_engine") {
+            idleReleased++
+            true
+        }
+        coord.registerIdleReleaser("busy_engine") { false }
+
+        assertFalse(coord.shouldDeferBackgroundAi())
+        coord.onVideoPlaybackStarted()
+        coord.onVideoPlaybackStarted() // 2nd concurrent surface
+        assertEquals(2, coord.activePlaybackSessionCount())
+        assertTrue(coord.shouldDeferBackgroundAi())
+        assertEquals(1, idleReleased) // triggered only on 0 -> 1 transition
+        assertEquals(1, coord.releasedCount.get())
+        assertEquals(1, coord.skippedBusyCount.get())
+
+        // Stopping 1 surface must keep deferral active
+        coord.onVideoPlaybackStopped()
+        assertEquals(1, coord.activePlaybackSessionCount())
+        assertTrue(coord.shouldDeferBackgroundAi())
+
+        // Stopping last surface restores scheduling
+        coord.onVideoPlaybackStopped()
+        coord.onVideoPlaybackStopped() // clamped at 0
+        assertEquals(0, coord.activePlaybackSessionCount())
+        assertFalse(coord.shouldDeferBackgroundAi())
+
+        // TRIM_MEMORY_UI_HIDDEN (20) must NOT release AI delegates
+        coord.onTrimMemory(20)
+        assertEquals(1, idleReleased)
+
+        // TRIM_MEMORY_RUNNING_LOW (10) & BACKGROUND (40) DO release idle delegates
+        coord.onTrimMemory(10)
+        assertEquals(2, idleReleased)
+        coord.onTrimMemory(40)
+        assertEquals(3, idleReleased)
+        coord.resetDiagnosticsForTest()
+    }
+
+    @Test
+    fun dynamicPluginHost_manifestParsesEntryClassAndVerifierGuardsFiles() {
+        val rawJson = """
+            {
+              "id": "com.glimpse.sample.plugin",
+              "name": "Sample Plugin",
+              "version": "2.0.0",
+              "type": "VIDEO_TITLE",
+              "entryClass": "com.glimpse.plugins.sample.SamplePlugin",
+              "minGlimpseVersion": 10
+            }
+        """.trimIndent()
+        val manifest = com.example.photo.engine.extensions.ExtensionManifest.fromJson(rawJson)
+        assertNotNull(manifest)
+        assertEquals("com.glimpse.plugins.sample.SamplePlugin", manifest!!.entryClass)
+        assertEquals("2.0.0", manifest.version)
+
+        val missingFile = java.io.File("does_not_exist_classes.dex")
+        assertFalse(com.example.photo.engine.extensions.PluginVerifier.verify(missingFile))
     }
 }

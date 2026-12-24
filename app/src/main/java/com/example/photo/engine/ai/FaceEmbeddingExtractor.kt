@@ -40,6 +40,12 @@ class FaceEmbeddingExtractor private constructor(context: Context) {
     private val appContext = context.applicationContext ?: context
     private val inferenceMutex = Mutex()
 
+    init {
+        AiResourceLifecycleCoordinator.registerIdleReleaser("FaceEmbeddingExtractor") {
+            releaseIfIdle()
+        }
+    }
+
     @Volatile
     private var interpreter: Interpreter? = null
 
@@ -61,7 +67,11 @@ class FaceEmbeddingExtractor private constructor(context: Context) {
         get() = getOrLoadInterpreter() != null
 
     val embeddingDimension: Int
-        get() = getOrLoadInterpreter()?.getOutputTensor(0)?.shape()?.lastOrNull()?.takeIf { it > 0 } ?: DEFAULT_EMBEDDING_DIM
+        get() = synchronized(this) {
+            val interp = getOrLoadInterpreter() ?: return DEFAULT_EMBEDDING_DIM
+            runCatching { interp.getOutputTensor(0).shape().lastOrNull()?.takeIf { it > 0 } }
+                .getOrNull() ?: DEFAULT_EMBEDDING_DIM
+        }
 
     fun getOrLoadInterpreter(): Interpreter? {
         if (interpreter != null) return interpreter
@@ -118,6 +128,36 @@ class FaceEmbeddingExtractor private constructor(context: Context) {
             }
             interpreter = loaded
             return loaded
+        }
+    }
+
+    /**
+     * Safely releases the LiteRT Interpreter, GPU delegate, and pooled input buffers ONLY if no
+     * inference is currently running. Closes Interpreter before its associated GPU delegate.
+     * Resets [modelChecked] so the engine lazily recreates on the next AI request.
+     */
+    fun releaseIfIdle(): Boolean {
+        if (!inferenceMutex.tryLock()) return false
+        return try {
+            synchronized(this) {
+                val hadResources = interpreter != null || gpuDelegateRef != null ||
+                    pooledFloatInputBuffer != null || pooledByteInputBuffer != null
+                if (!hadResources) return false
+                val interp = interpreter
+                val delegate = gpuDelegateRef
+                interpreter = null
+                gpuDelegateRef = null
+                pooledFloatInputBuffer = null
+                pooledByteInputBuffer = null
+                pooledPixelArray = null
+                loadedModelPath = "none"
+                modelChecked = false
+                runCatching { interp?.close() }
+                runCatching { delegate?.close() }
+                true
+            }
+        } finally {
+            inferenceMutex.unlock()
         }
     }
 

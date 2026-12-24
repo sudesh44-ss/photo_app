@@ -30,8 +30,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.example.photo.engine.extensions.DynamicPluginHost
+import com.example.photo.engine.extensions.EnrichedItemMetadata
 import com.example.photo.engine.extensions.ExtensionPackManager
-import com.example.photo.engine.extensions.VideoTitleExtensionService
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -272,16 +273,17 @@ fun CinematicIdlePauseOverlay(
     val colors = LocalAppColors.current
     val extPackManager = remember(context) { ExtensionPackManager.getInstance(context) }
     val extPacks by extPackManager.packs.collectAsState()
-    var extensionTitle by remember(filename, extPacks) { mutableStateOf<String?>(null) }
+    var pluginMetadata by remember(filename, extPacks) { mutableStateOf<EnrichedItemMetadata?>(null) }
     LaunchedEffect(filename, extPacks) {
-        extensionTitle = VideoTitleExtensionService.resolveTitle(
+        pluginMetadata = DynamicPluginHost.enrichItem(
             context = context,
-            mediaUri = filename,
-            fileName = filename
+            itemKey = filename,
+            fileName = filename,
+            folderName = folderName.orEmpty()
         )
     }
-    val fallbackDisplayTitle = remember(filename, resolvedTitleArt, extensionTitle) {
-        extensionTitle?.takeIf { it.isNotBlank() }
+    val fallbackDisplayTitle = remember(filename, resolvedTitleArt, pluginMetadata) {
+        pluginMetadata?.displayTitle?.takeIf { it.isNotBlank() }
             ?: resolvedTitleArt?.parsed?.cleanTitle?.takeIf { it.isNotBlank() }
             ?: CinematicIdlePausePolicy.stripVideoExtension(filename)
     }
@@ -289,11 +291,13 @@ fun CinematicIdlePauseOverlay(
         resolvedTitleArt?.eyebrowOverride?.takeIf { it.isNotBlank() }
             ?: folderName?.trim()?.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
     }
-    val subtitleLine = remember(folderName, dateAdded, activeChapterTitle, resolvedTitleArt) {
+    val subtitleLine = remember(filename, folderName, dateAdded, activeChapterTitle, resolvedTitleArt, pluginMetadata) {
         val parsed = resolvedTitleArt?.parsed
+        val pluginSubLabel = pluginMetadata?.subtitleLabel
         when {
             !resolvedTitleArt?.effectiveSeasonEpisodeLabel.isNullOrBlank() ->
                 resolvedTitleArt!!.effectiveSeasonEpisodeLabel!!
+            !pluginSubLabel.isNullOrBlank() -> pluginSubLabel
             parsed?.isCameraOrPersonalShoot == true -> {
                 val cap = MediaTitleArtResolver.formatPersonalCaptureLine(folderName, dateAdded)
                 activeChapterTitle?.takeIf { it.isNotBlank() } ?: cap

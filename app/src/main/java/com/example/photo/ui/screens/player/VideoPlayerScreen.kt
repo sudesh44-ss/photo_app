@@ -212,9 +212,8 @@ import com.example.photo.engine.player.DubbedAudioMixer
 import com.example.photo.engine.player.DubbingProgressState
 import com.example.photo.engine.player.GlimpsePlaybackService
 import com.example.photo.engine.player.LiveAudioDubbingEngine
+import com.example.photo.engine.extensions.DynamicPluginHost
 import com.example.photo.engine.extensions.ExtensionPackManager
-import com.example.photo.engine.extensions.LocalEpisodeGrouper
-import com.example.photo.engine.extensions.VideoTitleExtensionService
 import com.example.photo.engine.player.MediaTitleArtResolver
 import com.example.photo.engine.player.MediaTrackChoice
 import com.example.photo.engine.player.ResolvedMediaTitleArt
@@ -4202,11 +4201,11 @@ private fun VideoPlayerTopHudBar(
             val extPacks by extPackManager.packs.collectAsState()
             var extensionTitle by remember(activeTitle, extPacks) { mutableStateOf<String?>(null) }
             LaunchedEffect(activeTitle, extPacks) {
-                extensionTitle = VideoTitleExtensionService.resolveTitle(
+                extensionTitle = DynamicPluginHost.enrichItem(
                     context = topBarContext,
-                    mediaUri = activeTitle,
+                    itemKey = activeTitle,
                     fileName = activeTitle
-                )
+                )?.displayTitle
             }
             Text(
                 text = extensionTitle ?: activeSeriesEpisode?.episodeTitle ?: activeTitle,

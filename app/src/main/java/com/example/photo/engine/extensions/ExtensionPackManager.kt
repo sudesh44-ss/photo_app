@@ -26,6 +26,13 @@ class ExtensionPackManager private constructor(context: Context) {
     private val _packs = MutableStateFlow<List<InstalledExtensionPack>>(emptyList())
     val packs: StateFlow<List<InstalledExtensionPack>> = _packs.asStateFlow()
 
+    @Volatile
+    private var onPacksChangedListener: ((List<InstalledExtensionPack>) -> Unit)? = null
+
+    fun setOnPacksChangedListener(listener: ((List<InstalledExtensionPack>) -> Unit)?) {
+        onPacksChangedListener = listener
+    }
+
     init {
         refresh()
     }
@@ -56,6 +63,8 @@ class ExtensionPackManager private constructor(context: Context) {
             .filter { File(it.installDirPath).exists() }
             .map { it.copy(sizeBytes = computeDirBytes(File(it.installDirPath))) }
         _packs.value = loaded
+        DynamicPluginHost.syncWithInstalledPacks(appContext, loaded)
+        onPacksChangedListener?.invoke(loaded)
     }
 
     fun importExtensionFromAsset(assetPath: String): Result<InstalledExtensionPack> = runCatching {
@@ -135,6 +144,12 @@ class ExtensionPackManager private constructor(context: Context) {
 
             tempDir.copyRecursively(targetDir, overwrite = true)
 
+            // Android 14+ (API 34+) requires dynamically loaded DEX files to be read-only.
+            val dexFile = File(targetDir, "classes.dex")
+            if (dexFile.exists()) {
+                dexFile.setReadOnly()
+            }
+
             val installed = InstalledExtensionPack(
                 manifest = manifest,
                 isEnabled = true,
@@ -155,37 +170,20 @@ class ExtensionPackManager private constructor(context: Context) {
         val current = loadPersistedPacks().map { pack ->
             if (pack.id == id) pack.copy(isEnabled = enabled) else pack
         }
-        savePersistedPacks(current)
+        savePersistedPacks(current, sync = true)
         refresh()
     }
 
     fun uninstallExtension(id: String) {
+        DynamicPluginHost.unloadPlugin(id)
         val dir = getPackDir(id)
         runCatching {
             if (dir.exists()) dir.deleteRecursively()
         }
         val remaining = loadPersistedPacks().filterNot { it.id == id }
         savePersistedPacks(remaining)
-        VideoTitleExtensionService.clearCacheForExtension(appContext, id)
+        DynamicPluginHost.clearCacheForExtension(appContext, id)
         refresh()
-    }
-
-    fun readVideoTitleConfig(pack: InstalledExtensionPack): VideoTitleExtensionConfig? {
-        val safeConfigName = File(pack.manifest.configFile).name
-        val configFile = File(pack.installDirPath, safeConfigName)
-        if (!configFile.exists() || !configFile.isFile) return null
-        return runCatching {
-            VideoTitleExtensionConfig.fromJson(configFile.readText(Charsets.UTF_8))
-        }.getOrNull()
-    }
-
-    fun readVideoEpisodesConfig(pack: InstalledExtensionPack): VideoEpisodesExtensionConfig? {
-        val safeConfigName = File(pack.manifest.configFile).name
-        val configFile = File(pack.installDirPath, safeConfigName)
-        if (!configFile.exists() || !configFile.isFile) return null
-        return runCatching {
-            VideoEpisodesExtensionConfig.fromJson(configFile.readText(Charsets.UTF_8))
-        }.getOrNull()
     }
 
     fun totalStorageBytes(): Long = computeDirBytes(rootExtensionsDir())
@@ -229,7 +227,7 @@ class ExtensionPackManager private constructor(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    private fun savePersistedPacks(list: List<InstalledExtensionPack>) {
+    private fun savePersistedPacks(list: List<InstalledExtensionPack>, sync: Boolean = false) {
         val arr = JSONArray()
         list.forEach { pack ->
             arr.put(
@@ -241,7 +239,8 @@ class ExtensionPackManager private constructor(context: Context) {
                 }
             )
         }
-        prefs.edit().putString(KEY_PACKS_JSON, arr.toString()).apply()
+        val editor = prefs.edit().putString(KEY_PACKS_JSON, arr.toString())
+        if (sync) editor.commit() else editor.apply()
     }
 
     companion object {

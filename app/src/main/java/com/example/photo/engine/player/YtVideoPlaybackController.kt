@@ -495,12 +495,19 @@ class YtVideoPlaybackController(
 
     fun peekPlayer(): ExoPlayer? = playerInstance
 
+    @Volatile
+    private var hasActiveAiDeferralSession: Boolean = false
+
     fun openVideo(
         video: VideoMediaItem,
         allDeviceVideos: List<VideoMediaItem>,
         originScreen: Screen? = null,
         resumePositionMs: Long? = null
     ) {
+        if (!hasActiveAiDeferralSession) {
+            hasActiveAiDeferralSession = true
+            com.example.photo.engine.ai.AiResourceLifecycleCoordinator.onVideoPlaybackStarted()
+        }
         val currentOrigin = originRouteKey
         val candidateOrigin = originScreen?.let { YtOriginRoutePolicy.routeKey(it) }
         if (mode == YtWatchMode.HIDDEN || currentOrigin == null) {
@@ -1265,6 +1272,10 @@ class YtVideoPlaybackController(
     }
 
     fun closeAndRelease() {
+        if (hasActiveAiDeferralSession) {
+            hasActiveAiDeferralSession = false
+            com.example.photo.engine.ai.AiResourceLifecycleCoordinator.onVideoPlaybackStopped()
+        }
         persistCurrentProgress()
         tickerJob?.cancel()
         tickerJob = null

@@ -304,18 +304,8 @@ class GlimpsePlaybackService : MediaSessionService() {
         val session = mediaSession ?: return
         val player = session.player
         if (player.mediaItemCount > 0) {
-            if (player.isPlaying) {
-                player.pause()
-            } else {
-                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
-                    if (player.playbackState == Player.STATE_ENDED) {
-                        player.seekTo(0L)
-                    }
-                    player.prepare()
-                }
-                player.play()
-            }
-            syncPlayerToNanoStore(player, explicitPlaying = player.playWhenReady || player.isPlaying)
+            val nowPlaying = UniversalPlayerFactory.togglePlayPauseDirect(player)
+            syncPlayerToNanoStore(player, explicitPlaying = nowPlaying)
             runCatching { onUpdateNotification(session, true) }
             return
         }
@@ -776,19 +766,10 @@ class GlimpsePlaybackService : MediaSessionService() {
         fun togglePlayFromWidget(context: Context) {
             val active = sharedPlayer
             if (active != null && active.mediaItemCount > 0) {
-                val nowPlaying = active.isPlaying
-                if (nowPlaying) {
-                    active.pause()
-                } else {
-                    if (active.playbackState == Player.STATE_IDLE || active.playbackState == Player.STATE_ENDED) {
-                        if (active.playbackState == Player.STATE_ENDED) active.seekTo(0L)
-                        active.prepare()
-                    }
-                    active.play()
-                }
+                val nowPlaying = UniversalPlayerFactory.togglePlayPauseDirect(active)
                 NanoPlaybackStateStore.updatePlaybackState(
                     context = context,
-                    isPlaying = !nowPlaying,
+                    isPlaying = nowPlaying,
                     positionMs = active.currentPosition.coerceAtLeast(0L),
                     durationMs = active.duration.coerceAtLeast(0L).takeIf { it > 0L }
                 )

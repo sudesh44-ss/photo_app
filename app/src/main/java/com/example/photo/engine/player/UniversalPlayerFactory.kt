@@ -182,6 +182,10 @@ object UniversalPlayerFactory {
     const val ADAPTIVE_PLAYBACK_BUFFER_MS = 1_000
     const val ADAPTIVE_REBUFFER_MS = 2_000
     const val ADAPTIVE_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
+    const val LOCAL_MIN_BUFFER_MS = 4_000
+    const val LOCAL_MAX_BUFFER_MS = 15_000
+    const val LOCAL_PLAYBACK_BUFFER_MS = 500
+    const val LOCAL_REBUFFER_MS = 1_000
     const val MIN_AUDIO_SYNC_OFFSET_MS = -2_000L
     const val MAX_AUDIO_SYNC_OFFSET_MS = 2_000L
     const val AUDIO_SYNC_STEP_MS = 50L
@@ -394,6 +398,33 @@ object UniversalPlayerFactory {
         return bundle.player to bundle.delayProcessor
     }
 
+    internal fun buildLoadControl(isNetworkStream: Boolean): DefaultLoadControl {
+        return if (isNetworkStream) {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    ADAPTIVE_MIN_BUFFER_MS,
+                    ADAPTIVE_MAX_BUFFER_MS,
+                    ADAPTIVE_PLAYBACK_BUFFER_MS,
+                    ADAPTIVE_REBUFFER_MS
+                )
+                .setTargetBufferBytes(ADAPTIVE_TARGET_BUFFER_BYTES)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build()
+        } else {
+            // Local flash storage reads are fast; prioritize time thresholds so high-bitrate 4K
+            // files are never artificially choked into STATE_BUFFERING by a 32 MB byte cap.
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    LOCAL_MIN_BUFFER_MS,
+                    LOCAL_MAX_BUFFER_MS,
+                    LOCAL_PLAYBACK_BUFFER_MS,
+                    LOCAL_REBUFFER_MS
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+        }
+    }
+
     fun createUniversalPlayerBundle(
         context: Context,
         cloudOwnerSubId: String? = null,
@@ -418,16 +449,8 @@ object UniversalPlayerFactory {
             setMediaCodecSelector(resolveMediaCodecSelector(decoderMode))
             setEnableDecoderFallback(true)
         }
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                ADAPTIVE_MIN_BUFFER_MS,
-                ADAPTIVE_MAX_BUFFER_MS,
-                ADAPTIVE_PLAYBACK_BUFFER_MS,
-                ADAPTIVE_REBUFFER_MS
-            )
-            .setTargetBufferBytes(ADAPTIVE_TARGET_BUFFER_BYTES)
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .build()
+        val isNetworkStream = !cloudOwnerSubId.isNullOrBlank()
+        val loadControl = buildLoadControl(isNetworkStream = isNetworkStream)
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)

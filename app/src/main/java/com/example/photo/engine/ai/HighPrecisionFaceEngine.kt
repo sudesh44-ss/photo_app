@@ -97,6 +97,12 @@ class HighPrecisionFaceEngine(private val context: Context) {
     private val appContext = context.applicationContext ?: context
     private val inferenceMutex = Mutex()
 
+    init {
+        AiResourceLifecycleCoordinator.registerIdleReleaser("HighPrecisionFaceEngine") {
+            releaseIfIdle()
+        }
+    }
+
     @Volatile
     private var interpreter: Interpreter? = null
 
@@ -110,10 +116,34 @@ class HighPrecisionFaceEngine(private val context: Context) {
         get() = getOrLoadInterpreter() != null
 
     val embeddingDimension: Int
-        get() {
+        get() = synchronized(this) {
             val interp = getOrLoadInterpreter() ?: return ARCFACE_EMBEDDING_DIM
-            return interp.getOutputTensor(0).shape().lastOrNull()?.takeIf { it > 0 } ?: ARCFACE_EMBEDDING_DIM
+            runCatching { interp.getOutputTensor(0).shape().lastOrNull()?.takeIf { it > 0 } }
+                .getOrNull() ?: ARCFACE_EMBEDDING_DIM
         }
+
+    /**
+     * Safely releases the LiteRT Interpreter and GPU delegate ONLY if no inference is active.
+     * Closes Interpreter before its GPU delegate and resets [modelChecked] for lazy recreation.
+     */
+    fun releaseIfIdle(): Boolean {
+        if (!inferenceMutex.tryLock()) return false
+        return try {
+            synchronized(this) {
+                val interp = interpreter
+                val delegate = gpuDelegateRef
+                if (interp == null && delegate == null) return false
+                interpreter = null
+                gpuDelegateRef = null
+                modelChecked = false
+                runCatching { interp?.close() }
+                runCatching { delegate?.close() }
+                true
+            }
+        } finally {
+            inferenceMutex.unlock()
+        }
+    }
 
     private fun getOrLoadInterpreter(): Interpreter? {
         if (interpreter != null) return interpreter
@@ -325,10 +355,7 @@ class HighPrecisionFaceEngine(private val context: Context) {
         }
     }
 
-    fun close() {
-        try { interpreter?.close() } catch (_: Throwable) {}
-        interpreter = null
-    }
+    fun close(): Boolean = releaseIfIdle()
 
     private fun loadModelBuffer(candidates: List<String>): ByteBuffer? {
         for (path in candidates) {
