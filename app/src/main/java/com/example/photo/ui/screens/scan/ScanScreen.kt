@@ -691,7 +691,7 @@ private fun ScanDashboardCard(
         isRunning -> ScanTelemetryFormatter.phaseHeadline(scanProgress.phase, scanProgress.currentFolderLabel)
         isPaused -> "Scan Paused"
         scanProgress.state == ScanState.NO_IMAGES_FOUND -> "No Images Found"
-        scanProgress.state == ScanState.CANCELLED -> "Scan Cancelled"
+        scanProgress.state == ScanState.CANCELLED -> "Ready to Scan"
         scanProgress.state == ScanState.FAILED -> "Scan Failed"
         isDoneIdle -> "Scan Complete"
         else -> "Ready to Scan"

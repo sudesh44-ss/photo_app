@@ -223,13 +223,15 @@ class ScanCoordinator private constructor(private val context: Context) {
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                preferences.saveScanProgress(
-                    repository.scanProgress.value.copy(
-                        state = ScanState.CANCELLED,
-                        elapsedMillis = currentSessionElapsedMs(),
-                        statusMessage = "Scan cancelled"
-                    )
+                val idleInfo = repository.scanProgress.value.copy(
+                    state = ScanState.INITIAL,
+                    elapsedMillis = currentSessionElapsedMs(),
+                    statusMessage = "Ready to scan device • 100% On-device & private",
+                    errorMessage = null
                 )
+                repository.setScanProgress(idleInfo)
+                preferences.saveScanProgress(idleInfo)
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("ScanCoordinator", "Error during scan pipeline execution", e)
                 preferences.saveScanProgress(

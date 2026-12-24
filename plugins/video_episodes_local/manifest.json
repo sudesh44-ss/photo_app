@@ -1,0 +1,10 @@
+{
+  "id": "com.glimpse.video.episodes.local",
+  "name": "Local Seasons & Episodes List",
+  "version": "1.0.0",
+  "type": "VIDEO_EPISODES",
+  "author": "Sudesh",
+  "minGlimpseVersion": 7,
+  "requiresInternet": false,
+  "configFile": "config.json"
+}

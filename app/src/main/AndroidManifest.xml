@@ -69,6 +69,10 @@
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
+        <intent>
+            <action android:name="com.glimpse.action.IMAGE_PLUGIN" />
+            <data android:mimeType="image/*" />
+        </intent>
     </queries>
 
     <application
@@ -95,18 +99,20 @@
             android:supportsPictureInPicture="true"
             android:theme="@style/Theme.Intelligence.Splash"
             android:windowSoftInputMode="adjustResize">
-            <layout
-                android:defaultWidth="360dp"
-                android:defaultHeight="640dp"
-                android:gravity="center"
-                android:minWidth="280dp"
-                android:minHeight="420dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.APP_MUSIC" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="glimpse"
+                    android:host="nearby" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

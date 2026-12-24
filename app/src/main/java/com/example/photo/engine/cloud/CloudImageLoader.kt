@@ -120,7 +120,7 @@ object CloudImageLoader {
             .okHttpClient(httpClient)
             .memoryCache {
                 MemoryCache.Builder(context)
-                    .maxSizePercent(0.08)
+                    .maxSizePercent(0.06)
                     .build()
             }
             .diskCache {
@@ -133,7 +133,7 @@ object CloudImageLoader {
                 add(CloudStreamModelInterceptor())
                 add(B2StreamFetcher.Factory(context))
             }
-            .bitmapConfig(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565)
+            .bitmapConfig(Bitmap.Config.RGB_565)
             .allowHardware(true)
             .crossfade(false)
             .respectCacheHeaders(false)

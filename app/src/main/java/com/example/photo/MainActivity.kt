@@ -168,21 +168,75 @@ class MainActivity : FragmentActivity() {
     private val mainViewModel: MainViewModel by viewModels()
     internal var shouldAutoEnterPip: Boolean = false
     internal var activePipParamsProvider: (() -> android.app.PictureInPictureParams)? = null
+    private var lastAppliedPipSignature: String? = null
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        ) {
+            runCatching { AppImageLoader.get(this).memoryCache?.clear() }
+            runCatching { com.example.photo.engine.cloud.CloudImageLoader.get(this).memoryCache?.clear() }
+        }
+    }
 
     internal fun updateAutoPipConfig(
         autoEnter: Boolean,
-        paramsProvider: (() -> android.app.PictureInPictureParams)?
+        paramsProvider: (() -> android.app.PictureInPictureParams)?,
+        forceActionUpdate: Boolean = false
     ) {
         shouldAutoEnterPip = autoEnter
         activePipParamsProvider = paramsProvider
+        val inPipNow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        val builtParams = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            paramsProvider?.invoke()
+        } else null
+        val ratioKey = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && builtParams != null) {
+            // Read aspect ratio from provider params if available via string hash of core values
+            builtParams.toString()
+        } else "none"
+        val signature = "$autoEnter|$ratioKey"
+        // Skip redundant calls when nothing changed, and skip non-action updates while already in PiP
+        // unless the aspect ratio itself changed (e.g., switching portrait <-> landscape video).
+        if (!forceActionUpdate && signature == lastAppliedPipSignature) {
+            return
+        }
+        val aspectToken = ratioKey.substringAfter("aspectRatio=", "").substringBefore(" ")
+        val lastAspectToken = lastAppliedPipSignature
+            ?.substringAfter("aspectRatio=", "")
+            ?.substringBefore(" ")
+        val aspectChanged = aspectToken != lastAspectToken
+        if (inPipNow && !forceActionUpdate && !aspectChanged) {
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val params = paramsProvider?.invoke()
+            val params = builtParams
                 ?: android.app.PictureInPictureParams.Builder()
                     .setAutoEnterEnabled(false)
                     .build()
-            runCatching { setPictureInPictureParams(params) }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && paramsProvider != null) {
-            runCatching { setPictureInPictureParams(paramsProvider()) }
+            try {
+                setPictureInPictureParams(params)
+                lastAppliedPipSignature = signature
+                android.util.Log.i("GlimpsePip", "setPictureInPictureParams autoEnter=$autoEnter inPip=$inPipNow force=$forceActionUpdate")
+            } catch (t: Throwable) {
+                android.util.Log.e("GlimpsePip", "setPictureInPictureParams failed (autoEnter=$autoEnter)", t)
+                runCatching {
+                    setPictureInPictureParams(
+                        android.app.PictureInPictureParams.Builder()
+                            .setAutoEnterEnabled(autoEnter)
+                            .build()
+                    )
+                }
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && builtParams != null) {
+            try {
+                setPictureInPictureParams(builtParams)
+                lastAppliedPipSignature = signature
+            } catch (t: Throwable) {
+                android.util.Log.e("GlimpsePip", "setPictureInPictureParams(O) failed", t)
+            }
         }
     }
 
@@ -332,15 +386,53 @@ class MainActivity : FragmentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // On API 31+ (Android 12+), setAutoEnterEnabled(true) handles entering PiP automatically
+        // during the Home transition. Calling enterPictureInPictureMode() again here double-enters
+        // PiP and glitches the SystemUI window sizing/expand state on Android 15.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            android.util.Log.i(
+                "GlimpsePip",
+                "onUserLeaveHint skipped on API 31+ (handled by autoEnterEnabled=$shouldAutoEnterPip)"
+            )
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && shouldAutoEnterPip) {
-            activePipParamsProvider?.invoke()?.let { params ->
-                runCatching { enterPictureInPictureMode(params) }
+            val provider = activePipParamsProvider ?: return
+            try {
+                val entered = enterPictureInPictureMode(provider())
+                android.util.Log.i("GlimpsePip", "enterPictureInPictureMode returned=$entered")
+            } catch (t: Throwable) {
+                android.util.Log.e("GlimpsePip", "enterPictureInPictureMode failed, retrying minimal params", t)
+                runCatching {
+                    val minimal = android.app.PictureInPictureParams.Builder()
+                        .setAspectRatio(android.util.Rational(16, 9))
+                        .build()
+                    enterPictureInPictureMode(minimal)
+                }.onFailure { retryErr ->
+                    android.util.Log.e("GlimpsePip", "Minimal enterPictureInPictureMode retry failed", retryErr)
+                }
             }
         }
     }
 
     private fun handleIntent(intent: android.content.Intent?) {
         if (intent == null) return
+        val incomingUri = intent.data
+        if (incomingUri != null &&
+            incomingUri.scheme.equals("glimpse", ignoreCase = true) &&
+            incomingUri.host.equals("nearby", ignoreCase = true)
+        ) {
+            val sessionId = incomingUri.getQueryParameter("id")?.trim().orEmpty().ifEmpty { "demo-session" }
+            val ttlSeconds = incomingUri.getQueryParameter("ttl")?.toIntOrNull()?.coerceAtLeast(1) ?: 300
+            intent.data = null
+            val message = if (sessionId.startsWith("demo-", ignoreCase = true)) {
+                "Connected to demo share session ($sessionId). Expires in ${ttlSeconds}s."
+            } else {
+                "Opening Nearby Share session ($sessionId). Expires in ${ttlSeconds}s."
+            }
+            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         if (intent.getStringExtra("navigate_to") == "scan") {
             intent.removeExtra("navigate_to")
             viewModelRef?.navigateTo(Screen.Scan)

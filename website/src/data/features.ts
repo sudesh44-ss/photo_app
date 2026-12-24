@@ -179,6 +179,54 @@ export const GLIMPSE_FEATURES: readonly GlimpseFeature[] = [
       "Clear preview before permanently emptying storage.",
     ],
   },
+  {
+    id: "pip-mode",
+    title: "Picture-in-Picture (PiP) Mode",
+    category: "Viewing & Reels",
+    badge: "v6.0",
+    summary:
+      "Keep watching your videos in a floating mini window while using other apps on your phone.",
+    whatItIs:
+      "A compact floating video player that stays on top of your screen when you press Home or switch to another app.",
+    howItWorks: [
+      "Automatically shrinks your playing video into a clean corner window with zero cropping (FIT mode).",
+      "Matches the video's true aspect ratio so text and edges stay fully visible inside the floating frame.",
+      "Lets you drag, pinch, or double-tap using Android's native window resizing to toggle smoothly between normal and expanded sizes.",
+    ],
+    howToUse: [
+      "Reply to chats or messages without pausing the video you're watching.",
+      "Browse notes, check a bill, or look up information while your tutorial keeps playing smoothly in the corner.",
+    ],
+    highlights: [
+      "Opens cleanly in a compact corner window when pressing Home.",
+      "Zero cropping inside the window — full video frame stays visible.",
+      "Supports Android's native drag, pinch, and double-tap window resizing.",
+    ],
+  },
+  {
+    id: "background-play",
+    title: "Background Play",
+    category: "Viewing & Reels",
+    badge: "v6.0",
+    summary:
+      "Listen to video audio smoothly even when you switch apps or lock your screen.",
+    whatItIs:
+      "Always-ready background audio playback with built-in media controls right in your notification panel.",
+    howItWorks: [
+      "As soon as a video starts playing, Glimpse adds a clean media controller to your notification shade.",
+      "Audio continues without interruption when you press Home or turn off your screen.",
+      "Use Play, Pause, Previous, Next, or Close straight from your notification panel or lock screen.",
+    ],
+    howToUse: [
+      "Listen to lectures, podcasts, or music videos with the screen locked to save battery.",
+      "Stay in control of playback from your notification shade while multitasking in other apps.",
+    ],
+    highlights: [
+      "Automatic media notification appears as soon as any video starts playing.",
+      "Uninterrupted audio playback when switching apps or locking your screen.",
+      "Quick Play/Pause, Skip, and Close controls right in your notification shade.",
+    ],
+  },
 
   /* ───────────────────────── SMART AI ───────────────────────── */
   {

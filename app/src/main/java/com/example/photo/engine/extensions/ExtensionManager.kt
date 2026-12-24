@@ -178,7 +178,10 @@ class ExtensionManager private constructor(context: Context) {
         val installedIds = _extensions.value
             .filter { it.isInstalled }
             .map { getExtensionDir(it.id).name }
-            .toSet()
+            .toMutableSet()
+        ExtensionPackManager.getInstance(appContext).getInstalledExtensions().forEach { pack ->
+            installedIds.add(java.io.File(pack.installDirPath).name)
+        }
         var freed = 0L
         rootExtensionsDir().listFiles()?.forEach { child ->
             if (child.name !in installedIds) {

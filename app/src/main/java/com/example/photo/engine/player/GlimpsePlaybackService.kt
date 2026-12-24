@@ -55,6 +55,7 @@ class GlimpsePlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaSession: MediaSession? = null
     private var attachedListenerPlayer: Player? = null
+    private var hasPromotedForeground: Boolean = false
 
     private val playerSyncListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -124,7 +125,9 @@ class GlimpsePlaybackService : MediaSessionService() {
         }
 
         val titleHint = intent?.getStringExtra(EXTRA_MEDIA_TITLE)
-        promoteForegroundImmediately(titleHint ?: NanoPlaybackStateStore.loadSnapshot(this).title)
+        if (!hasPromotedForeground) {
+            promoteForegroundImmediately(titleHint ?: NanoPlaybackStateStore.loadSnapshot(this).title)
+        }
 
         val activeShared = sharedPlayer
         val currentSession = mediaSession
@@ -157,10 +160,7 @@ class GlimpsePlaybackService : MediaSessionService() {
         }
 
         val result = super.onStartCommand(intent, flags, startId)
-        mediaSession?.let { session ->
-            runCatching { onUpdateNotification(session, true) }
-        }
-        return result
+        return if (isMusicModeSessionActive) START_STICKY else result
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -200,6 +200,7 @@ class GlimpsePlaybackService : MediaSessionService() {
             mediaSession = null
         }
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        hasPromotedForeground = false
         NanoPlaybackStateStore.updatePlaybackState(this, isPlaying = false)
         NanoMusicWidgetUpdater.requestUpdate(this)
         super.onDestroy()
@@ -559,10 +560,12 @@ class GlimpsePlaybackService : MediaSessionService() {
                 0
             }
             ServiceCompat.startForeground(this, MEDIA_NOTIFICATION_ID, notification, fgsType)
+            hasPromotedForeground = true
+            android.util.Log.i("GlimpsePlaybackSvc", "promoteForegroundImmediately OK (fgsType=$fgsType)")
         } catch (se: SecurityException) {
-            android.util.Log.w("GlimpsePlaybackSvc", "SecurityException promoting mediaPlayback FGS", se)
+            android.util.Log.e("GlimpsePlaybackSvc", "SecurityException promoting mediaPlayback FGS", se)
         } catch (t: Throwable) {
-            android.util.Log.w("GlimpsePlaybackSvc", "Failed promoting mediaPlayback FGS", t)
+            android.util.Log.e("GlimpsePlaybackSvc", "Failed promoting mediaPlayback FGS", t)
         }
     }
 
@@ -709,11 +712,14 @@ class GlimpsePlaybackService : MediaSessionService() {
                 )
                 NanoMusicWidgetUpdater.requestUpdate(context)
             }
-            runCatching {
+            try {
                 val intent = Intent(context, GlimpsePlaybackService::class.java).apply {
                     if (!resolvedTitle.isNullOrBlank()) putExtra(EXTRA_MEDIA_TITLE, resolvedTitle)
                 }
                 ContextCompat.startForegroundService(context, intent)
+                android.util.Log.i("GlimpsePlaybackSvc", "startForegroundService dispatched for '$resolvedTitle'")
+            } catch (t: Throwable) {
+                android.util.Log.e("GlimpsePlaybackSvc", "startForegroundService failed", t)
             }
         }
 
@@ -775,6 +781,7 @@ class GlimpsePlaybackService : MediaSessionService() {
         }
 
         fun stopService(context: Context) {
+            android.util.Log.i("GlimpsePlaybackSvc", "stopService called", Exception("stopService stack"))
             isMusicModeSessionActive = false
             pendingMetadataOverride = null
             runCatching {

@@ -179,38 +179,60 @@ export function ReleasesArchive() {
                     <span className={styles.latestBadge}>Latest</span>
                   )}
                   <span style={{ fontSize: 12.5, opacity: 0.7 }}>{active.date}</span>
-                  <button
-                    type="button"
-                    className={styles.shaPill}
-                    onClick={() => copySha(active.sha256Preview)}
-                  >
-                    {copiedSha === active.sha256Preview
-                      ? "✓ SHA-256 Copied"
-                      : `SHA-256: ${active.sha256Preview.slice(0, 10)}…`}
-                  </button>
+                  {active.sha256Preview && (
+                    <button
+                      type="button"
+                      className={styles.shaPill}
+                      onClick={() => copySha(active.sha256Preview)}
+                    >
+                      {copiedSha === active.sha256Preview
+                        ? "✓ SHA-256 Copied"
+                        : `SHA-256: ${active.sha256Preview.slice(0, 10)}…`}
+                    </button>
+                  )}
                 </div>
 
                 <h2 style={{ fontSize: 22, fontWeight: 800, margin: "4px 0 8px" }}>
                   {active.title}
                 </h2>
-                <p style={{ fontSize: 14, opacity: 0.78, margin: 0, lineHeight: 1.55 }}>
-                  {active.summary}
-                </p>
+                {!active.rawBody && (
+                  <p style={{ fontSize: 14, opacity: 0.78, margin: 0, lineHeight: 1.55 }}>
+                    {active.summary}
+                  </p>
+                )}
 
-                <div className={styles.apkGrid}>
-                  {active.apkLinks.map((apk) => (
-                    <a
-                      key={apk.label}
-                      href={apk.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={styles.apkBtn}
-                    >
-                      <span>{apk.label}</span>
-                      <span style={{ opacity: 0.8 }}>{apk.size} ↓</span>
-                    </a>
-                  ))}
-                </div>
+                {active.apkLinks.length > 0 ? (
+                  <div className={styles.apkGrid}>
+                    {active.apkLinks.map((apk) => (
+                      <a
+                        key={apk.label}
+                        href={apk.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={styles.apkBtn}
+                      >
+                        <span>{apk.label}</span>
+                        <span style={{ opacity: 0.8 }}>{apk.size} ↓</span>
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      margin: "16px 0 18px",
+                      padding: "14px 16px",
+                      borderRadius: 14,
+                      border: "1px dashed var(--hairline-strong)",
+                      background: "var(--pill-bg)",
+                      fontSize: 13.5,
+                      lineHeight: 1.5,
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <strong style={{ color: "var(--text-primary)" }}>APKs releasing soon</strong>
+                    {" — Signed builds for this release are being finalized and will be available for download shortly."}
+                  </div>
+                )}
 
                 {active.rawBody ? (
                   (() => {

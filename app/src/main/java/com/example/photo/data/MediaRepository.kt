@@ -2558,6 +2558,15 @@ class MediaRepository(private val context: Context) {
             }
             _scanProgress.value = finalState
             onProgressUpdate?.invoke(finalState)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            val idleState = _scanProgress.value.copy(
+                state = ScanState.INITIAL,
+                statusMessage = "Ready to scan device • 100% On-device & private",
+                errorMessage = null
+            )
+            _scanProgress.value = idleState
+            onProgressUpdate?.invoke(idleState)
+            throw e
         } catch (e: SecurityException) {
             android.util.Log.e("DeviceScan", "Media permission denied during scan", e)
             val errState = ScanProgressInfo(

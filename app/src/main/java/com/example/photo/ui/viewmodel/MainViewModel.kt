@@ -3353,7 +3353,7 @@ class MainViewModel(
 
     val autoRotateWhenViewingPhotos: StateFlow<Boolean> =
         repository.userPreferencesRepository.autoRotateWhenViewingPhotosFlow
-            .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     fun setAutoRotateWhenViewingPhotos(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {

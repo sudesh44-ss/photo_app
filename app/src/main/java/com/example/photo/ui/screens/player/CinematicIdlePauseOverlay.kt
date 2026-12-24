@@ -24,7 +24,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.example.photo.engine.extensions.ExtensionPackManager
+import com.example.photo.engine.extensions.VideoTitleExtensionService
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -99,6 +106,16 @@ object CinematicIdlePausePolicy {
         }
     }
 
+    fun sanitizeChapterTitle(raw: String?): String? {
+        val cleaned = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (cleaned.contains("[SponsorBlock]", ignoreCase = true) ||
+            cleaned.contains("SponsorBlock", ignoreCase = true)
+        ) {
+            return null
+        }
+        return cleaned
+    }
+
     fun buildSubtitleLine(
         folderName: String?,
         dateAdded: Long,
@@ -106,8 +123,8 @@ object CinematicIdlePausePolicy {
     ): String {
         val parts = mutableListOf<String>()
         folderName?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
-        activeChapterTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
-            ?: formatDateLabel(dateAdded).takeIf { it.isNotEmpty() }?.let { parts += it }
+        sanitizeChapterTitle(activeChapterTitle)?.let { parts += it }
+            ?: formatDateLabel(dateAdded).takeIf { it.isNotEmpty() }?.let { parts += "Captured $it" }
         return parts.joinToString(" · ")
     }
 
@@ -191,13 +208,14 @@ object CinematicIdlePausePolicy {
         privateNote?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
         remoteSynopsis?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
         digestSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        val chapter = activeChapterTitle?.trim()?.takeIf { it.isNotEmpty() }
+        val chapter = sanitizeChapterTitle(activeChapterTitle)
         val date = formatDateLabel(dateAdded).takeIf { it.isNotEmpty() }
         val folder = folderName?.trim()?.takeIf { it.isNotEmpty() }
         return when {
             chapter != null && date != null -> "Paused during $chapter • Captured $date"
             chapter != null -> "Paused during $chapter"
-            folder != null && date != null -> "Stored in $folder on $date"
+            date != null -> "Captured $date"
+            folder != null -> "Stored in $folder"
             else -> null
         }
     }
@@ -252,8 +270,19 @@ fun CinematicIdlePauseOverlay(
 ) {
     val context = LocalContext.current
     val colors = LocalAppColors.current
-    val fallbackDisplayTitle = remember(filename, resolvedTitleArt) {
-        resolvedTitleArt?.parsed?.cleanTitle?.takeIf { it.isNotBlank() }
+    val extPackManager = remember(context) { ExtensionPackManager.getInstance(context) }
+    val extPacks by extPackManager.packs.collectAsState()
+    var extensionTitle by remember(filename, extPacks) { mutableStateOf<String?>(null) }
+    LaunchedEffect(filename, extPacks) {
+        extensionTitle = VideoTitleExtensionService.resolveTitle(
+            context = context,
+            mediaUri = filename,
+            fileName = filename
+        )
+    }
+    val fallbackDisplayTitle = remember(filename, resolvedTitleArt, extensionTitle) {
+        extensionTitle?.takeIf { it.isNotBlank() }
+            ?: resolvedTitleArt?.parsed?.cleanTitle?.takeIf { it.isNotBlank() }
             ?: CinematicIdlePausePolicy.stripVideoExtension(filename)
     }
     val eyebrowText = remember(folderName, resolvedTitleArt) {
@@ -308,9 +337,10 @@ fun CinematicIdlePauseOverlay(
         val vignetteBase = if (colors.isDark) Color.Black else Color(0xFF0A0B10)
         val vignetteBrush = remember(colors.isDark) {
             Brush.horizontalGradient(
-                0.0f to vignetteBase.copy(alpha = 0.90f),
-                0.42f to vignetteBase.copy(alpha = 0.72f),
-                0.72f to Color.Transparent
+                0.0f to vignetteBase.copy(alpha = 0.92f),
+                0.38f to vignetteBase.copy(alpha = 0.78f),
+                0.55f to vignetteBase.copy(alpha = 0.42f),
+                0.76f to Color.Transparent
             )
         }
         val wordmarkBrush = remember {
@@ -338,11 +368,11 @@ fun CinematicIdlePauseOverlay(
         ) {
             Column(
                 modifier = if (isLandscape) {
-                    Modifier.widthIn(max = 430.dp)
+                    Modifier.fillMaxWidth(0.42f)
                 } else {
-                    Modifier.fillMaxWidth(0.88f)
+                    Modifier.fillMaxWidth(0.68f)
                 },
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (!eyebrowText.isNullOrBlank()) {
                     Text(

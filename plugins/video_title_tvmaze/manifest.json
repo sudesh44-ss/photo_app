@@ -1,0 +1,10 @@
+{
+  "id": "com.glimpse.video.title.tvmaze",
+  "name": "Clean Video Title (TVMaze)",
+  "version": "1.0.0",
+  "type": "VIDEO_TITLE",
+  "author": "Sudesh",
+  "minGlimpseVersion": 6,
+  "requiresInternet": true,
+  "configFile": "config.json"
+}

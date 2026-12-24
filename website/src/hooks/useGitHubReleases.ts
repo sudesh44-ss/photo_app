@@ -221,8 +221,8 @@ function mapGitHubReleases(ghReleases: GhRelease[]): LiveReleasesState | null {
       summary: summaryText,
       rawBody: r.body?.trim() || undefined,
       githubUrl: r.html_url || `${GITHUB_REPO_URL}/releases/tag/${r.tag_name}`,
-      sha256Preview: firstDigest || RELEASE_ASSETS[0].sha256,
-      apkLinks: apkLinks.length > 0 ? apkLinks : ARCHIVED_RELEASES[0].apkLinks,
+      sha256Preview: firstDigest || "",
+      apkLinks,
       changelog: parseChangelog(r.body),
     };
   });
@@ -230,7 +230,7 @@ function mapGitHubReleases(ghReleases: GhRelease[]): LiveReleasesState | null {
   return {
     latestVersion: latest.tag_name,
     latestDate: formatDate(latest.published_at),
-    latestAssets: mappedAssets.length > 0 ? mappedAssets : RELEASE_ASSETS,
+    latestAssets: mappedAssets,
     releases: archived,
     isLive: true,
   };

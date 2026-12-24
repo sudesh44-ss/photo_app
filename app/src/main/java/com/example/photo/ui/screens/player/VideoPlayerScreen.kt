@@ -212,6 +212,9 @@ import com.example.photo.engine.player.DubbedAudioMixer
 import com.example.photo.engine.player.DubbingProgressState
 import com.example.photo.engine.player.GlimpsePlaybackService
 import com.example.photo.engine.player.LiveAudioDubbingEngine
+import com.example.photo.engine.extensions.ExtensionPackManager
+import com.example.photo.engine.extensions.LocalEpisodeGrouper
+import com.example.photo.engine.extensions.VideoTitleExtensionService
 import com.example.photo.engine.player.MediaTitleArtResolver
 import com.example.photo.engine.player.MediaTrackChoice
 import com.example.photo.engine.player.ResolvedMediaTitleArt
@@ -1717,16 +1720,20 @@ fun VideoPlayerScreen(
                                 isMusicModeActive = ui.isAudioOnlyMode,
                                 isLocked = ui.isLocked
                             )
-                            (activity as? com.example.photo.MainActivity)?.updateAutoPipConfig(allowAutoPip) {
-                                PipController.buildPipParams(
-                                    context = context,
-                                    videoWidth = videoWidth,
-                                    videoHeight = videoHeight,
-                                    isPlaying = nextPlaying,
-                                    sourceRectHint = ui.videoSurfaceBounds,
-                                    autoEnterEnabled = allowAutoPip
-                                )
-                            }
+                            (activity as? com.example.photo.MainActivity)?.updateAutoPipConfig(
+                                autoEnter = allowAutoPip,
+                                paramsProvider = {
+                                    PipController.buildPipParams(
+                                        context = context,
+                                        videoWidth = videoWidth,
+                                        videoHeight = videoHeight,
+                                        isPlaying = nextPlaying,
+                                        sourceRectHint = ui.videoSurfaceBounds,
+                                        autoEnterEnabled = allowAutoPip
+                                    )
+                                },
+                                forceActionUpdate = true
+                            )
                         }
                     }
                     UniversalPlayerFactory.PIP_CMD_NEXT -> playNext()
@@ -1799,9 +1806,6 @@ fun VideoPlayerScreen(
                 )
             }
             onPipHostStateChanged(allowAutoEnter, provider)
-            if (activity != null) {
-                runCatching { activity.setPictureInPictureParams(provider()) }
-            }
         } else {
             onPipHostStateChanged(false, null)
         }
@@ -2077,7 +2081,9 @@ fun VideoPlayerScreen(
                 )
                 val inPipNow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
                     activity?.isInPictureInPictureMode == true
-                if (!inPipNow && !ui.isAudioOnlyMode) exoPlayer.pause()
+                val keepServiceAlive = GlimpsePlaybackService.isMusicModeSessionActive &&
+                    (exoPlayer.isPlaying || exoPlayer.playWhenReady)
+                if (!inPipNow && !ui.isAudioOnlyMode && !keepServiceAlive) exoPlayer.pause()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -2669,27 +2675,11 @@ fun VideoPlayerScreen(
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         } else if (isAiCaptionsEnabled && !ui.isInPip && !ui.isAudioOnlyMode && !visibleCue.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(start = 22.dp, end = 22.dp, bottom = cueBottomOffset)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xB8000000))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = visibleCue,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        color = Color.White,
-                        fontSize = ui.subtitleTextSize.spValue.sp,
-                        lineHeight = (ui.subtitleTextSize.spValue * 1.28f).sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                )
-            }
+            SingleAiCaptionOverlay(
+                visibleCue = visibleCue,
+                subtitleSizeSp = ui.subtitleTextSize.spValue,
+                bottomOffset = cueBottomOffset
+            )
         }
 
         // Full AMOLED Liquid Glass Controls HUD (hidden cleanly while error card or utility sheet is open)
@@ -2762,6 +2752,24 @@ fun VideoPlayerScreen(
                 .zIndex(20f)
         )
         }
+
+        // Local-Only VIDEO_EPISODES extension trigger pill & side drawer (extracted to keep method size small)
+        LocalEpisodesExtensionOverlay(
+            currentVideo = currentVideo,
+            allVideosPool = (allDeviceVideos + dynamicPlaylist).distinctBy { it.uri.toString() },
+            activeUriString = activeUri.toString(),
+            controlsVisible = ui.controlsVisible,
+            showOverlayAllowed = playbackError == null && ui.activeSheet == PlayerOverlaySheet.NONE && !ui.isInPip,
+            onSelectVideo = { selectedVideo ->
+                val existingIdx = dynamicPlaylist.indexOfFirst { it.uri.toString() == selectedVideo.uri.toString() }
+                if (existingIdx >= 0) {
+                    currentIndex = existingIdx
+                } else {
+                    dynamicPlaylist.add(selectedVideo)
+                    currentIndex = dynamicPlaylist.lastIndex
+                }
+            }
+        )
 
         // Smart Intro / Music / Outro Skip Pill (Bottom-Right Above Seekbar)
         SkipSegmentOverlay(
@@ -4117,6 +4125,35 @@ private fun VideoPlayerAspectDialog(
 }
 
 @Composable
+private fun androidx.compose.foundation.layout.BoxScope.SingleAiCaptionOverlay(
+    visibleCue: String,
+    subtitleSizeSp: Float,
+    bottomOffset: androidx.compose.ui.unit.Dp
+) {
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(start = 22.dp, end = 22.dp, bottom = bottomOffset)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xB8000000))
+            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = visibleCue,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                color = Color.White,
+                fontSize = subtitleSizeSp.sp,
+                lineHeight = (subtitleSizeSp * 1.28f).sp,
+                fontWeight = FontWeight.Medium
+            ),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+    }
+}
+
+@Composable
 private fun VideoPlayerTopHudBar(
     activeTitle: String,
     activeSeriesEpisode: SeriesEpisodeItem?,
@@ -4160,8 +4197,19 @@ private fun VideoPlayerTopHudBar(
                 .padding(end = 4.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
+            val topBarContext = LocalContext.current
+            val extPackManager = remember(topBarContext) { ExtensionPackManager.getInstance(topBarContext) }
+            val extPacks by extPackManager.packs.collectAsState()
+            var extensionTitle by remember(activeTitle, extPacks) { mutableStateOf<String?>(null) }
+            LaunchedEffect(activeTitle, extPacks) {
+                extensionTitle = VideoTitleExtensionService.resolveTitle(
+                    context = topBarContext,
+                    mediaUri = activeTitle,
+                    fileName = activeTitle
+                )
+            }
             Text(
-                text = activeSeriesEpisode?.episodeTitle ?: activeTitle,
+                text = extensionTitle ?: activeSeriesEpisode?.episodeTitle ?: activeTitle,
                 style = MaterialTheme.typography.titleSmall.copy(
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold

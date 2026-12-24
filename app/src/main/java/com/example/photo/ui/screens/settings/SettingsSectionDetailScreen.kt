@@ -2102,6 +2102,66 @@ fun SettingsSectionDetailScreen(
                             )
                         }
 
+                        val fullSha256 = remember(context) { readAppSignatureSha256(context) }
+                        if (fullSha256 != null) {
+                            val shortSha256 = remember(fullSha256) {
+                                if (fullSha256.length > 22) {
+                                    "${fullSha256.take(11)}…${fullSha256.takeLast(8)}"
+                                } else fullSha256
+                            }
+                            val copiedMsg = stringResource(R.string.about_signature_copied)
+                            Spacer(modifier = Modifier.height(9.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(buildCardShape)
+                                    .background(colors.cardFillBrush)
+                                    .border(1.dp, colors.cardBorderBrush, buildCardShape)
+                                    .clickable {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        clipboard?.setPrimaryClip(
+                                            android.content.ClipData.newPlainText("App Signature (SHA-256)", fullSha256)
+                                        )
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = AppSpacing.lg, vertical = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "SHA-256",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.textPrimary
+                                    )
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = shortSha256,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 13.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textSecondary
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentCopy,
+                                        contentDescription = stringResource(R.string.about_copy_signature_cd),
+                                        tint = colors.textSecondary.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         AnimatedVisibility(
                             visible = buildFeedbackMessage != null,
                             enter = fadeIn(),
@@ -2142,43 +2202,6 @@ fun SettingsSectionDetailScreen(
 
                         // Legal & Privacy, Connect, and centered dynamic footer
                         val aboutContext = LocalContext.current
-                        var activeLegalDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
-
-                        activeLegalDialog?.let { (dialogTitle, dialogBody) ->
-                            AlertDialog(
-                                onDismissRequest = { activeLegalDialog = null },
-                                containerColor = colors.surfaceElevated,
-                                title = {
-                                    Text(
-                                        text = dialogTitle,
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.textPrimary
-                                        )
-                                    )
-                                },
-                                text = {
-                                    Text(
-                                        text = dialogBody,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            color = colors.textSecondary,
-                                            lineHeight = 20.sp
-                                        )
-                                    )
-                                },
-                                confirmButton = {
-                                    Button(
-                                        onClick = { activeLegalDialog = null },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = colors.primaryButtonFill,
-                                            contentColor = colors.primaryButtonContent
-                                        )
-                                    ) {
-                                        Text("Close")
-                                    }
-                                }
-                            )
-                        }
 
                         fun openAboutExternalUrl(url: String, label: String) {
                             try {
@@ -2203,15 +2226,17 @@ fun SettingsSectionDetailScreen(
                                 icon = Icons.Outlined.PrivacyTip,
                                 iconTint = Color(0xFF22C55E),
                                 onClick = {
-                                    activeLegalDialog = "Privacy Policy" to
-                                        "Glimpse processes photos, videos, OCR text, and face recognition 100% on-device. No personal media is uploaded to cloud servers unless you explicitly connect your own cloud vault."
+                                    openAboutExternalUrl(
+                                        "https://glimpse.sudeshcreation.shop/privacy/",
+                                        "Privacy Policy"
+                                    )
                                 },
                                 trailingContent = {
                                     Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                         contentDescription = null,
                                         tint = colors.textSecondary.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             )
@@ -2221,15 +2246,17 @@ fun SettingsSectionDetailScreen(
                                 icon = Icons.Outlined.Description,
                                 iconTint = Color(0xFF60A5FA),
                                 onClick = {
-                                    activeLegalDialog = "Terms & Conditions" to
-                                        "Glimpse is provided as a local-first media gallery and assistant. You retain full ownership and control over all photos, videos, and backups stored on your device."
+                                    openAboutExternalUrl(
+                                        "https://glimpse.sudeshcreation.shop/terms/",
+                                        "Terms & Conditions"
+                                    )
                                 },
                                 trailingContent = {
                                     Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                         contentDescription = null,
                                         tint = colors.textSecondary.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             )
@@ -2239,15 +2266,17 @@ fun SettingsSectionDetailScreen(
                                 icon = Icons.Outlined.Code,
                                 iconTint = Color(0xFF818CF8),
                                 onClick = {
-                                    activeLegalDialog = "Open Source Licenses" to
-                                        "Glimpse uses Jetpack Compose, AndroidX Media3, Coil, ML Kit, ONNX Runtime, and Material Icons under their respective Apache 2.0 / MIT licenses."
+                                    openAboutExternalUrl(
+                                        "https://glimpse.sudeshcreation.shop/license/",
+                                        "Open Source Licenses"
+                                    )
                                 },
                                 trailingContent = {
                                     Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                         contentDescription = null,
                                         tint = colors.textSecondary.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             )
@@ -2612,53 +2641,7 @@ fun SettingsSectionDetailScreen(
                                     color = colors.textSecondary.copy(alpha = 0.85f)
                                 )
                             )
-                            val fullSha256 = remember(context) { readAppSignatureSha256(context) }
-                            if (fullSha256 != null) {
-                                val shortSha256 = remember(fullSha256) {
-                                    if (fullSha256.length > 20) {
-                                        "${fullSha256.take(11)}…${fullSha256.takeLast(8)}"
-                                    } else fullSha256
-                                }
-                                val copiedMsg = stringResource(R.string.about_signature_copied)
-                                val sigHaptics = LocalHapticFeedback.current
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f), CircleShape)
-                                        .border(1.dp, colors.border.copy(alpha = 0.8f), CircleShape)
-                                        .clickable {
-                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                            clipboard?.setPrimaryClip(
-                                                android.content.ClipData.newPlainText("App Signature (SHA-256)", fullSha256)
-                                            )
-                                            sigHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.about_signature_label, shortSha256),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Medium,
-                                            color = colors.textSecondary
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Outlined.ContentCopy,
-                                        contentDescription = stringResource(R.string.about_copy_signature_cd),
-                                        tint = colors.textSecondary.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "Made with ❤️ by Sudesh",
                                 style = MaterialTheme.typography.bodySmall.copy(

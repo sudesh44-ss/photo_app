@@ -9,6 +9,7 @@ import { useGitHubReleases } from "@/hooks/useGitHubReleases";
 import { LanguageProvider, useLanguage } from "@/hooks/useLanguage";
 import { ThemeProvider, useTheme } from "@/hooks/useTheme";
 import { DownloadHubModal } from "./DownloadHubModal";
+import { TestShareLinkModal } from "./TestShareLinkModal";
 import { GlimpseLogo } from "./GlimpseLogo";
 import styles from "./ColonyLanding.module.css";
 
@@ -250,43 +251,10 @@ function SiteShellInner({ children }: { children: ReactNode }) {
         device={device}
       />
 
-      {shareModalOpen && (
-        <div className={styles.modalBackdrop} onClick={() => setShareModalOpen(false)}>
-          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
-            <span className={styles.eyebrow}>Ephemeral Moment Link</span>
-            <h3 className={styles.serifHeading} style={{ fontSize: "1.9rem", marginBottom: "10px" }}>
-              Test Share Link
-            </h3>
-            <p style={{ fontSize: "0.9rem", color: "var(--text-secondary)", marginBottom: "18px" }}>
-              In Glimpse, share links use direct peer-to-peer handshakes or local QR sessions with automatic expiry—never permanent cloud storage.
-            </p>
-            <code
-              style={{
-                display: "block",
-                padding: "12px 14px",
-                borderRadius: "12px",
-                background: "var(--code-bg)",
-                fontFamily: "var(--font-mono), monospace",
-                fontSize: "0.8rem",
-                marginBottom: "18px",
-                wordBreak: "break-all",
-              }}
-            >
-              glimpse://nearby?id=demo-session&amp;ttl=300
-            </code>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
-              <button
-                type="button"
-                className={styles.btnGhost}
-                style={{ padding: "9px 18px", fontSize: "0.82rem" }}
-                onClick={() => setShareModalOpen(false)}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <TestShareLinkModal
+        open={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+      />
     </div>
   );
 }

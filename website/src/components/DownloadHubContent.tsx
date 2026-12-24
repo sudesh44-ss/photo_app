@@ -22,6 +22,24 @@ export function DownloadHubContent({ device }: DownloadHubContentProps) {
   const [guideOpen, setGuideOpen] = useState(false);
   const [showAllBuilds, setShowAllBuilds] = useState(false);
 
+  if (latestAssets.length === 0) {
+    return (
+      <div className={styles.hubWrap}>
+        <div className={styles.topBanner}>
+          <div className={styles.bannerCopy}>
+            <span className={styles.detectedPill}>
+              <span>Release {latestVersion}</span>
+            </span>
+            <h3 className={styles.bannerTitle}>APKs releasing soon</h3>
+            <p className={styles.bannerText}>
+              Signed builds for {latestVersion} are being finalized and will be available for download shortly.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const recommendedAbiId = device.ready
     ? device.recommendedAbi
     : (latestAssets.find((a) => a.recommended)?.id ?? latestAssets[0].id);

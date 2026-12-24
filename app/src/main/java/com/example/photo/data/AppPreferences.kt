@@ -658,11 +658,11 @@ class AppPreferences(private val prefs: SharedPreferences) {
     }
 
     private fun loadThemeMode(): ThemeMode {
-        val saved = prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name
+        val saved = prefs.getString(KEY_THEME_MODE, ThemeMode.LIGHT.name) ?: ThemeMode.LIGHT.name
         return try {
             ThemeMode.valueOf(saved)
         } catch (_: Exception) {
-            ThemeMode.SYSTEM
+            ThemeMode.LIGHT
         }
     }
 

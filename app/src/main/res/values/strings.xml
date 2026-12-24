@@ -35,4 +35,9 @@
     <string name="about_signature_label">SHA-256: %1$s</string>
     <string name="about_signature_copied">Signature copied</string>
     <string name="about_copy_signature_cd">Copy app SHA-256 signature</string>
+
+    <!-- Extensions Website Link -->
+    <string name="extensions_explore_online_title">Explore Extensions Online</string>
+    <string name="extensions_explore_online_subtitle">glimpse.sudeshcreation.shop/extensions</string>
+    <string name="extensions_explore_online_cd">Open Glimpse Extensions website</string>
 </resources>

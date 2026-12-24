@@ -116,10 +116,13 @@ private class PersistentThumbnailInterceptor(
                         FileOutputStream(outFile).use { fos ->
                             bitmap.compress(format, 84, fos)
                         }
-                        bitmap.recycle()
                         outFile
                     } catch (_: Exception) {
                         data.filePath.takeIf { it.isNotBlank() && File(it).exists() }?.let { File(it) } ?: data.uri
+                    } finally {
+                        if (!bitmap.isRecycled) {
+                            bitmap.recycle()
+                        }
                     }
                 } else {
                     data.filePath.takeIf { it.isNotBlank() && File(it).exists() }?.let { File(it) } ?: data.uri

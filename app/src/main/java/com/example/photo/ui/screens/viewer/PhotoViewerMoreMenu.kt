@@ -1,9 +1,15 @@
 package com.example.photo.ui.screens.viewer
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.graphics.drawable.toBitmap
+import com.example.photo.engine.extensions.ImagePluginHost
+import com.example.photo.engine.viewer.ViewerUtilities
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -481,6 +487,55 @@ fun PhotoViewerMoreMenu(
             icon = AppIcons.AboutDiagnostics,
             onClick = { onDismiss(); onImproveAnalysis() }
         )
+
+        if (!item.isVideo && !item.isRecycled) {
+            val menuContext = LocalContext.current
+            val imagePlugins = remember(expanded) {
+                if (expanded) ImagePluginHost.getInstalledImagePlugins(menuContext) else emptyList()
+            }
+            if (imagePlugins.isNotEmpty()) {
+                HorizontalDivider(color = colors.borderSubtle, modifier = Modifier.padding(vertical = 2.dp))
+                imagePlugins.forEach { plugin ->
+                    val pluginBitmap = remember(plugin.packageName, plugin.activityName) {
+                        runCatching { plugin.icon?.toBitmap(width = 64, height = 64)?.asImageBitmap() }.getOrNull()
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = plugin.label,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            if (pluginBitmap != null) {
+                                Image(
+                                    bitmap = pluginBitmap,
+                                    contentDescription = plugin.label,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoFixHigh,
+                                    contentDescription = null,
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        },
+                        colors = MenuDefaults.itemColors(textColor = colors.textPrimary),
+                        onClick = {
+                            onDismiss()
+                            val shareableUri = ViewerUtilities.resolveShareableUri(menuContext, item)
+                            ImagePluginHost.launchImagePlugin(menuContext, plugin, shareableUri)
+                        }
+                    )
+                }
+            }
+        }
 
         if (item.isRecycled) {
             HorizontalDivider(color = colors.borderSubtle)

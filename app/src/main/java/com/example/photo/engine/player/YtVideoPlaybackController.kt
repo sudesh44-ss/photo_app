@@ -405,6 +405,13 @@ class YtVideoPlaybackController(
         override fun onIsPlayingChanged(playing: Boolean) {
             val p = playerInstance
             isPlaying = if (p != null) UniversalPlayerFactory.isPlayerActivelyPlaying(p) else playing
+            if (playing && p != null) {
+                currentVideo?.let { active ->
+                    if (GlimpsePlaybackService.sharedPlayer !== p || !GlimpsePlaybackService.isMusicModeSessionActive) {
+                        syncMusicModeForegroundService(active, p)
+                    }
+                }
+            }
             if (!playing) {
                 persistCurrentProgress()
             }
@@ -625,7 +632,7 @@ class YtVideoPlaybackController(
                 val artUri = MediaSessionMetadataHelper.resolveContentArtworkUri(appContext, artFile)
                 Triple(artFile?.absolutePath, artBytes, artUri)
             }
-            if (!isMusicModeActive || currentVideo?.uri != video.uri) return@launch
+            if (currentVideo?.uri != video.uri) return@launch
             GlimpsePlaybackService.updateSessionArtwork(
                 context = appContext,
                 uriString = video.uri.toString(),

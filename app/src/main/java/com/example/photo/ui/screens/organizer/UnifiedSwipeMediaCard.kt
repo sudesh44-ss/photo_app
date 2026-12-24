@@ -205,12 +205,12 @@ fun UnifiedSwipeMediaCard(
         0f
     }
     val effectiveScale = if (isDraggingDownToFolder) {
-        (deckTransform.scale * (1f - 0.68f * downDragFraction)).coerceIn(0.30f, 1f)
+        (deckTransform.scale * (1f - 0.82f * downDragFraction)).coerceIn(0.18f, 1f)
     } else {
         deckTransform.scale
     }
     val effectiveAlpha = if (isDraggingDownToFolder) {
-        (deckTransform.alpha * (1f - ((downDragFraction - 0.12f) / 0.25f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
+        (deckTransform.alpha * (1f - (downDragFraction / 0.28f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
     } else {
         deckTransform.alpha
     }

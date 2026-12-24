@@ -349,7 +349,7 @@ class UserPreferencesRepository internal constructor(
         .map { prefs -> prefs[KEEP_SCREEN_ON_VIEWING_PHOTOS] ?: false }
 
     val autoRotateWhenViewingPhotosFlow: Flow<Boolean> = safeDataFlow
-        .map { prefs -> prefs[AUTO_ROTATE_VIEWING_PHOTOS] ?: true }
+        .map { prefs -> prefs[AUTO_ROTATE_VIEWING_PHOTOS] ?: false }
 
     val ambientLightEffectEnabledFlow: Flow<Boolean> = safeDataFlow
         .map { prefs -> prefs[AMBIENT_LIGHT_EFFECT_ENABLED] ?: true }

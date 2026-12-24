@@ -99,6 +99,24 @@ object PipController {
     ): Pair<Int, Int> = UniversalPlayerFactory.resolveClampedPipAspectRatio(videoWidth, videoHeight)
 
     /**
+     * Returns a [Rational] matching the video's true oriented proportions (including 1:1 square,
+     * 9:16 portrait, 16:9 landscape, 4:3, 4:5), clamped only to Android's legal PiP aspect range
+     * (`100:239` to `239:100`). Falls back to `16:9` when dimensions are unknown.
+     */
+    fun resolveLegalPipRational(
+        videoWidth: Int,
+        videoHeight: Int
+    ): Rational {
+        if (videoWidth <= 0 || videoHeight <= 0) return Rational(16, 9)
+        val aspect = videoWidth.toFloat() / videoHeight.toFloat()
+        return when {
+            aspect < MIN_LEGAL_PIP_ASPECT -> Rational(100, 239)
+            aspect > MAX_LEGAL_PIP_ASPECT -> Rational(239, 100)
+            else -> Rational(videoWidth, videoHeight)
+        }
+    }
+
+    /**
      * Computes the tight rendered video viewport `[left, top, right, bottom]` inside a full-bleed
      * player container so `setSourceRectHint` excludes black letterbox/pillarbox margins.
      */
@@ -163,8 +181,10 @@ object PipController {
         sourceRectHint: Rect? = null,
         autoEnterEnabled: Boolean = false
     ): PictureInPictureParams {
-        val (ratioW, ratioH) = computeClampedPipAspectRatio(videoWidth, videoHeight)
-        val ratio = Rational(ratioW, ratioH)
+        // Dynamically match the source video's true oriented aspect ratio (portrait 9:16, landscape 16:9,
+        // square 1:1, etc.), clamped strictly to Android's legal PiP bounds [100:239 .. 239:100].
+        // RESIZE_MODE_FIT stays locked inside PiP so proportions are always preserved with minimal/zero bars.
+        val ratio = resolveLegalPipRational(videoWidth, videoHeight)
 
         fun remoteAction(actionString: String, requestCode: Int, cmd: Int, iconRes: Int, title: String): RemoteAction {
             val intent = Intent(actionString)
@@ -211,13 +231,19 @@ object PipController {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(ratio)
             .setActions(actions)
-        if (sourceRectHint != null && !sourceRectHint.isEmpty) {
-            builder.setSourceRectHint(sourceRectHint)
-        }
+        // Omit setSourceRectHint and setExpandedAspectRatio on Android 12–15:
+        // On vivo Funtouch OS (Android 15), a stale/tiny sourceRectHint or an
+        // expandedAspectRatio equal to aspectRatio glitches initial PiP size and
+        // breaks SystemUI's native double-tap compact <-> expanded toggle.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(autoEnterEnabled)
             builder.setSeamlessResizeEnabled(true)
         }
+        android.util.Log.i(
+            "GlimpsePip",
+            "buildPipParams video=${videoWidth}x${videoHeight} ratio=${ratio.numerator}:${ratio.denominator} " +
+                "autoEnter=$autoEnterEnabled isPlaying=$isPlaying sourceRect=null"
+        )
         return builder.build()
     }
 }

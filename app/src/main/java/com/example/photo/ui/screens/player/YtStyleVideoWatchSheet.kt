@@ -177,6 +177,8 @@ import com.example.photo.engine.player.DubbedAudioMixer
 import com.example.photo.engine.player.DubbingProgressState
 import com.example.photo.engine.player.LiveAudioDubbingEngine
 import com.example.photo.engine.player.LocalIsInPictureInPictureMode
+import com.example.photo.engine.extensions.ExtensionPackManager
+import com.example.photo.engine.extensions.VideoTitleExtensionService
 import com.example.photo.engine.player.MediaTitleArtResolver
 import com.example.photo.engine.player.MediaTrackChoice
 import com.example.photo.engine.player.PipController
@@ -402,6 +404,18 @@ fun YtStyleVideoWatchSheet(
 
     val effectiveTitle = renamedTitlesByUri[activeVideo.uri.toString()] ?: activeVideo.filename
     val effectiveFilePath = renamedPathsByUri[activeVideo.uri.toString()] ?: activeVideo.filePath
+    val extPackManager = remember(context) { ExtensionPackManager.getInstance(context) }
+    val extPacks by extPackManager.packs.collectAsState()
+    var extensionResolvedTitle by remember(activeVideo.uri, effectiveTitle, extPacks) {
+        mutableStateOf<String?>(null)
+    }
+    LaunchedEffect(activeVideo.uri, effectiveTitle, extPacks) {
+        extensionResolvedTitle = VideoTitleExtensionService.resolveTitle(
+            context = context,
+            mediaUri = activeVideo.uri.toString(),
+            fileName = effectiveTitle
+        )
+    }
     var resolvedTitleArt by remember(activeVideo.uri, effectiveTitle) {
         mutableStateOf<ResolvedMediaTitleArt?>(null)
     }
@@ -766,16 +780,20 @@ fun YtStyleVideoWatchSheet(
                                 isPlaying = nextPlaying,
                                 isMusicModeActive = controller.isMusicModeActive
                             )
-                            mainHost.updateAutoPipConfig(allowAutoEnter) {
-                                PipController.buildPipParams(
-                                    context = context,
-                                    videoWidth = activeVideoWidth,
-                                    videoHeight = activeVideoHeight,
-                                    isPlaying = nextPlaying,
-                                    sourceRectHint = videoSurfaceBounds,
-                                    autoEnterEnabled = allowAutoEnter
-                                )
-                            }
+                            mainHost.updateAutoPipConfig(
+                                autoEnter = allowAutoEnter,
+                                paramsProvider = {
+                                    PipController.buildPipParams(
+                                        context = context,
+                                        videoWidth = activeVideoWidth,
+                                        videoHeight = activeVideoHeight,
+                                        isPlaying = nextPlaying,
+                                        sourceRectHint = videoSurfaceBounds,
+                                        autoEnterEnabled = allowAutoEnter
+                                    )
+                                },
+                                forceActionUpdate = true
+                            )
                         }
                     }
                     UniversalPlayerFactory.PIP_CMD_NEXT -> controller.playNext()
@@ -834,7 +852,9 @@ fun YtStyleVideoWatchSheet(
             if (event == Lifecycle.Event.ON_STOP) {
                 val stillInPip = latestIsInPip ||
                     (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && hostActivity?.isInPictureInPictureMode == true)
-                if (!stillInPip && !latestMusicMode && hostActivity?.isChangingConfigurations != true) {
+                val keepServiceAlive = com.example.photo.engine.player.GlimpsePlaybackService.isMusicModeSessionActive &&
+                    (player.isPlaying || player.playWhenReady)
+                if (!stillInPip && !latestMusicMode && !keepServiceAlive && hostActivity?.isChangingConfigurations != true) {
                     player.pause()
                 }
             }
@@ -846,7 +866,11 @@ fun YtStyleVideoWatchSheet(
     }
 
     LaunchedEffect(videoContainerWindowRect, activeVideoWidth, activeVideoHeight, isInPip) {
-        if (!isInPip) {
+        if (isInPip) {
+            videoSurfaceScale = 1f
+            videoSurfaceOffsetX = 0f
+            videoSurfaceOffsetY = 0f
+        } else {
             val rect = videoContainerWindowRect
             if (rect != null && !rect.isEmpty) {
                 videoSurfaceBounds = PipController.computeFittedVideoSourceRectHint(
@@ -1546,7 +1570,7 @@ fun YtStyleVideoWatchSheet(
                     factory = { ctx ->
                         UniversalPlayerFactory.inflateTexturePlayerView(
                             context = ctx,
-                            resizeMode = if (isMiniModeUi) {
+                            resizeMode = if (isMiniModeUi && !isInPip) {
                                 AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                             } else {
                                 AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -1559,7 +1583,7 @@ fun YtStyleVideoWatchSheet(
                         }
                     },
                     update = { pv ->
-                        val desiredResize = if (isMiniModeUi) {
+                        val desiredResize = if (isMiniModeUi && !isInPip) {
                             AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                         } else {
                             AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -2444,7 +2468,7 @@ fun YtStyleVideoWatchSheet(
                             }
                         }
                         Text(
-                            text = seriesEp?.episodeTitle ?: activeVideo.filename,
+                            text = extensionResolvedTitle ?: seriesEp?.episodeTitle ?: effectiveTitle,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 color = colors.textPrimary,
                                 fontWeight = FontWeight.Bold,

@@ -208,7 +208,9 @@ fun SwipeOrganizerScreen(
     var discoveredSystemNodes by remember { mutableStateOf<List<SystemFolderNode>>(emptyList()) }
     var folderRefreshToken by remember { mutableIntStateOf(0) }
     val dockFolderBounds = remember { mutableStateMapOf<String, Rect>() }
+    var dockTopInRoot by remember { mutableStateOf<Float?>(null) }
     var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var rootWidthPx by remember { mutableStateOf(0f) }
     var activeDragPointerRoot by remember { mutableStateOf<Offset?>(null) }
     var pendingDropAnim by remember { mutableStateOf<DropIntoFolderAnim?>(null) }
     val dropAnimProgress = remember { Animatable(0f) }
@@ -458,6 +460,7 @@ fun SwipeOrganizerScreen(
             .onGloballyPositioned { coords ->
                 if (coords.isAttached) {
                     rootOriginInRoot = coords.positionInRoot()
+                    rootWidthPx = coords.size.width.toFloat()
                 }
             }
     ) {
@@ -739,6 +742,7 @@ fun SwipeOrganizerScreen(
                     hoveredKey = hoveredDockFolderKey,
                     isPinnedOpen = isFolderDockPinnedOpen,
                     isDark = isDark,
+                    onDockTopPositioned = { topY -> dockTopInRoot = topY },
                     onFolderPositioned = { key, rect -> dockFolderBounds[key] = rect },
                     onNewFolderClick = {
                         pendingNewFolderItem = topCard
@@ -906,14 +910,17 @@ fun SwipeOrganizerScreen(
             activeDragPointerRoot
         }
         if (floatingItem != null && floatingCenterRoot != null) {
-            val cardW = 84.dp
-            val cardH = 108.dp
+            val cardW = 76.dp
+            val cardH = 96.dp
+            val totalOverlayH = 128.dp // badge + spacer + preview thumbnail
             val cardWPx = with(density) { cardW.toPx() }
-            val cardHPx = with(density) { cardH.toPx() }
+            val totalOverlayHPx = with(density) { totalOverlayH.toPx() }
+            val edgeMarginPx = with(density) { 12.dp.toPx() }
+            val dockClearancePx = with(density) { 10.dp.toPx() }
             val localCenter = floatingCenterRoot - rootOriginInRoot
             val downFraction = ((activeDragY - activationPx) / (thresholdPx - activationPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
             val animScale = if (dropAnim != null) {
-                (1f - dropAnimProgress.value).coerceIn(0f, 1f)
+                (1f - 0.85f * dropAnimProgress.value).coerceIn(0.15f, 1f)
             } else {
                 (0.75f + 0.25f * downFraction).coerceIn(0.75f, 1f)
             }
@@ -936,6 +943,21 @@ fun SwipeOrganizerScreen(
             } else {
                 Color.White.copy(alpha = 0.72f)
             }
+            val desiredX = localCenter.x - cardWPx * 0.5f
+            val clampedX = if (rootWidthPx > cardWPx + edgeMarginPx * 2f) {
+                desiredX.coerceIn(edgeMarginPx, rootWidthPx - cardWPx - edgeMarginPx)
+            } else {
+                desiredX
+            }
+            // While actively dragging, keep the preview cleanly ABOVE the bottom folder dock so
+            // folder icons, labels & counts are never covered or clipped near the bottom edge.
+            val desiredY = localCenter.y - totalOverlayHPx - with(density) { 18.dp.toPx() }
+            val dockTopLocal = dockTopInRoot?.let { it - rootOriginInRoot.y }
+            val overlayY = if (dropAnim == null && dockTopLocal != null) {
+                desiredY.coerceAtMost(dockTopLocal - totalOverlayHPx - dockClearancePx)
+            } else {
+                localCenter.y - totalOverlayHPx * 0.55f
+            }
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -943,8 +965,8 @@ fun SwipeOrganizerScreen(
                     .zIndex(30f)
                     .offset {
                         IntOffset(
-                            x = (localCenter.x - cardWPx * 0.5f).roundToInt(),
-                            y = (localCenter.y - cardHPx * 0.65f).roundToInt()
+                            x = clampedX.roundToInt(),
+                            y = overlayY.roundToInt()
                         )
                     }
                     .graphicsLayer {
@@ -1311,6 +1333,7 @@ private fun BottomSystemFolderDock(
     hoveredKey: String?,
     isPinnedOpen: Boolean,
     isDark: Boolean,
+    onDockTopPositioned: (Float) -> Unit,
     onFolderPositioned: (String, Rect) -> Unit,
     onNewFolderClick: () -> Unit,
     onFolderClick: (SwipeSystemFolderTarget) -> Unit,
@@ -1325,6 +1348,11 @@ private fun BottomSystemFolderDock(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) {
+                    onDockTopPositioned(coords.positionInRoot().y)
+                }
+            }
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(dockBg)
@@ -1365,7 +1393,7 @@ private fun BottomSystemFolderDock(
         Spacer(modifier = Modifier.height(6.dp))
 
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1384,6 +1412,7 @@ private fun BottomSystemFolderDock(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
+                        .zIndex(if (isHovered) 2f else 0f)
                         .width(68.dp)
                         .graphicsLayer {
                             scaleX = scale
@@ -1455,6 +1484,7 @@ private fun BottomSystemFolderDock(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
+                        .zIndex(if (isHovered) 2f else 0f)
                         .width(68.dp)
                         .graphicsLayer {
                             scaleX = scale

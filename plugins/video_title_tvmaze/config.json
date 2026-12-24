@@ -1,0 +1,6 @@
+{
+  "provider": "TVMAZE",
+  "searchUrl": "https://api.tvmaze.com/singlesearch/shows?q={query}",
+  "titleJsonPath": "name",
+  "filenameCleanRegex": "^(.*?)(?:[._ -]+[Ss]\\d{1,2}[Ee]\\d{1,2}|[._ -]+(?:19|20)\\d{2}|[._ -]+(?:480p|720p|1080p|2160p|4k|hevc|x264|x265|bluray|webrip)).*$"
+}
