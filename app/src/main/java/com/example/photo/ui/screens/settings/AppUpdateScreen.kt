@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +38,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -807,10 +810,16 @@ fun AppUpdateScreen(
     }
 }
 
-private sealed interface RichNoteBlock {
+internal sealed interface RichNoteBlock {
     data class Heading(val text: String) : RichNoteBlock
     data class Bullet(val text: String, val isSubBullet: Boolean) : RichNoteBlock
     data class Paragraph(val text: String) : RichNoteBlock
+    data class CodeBlock(val code: String) : RichNoteBlock
+    data class Table(
+        val headers: List<String>,
+        val alignments: List<TextAlign>,
+        val rows: List<List<String>>
+    ) : RichNoteBlock
 }
 
 private val APP_UPDATE_HTML_IMG_REGEX =
@@ -819,16 +828,80 @@ private val APP_UPDATE_MD_IMG_REGEX =
     """!\[.*?]\((https?://[^)\s]+)\)""".toRegex()
 private val APP_UPDATE_BR_REGEX = """<br\s*/?>""".toRegex(RegexOption.IGNORE_CASE)
 private val APP_UPDATE_HTML_TAG_REGEX = """<[^>]+>""".toRegex()
-private val APP_UPDATE_INLINE_REGEX = """\*\*(.+?)\*\*|`([^`]+)`""".toRegex()
+private val APP_UPDATE_INLINE_REGEX =
+    """`([^`]+)`|\*\*((?:(?!\*\*).)+)\*\*|(?<!\*)\*([^*\n]+)\*(?!\*)|\[([^\]]+)]\((https?://[^)\s]+)\)""".toRegex()
+private val APP_UPDATE_TABLE_SEP_CELL = """^:?-+:?$""".toRegex()
 
-private fun parseRichReleaseNotes(rawBody: String): Pair<List<RichNoteBlock>, List<String>> {
+internal fun isMarkdownTableSeparatorLine(line: String): Boolean {
+    val cells = splitMarkdownTableRow(line)
+    return cells.isNotEmpty() && cells.all { it.matches(APP_UPDATE_TABLE_SEP_CELL) }
+}
+
+internal fun splitMarkdownTableRow(line: String): List<String> {
+    val trimmed = line.trim()
+    if (!trimmed.contains('|')) return emptyList()
+    val stripped = trimmed.removePrefix("|").removeSuffix("|")
+    return stripped.split('|').map { it.trim() }
+}
+
+private fun parseColumnAlignment(separatorCell: String): TextAlign = when {
+    separatorCell.startsWith(":") && separatorCell.endsWith(":") -> TextAlign.Center
+    separatorCell.endsWith(":") -> TextAlign.End
+    else -> TextAlign.Start
+}
+
+internal fun parseRichReleaseNotes(rawBody: String): Pair<List<RichNoteBlock>, List<String>> {
     val blocks = mutableListOf<RichNoteBlock>()
     val imageUrls = mutableListOf<String>()
 
     val normalized = rawBody.replace(APP_UPDATE_BR_REGEX, "\n")
-    for (rawLine in normalized.lines()) {
+    val lines = normalized.lines()
+    var i = 0
+    while (i < lines.size) {
+        val rawLine = lines[i]
         val trimmed = rawLine.trim()
-        if (trimmed.isEmpty()) continue
+        if (trimmed.isEmpty()) {
+            i++
+            continue
+        }
+
+        // Fenced code blocks (``` ... ```)
+        if (trimmed.startsWith("```")) {
+            val codeLines = mutableListOf<String>()
+            i++
+            while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                codeLines.add(lines[i])
+                i++
+            }
+            if (i < lines.size) i++ // consume closing fence
+            if (codeLines.isNotEmpty()) {
+                blocks.add(RichNoteBlock.CodeBlock(codeLines.joinToString("\n")))
+            }
+            continue
+        }
+
+        // Markdown tables: header row | separator row (:---) | 1+ body rows
+        if (trimmed.startsWith("|") && i + 1 < lines.size && isMarkdownTableSeparatorLine(lines[i + 1])) {
+            val headers = splitMarkdownTableRow(trimmed)
+            val alignments = splitMarkdownTableRow(lines[i + 1]).map(::parseColumnAlignment)
+            val rows = mutableListOf<List<String>>()
+            i += 2
+            while (i < lines.size) {
+                val rowTrim = lines[i].trim()
+                if (!rowTrim.startsWith("|") || rowTrim.isEmpty()) break
+                val cells = splitMarkdownTableRow(rowTrim)
+                if (cells.isNotEmpty()) {
+                    rows.add(
+                        List(headers.size) { col -> cells.getOrElse(col) { "" } }
+                    )
+                }
+                i++
+            }
+            if (headers.isNotEmpty() && rows.isNotEmpty()) {
+                blocks.add(RichNoteBlock.Table(headers, alignments, rows))
+            }
+            continue
+        }
 
         val htmlImgs = APP_UPDATE_HTML_IMG_REGEX.findAll(trimmed).map { it.groupValues[1] }.toList()
         val mdImgs = APP_UPDATE_MD_IMG_REGEX.findAll(trimmed).map { it.groupValues[1] }.toList()
@@ -843,13 +916,20 @@ private fun parseRichReleaseNotes(rawBody: String): Pair<List<RichNoteBlock>, Li
             if (rest.isNotEmpty()) {
                 blocks.add(RichNoteBlock.Paragraph(rest))
             }
+            i++
             continue
         }
 
-        if (trimmed.matches("""^(-{3,}|\*{3,})$""".toRegex())) continue
+        if (trimmed.matches("""^(-{3,}|\*{3,})$""".toRegex())) {
+            i++
+            continue
+        }
 
         val cleaned = trimmed.replace(APP_UPDATE_HTML_TAG_REGEX, "").trim()
-        if (cleaned.isEmpty()) continue
+        if (cleaned.isEmpty()) {
+            i++
+            continue
+        }
 
         when {
             cleaned.startsWith("#") -> {
@@ -878,6 +958,7 @@ private fun parseRichReleaseNotes(rawBody: String): Pair<List<RichNoteBlock>, Li
                 blocks.add(RichNoteBlock.Paragraph(cleaned))
             }
         }
+        i++
     }
     return blocks to imageUrls.distinct()
 }
@@ -885,30 +966,49 @@ private fun parseRichReleaseNotes(rawBody: String): Pair<List<RichNoteBlock>, Li
 private fun formatInlineMarkdown(
     text: String,
     boldColor: Color,
-    codeBgColor: Color
+    codeBgColor: Color,
+    baseBold: Boolean = false
 ): AnnotatedString = buildAnnotatedString {
     var cursor = 0
     for (match in APP_UPDATE_INLINE_REGEX.findAll(text)) {
         if (match.range.first > cursor) {
             append(text.substring(cursor, match.range.first))
         }
-        val boldGroup = match.groups[1]?.value
-        val codeGroup = match.groups[2]?.value
+        val codeGroup = match.groups[1]?.value
+        val boldGroup = match.groups[2]?.value
+        val italicGroup = match.groups[3]?.value
+        val linkLabel = match.groups[4]?.value
         when {
-            boldGroup != null -> {
-                pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor))
-                append(boldGroup)
-                pop()
-            }
             codeGroup != null -> {
                 pushStyle(
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
                         background = codeBgColor,
-                        color = boldColor
+                        color = boldColor,
+                        fontWeight = if (baseBold) FontWeight.Bold else FontWeight.Medium
                     )
                 )
                 append(" $codeGroup ")
+                pop()
+            }
+            boldGroup != null -> {
+                pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor))
+                append(formatInlineMarkdown(boldGroup, boldColor, codeBgColor, baseBold = true))
+                pop()
+            }
+            italicGroup != null -> {
+                pushStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
+                append(formatInlineMarkdown(italicGroup, boldColor, codeBgColor, baseBold = baseBold))
+                pop()
+            }
+            linkLabel != null -> {
+                pushStyle(
+                    SpanStyle(
+                        color = boldColor,
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
+                    )
+                )
+                append(linkLabel)
                 pop()
             }
         }
@@ -916,6 +1016,97 @@ private fun formatInlineMarkdown(
     }
     if (cursor < text.length) {
         append(text.substring(cursor))
+    }
+}
+
+@Composable
+private fun MarkdownTableCard(
+    table: RichNoteBlock.Table,
+    boldColor: Color,
+    textColor: Color,
+    codeBg: Color
+) {
+    val colors = LocalAppColors.current
+    val headerBg = if (colors.isDark) Color(0x1EFFFFFF) else Color(0x0D000000)
+    val useHorizontalScroll = table.headers.size > 3
+    val colWeights = remember(table.headers) {
+        if (table.headers.size == 2) listOf(1.15f, 1f) else List(table.headers.size) { 1f }
+    }
+
+    val tableContent: @Composable () -> Unit = {
+        Column(modifier = if (useHorizontalScroll) Modifier else Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(headerBg)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                table.headers.forEachIndexed { colIndex, header ->
+                    val align = table.alignments.getOrElse(colIndex) { TextAlign.Start }
+                    val cellMod = if (useHorizontalScroll) {
+                        Modifier.width(150.dp).padding(end = 8.dp)
+                    } else {
+                        Modifier.weight(colWeights[colIndex]).padding(end = 8.dp)
+                    }
+                    Text(
+                        text = formatInlineMarkdown(header, boldColor, codeBg, baseBold = true),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = boldColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = align
+                        ),
+                        modifier = cellMod
+                    )
+                }
+            }
+            table.rows.forEach { row ->
+                HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    row.forEachIndexed { colIndex, cell ->
+                        val align = table.alignments.getOrElse(colIndex) { TextAlign.Start }
+                        val cellMod = if (useHorizontalScroll) {
+                            Modifier.width(150.dp).padding(end = 8.dp)
+                        } else {
+                            Modifier.weight(colWeights[colIndex]).padding(end = 8.dp)
+                        }
+                        Text(
+                            text = formatInlineMarkdown(cell, boldColor, codeBg),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = textColor,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                textAlign = align
+                            ),
+                            modifier = cellMod
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceElevated.copy(alpha = 0.55f))
+            .border(1.dp, colors.border.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+    ) {
+        if (useHorizontalScroll) {
+            Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                tableContent()
+            }
+        } else {
+            tableContent()
+        }
     }
 }
 
@@ -956,7 +1147,7 @@ private fun RichReleaseNotesContent(rawNotes: String) {
             when (block) {
                 is RichNoteBlock.Heading -> {
                     Text(
-                        text = block.text,
+                        text = formatInlineMarkdown(block.text, colors.textPrimary, codeBg, baseBold = true),
                         style = MaterialTheme.typography.titleSmall.copy(
                             color = colors.textPrimary,
                             fontSize = 15.sp,
@@ -1003,6 +1194,36 @@ private fun RichReleaseNotesContent(rawNotes: String) {
                             fontSize = 13.sp,
                             lineHeight = 19.sp
                         )
+                    )
+                }
+                is RichNoteBlock.CodeBlock -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(codeBg)
+                            .border(1.dp, colors.border.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = block.code,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                color = colors.textPrimary,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp
+                            )
+                        )
+                    }
+                }
+                is RichNoteBlock.Table -> {
+                    MarkdownTableCard(
+                        table = block,
+                        boldColor = colors.textPrimary,
+                        textColor = colors.textSecondary,
+                        codeBg = codeBg
                     )
                 }
             }

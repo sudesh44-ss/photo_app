@@ -63,6 +63,7 @@ object ScreenBackStackCodec {
         Screen.BlurryPhotos -> "BLURRY"
         Screen.LargeVideos -> "LARGE_VIDEOS"
         Screen.SavedNotes -> "SAVED_NOTES"
+        Screen.Gifs -> "GIFS"
         Screen.PhotosViewSettings -> "SET_PHOTOS_VIEW"
         Screen.PhotoGridPlaybackSettings -> "SET_GRID_PLAYBACK"
         Screen.MemoriesSettings -> "SET_MEMORIES"
@@ -169,6 +170,7 @@ object ScreenBackStackCodec {
             "BLURRY" -> Screen.BlurryPhotos
             "LARGE_VIDEOS" -> Screen.LargeVideos
             "SAVED_NOTES" -> Screen.SavedNotes
+            "GIFS" -> Screen.Gifs
             "SET_PHOTOS_VIEW" -> Screen.PhotosViewSettings
             "SET_GRID_PLAYBACK" -> Screen.PhotoGridPlaybackSettings
             "SET_MEMORIES" -> Screen.MemoriesSettings

@@ -246,7 +246,7 @@ fun MomentsScreen(
                     try {
                         context.startActivity(scanIntent)
                     } catch (_: Exception) {
-                        Toast.makeText(context, "Point your camera at a Glimpse Moment QR (glimpse.app/m/...)", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Point your camera at a Glimpse Moment QR (glimpse.sudeshcreation.shop/s/...)", Toast.LENGTH_SHORT).show()
                     }
                 },
                 contentDescription = "Scan Moment QR"

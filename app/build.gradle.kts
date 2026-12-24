@@ -51,8 +51,8 @@ android {
         applicationId = "com.example.photo"
         minSdk = 24
         targetSdk = 37
-        versionCode = 8
-        versionName = "7.1"
+        versionCode = 9
+        versionName = "7.2"
 
         val builtInTmdbToken = (localProperties.getProperty("TMDB_READ_TOKEN")
             ?: System.getenv("TMDB_READ_TOKEN")
@@ -81,8 +81,8 @@ android {
         abi {
             isEnable = !isBuildingBundle
             reset()
-            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-            isUniversalApk = true
+            include("arm64-v8a")
+            isUniversalApk = false
         }
     }
 
@@ -144,6 +144,8 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
+    implementation("io.coil-kt:coil-gif:2.7.0")
+    implementation("io.coil-kt:coil-svg:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.biometric:biometric:1.1.0")

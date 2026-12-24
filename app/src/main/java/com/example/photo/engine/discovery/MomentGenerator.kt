@@ -35,7 +35,10 @@ data class CuratedMoment(
         get() = customTitle?.takeIf { it.isNotBlank() } ?: "Add a title"
 
     val shareLinkUrl: String
-        get() = "https://glimpse.app/m/${shareToken?.takeIf { it.isNotBlank() } ?: momentId}"
+        get() = com.example.photo.engine.share.MomentShareProtocol.buildAppLinkUrl(
+            sessionId = momentId.toString(),
+            token = shareToken?.takeIf { it.isNotBlank() } ?: momentId.toString()
+        )
 }
 
 data class CandidateDayCluster(

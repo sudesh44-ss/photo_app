@@ -28,21 +28,36 @@ export const viewport: Viewport = {
   themeColor: "#f1eadc",
 };
 
+const OG_IMAGE_URL = "https://glimpse.sudeshcreation.shop/images/link_preview.png";
+
 export const metadata: Metadata = {
-  title: "Glimpse — AI that works inside your phone",
+  metadataBase: new URL("https://glimpse.sudeshcreation.shop"),
+  title: "Glimpse — Private Offline Photo & Screenshot Organizer",
   description:
-    "Glimpse organizes your photos, screenshots, and receipts 100% locally on Android—with zero cloud uploads. Download Multi-ABI v2.0.0 release APKs directly.",
+    "Glimpse organizes your photos, screenshots, and receipts 100% locally on Android—with zero cloud uploads. On-device OCR, face clustering, space manager, and encrypted vault.",
   openGraph: {
-    title: "Glimpse — AI Media Vault",
+    title: "Glimpse — Private Offline Photo & Screenshot Organizer",
     description:
       "What if your gallery worked 100% offline? On-device OCR, face clustering, space manager, and encrypted vault for Android.",
+    url: "https://glimpse.sudeshcreation.shop/",
+    siteName: "Glimpse",
     type: "website",
+    images: [
+      {
+        url: OG_IMAGE_URL,
+        width: 1425,
+        height: 730,
+        type: "image/png",
+        alt: "Glimpse — Private Offline Photo & Screenshot Organizer",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Glimpse — AI Media Vault",
+    title: "Glimpse — Private Offline Photo & Screenshot Organizer",
     description:
       "100% On-Device AI, Zero Cloud Uploads, and warm editorial design for Android.",
+    images: [OG_IMAGE_URL],
   },
 };
 

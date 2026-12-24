@@ -1223,9 +1223,14 @@ class FaceClusteringEngine(
         return vec
     }
 
-    private suspend fun detectFacesSuspend(bitmap: Bitmap): List<Face> =
-        suspendCancellableCoroutine { cont ->
-            val input = InputImage.fromBitmap(bitmap, 0)
+    private suspend fun detectFacesSuspend(bitmap: Bitmap): List<Face> {
+        val safeCopy = try {
+            bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, false)
+        } catch (_: Throwable) {
+            return emptyList()
+        } ?: return emptyList()
+        return suspendCancellableCoroutine { cont ->
+            val input = InputImage.fromBitmap(safeCopy, 0)
             faceDetector.process(input)
                 .addOnSuccessListener { faces ->
                     if (cont.isActive) cont.resume(faces)
@@ -1233,7 +1238,11 @@ class FaceClusteringEngine(
                 .addOnFailureListener {
                     if (cont.isActive) cont.resume(emptyList())
                 }
+                .addOnCompleteListener {
+                    if (!safeCopy.isRecycled) safeCopy.recycle()
+                }
         }
+    }
 
     private suspend fun measureFaceBoxOcrMetrics(bitmap: Bitmap, box: PixelBox): OcrBoxMetrics {
         val left = box.left.roundToInt().coerceIn(0, (bitmap.width - 1).coerceAtLeast(0))
@@ -1248,29 +1257,28 @@ class FaceClusteringEngine(
         } catch (_: Throwable) {
             return OcrBoxMetrics()
         }
-        return try {
-            suspendCancellableCoroutine { cont ->
-                val input = InputImage.fromBitmap(cropBitmap, 0)
-                textRecognizer.process(input)
-                    .addOnSuccessListener { result ->
-                        val boxes = result.textBlocks.mapNotNull { block ->
-                            block.boundingBox?.let { r ->
-                                PixelBox(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
-                            }
+        return suspendCancellableCoroutine { cont ->
+            val input = InputImage.fromBitmap(cropBitmap, 0)
+            textRecognizer.process(input)
+                .addOnSuccessListener { result ->
+                    val boxes = result.textBlocks.mapNotNull { block ->
+                        block.boundingBox?.let { r ->
+                            PixelBox(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
                         }
-                        val ratio = HighPrecisionFaceEngine.computeOcrBlockOverlapRatio(
-                            faceBox = PixelBox(0f, 0f, cropW.toFloat(), cropH.toFloat()),
-                            textBoxes = boxes
-                        )
-                        val wordCount = RealHumanFaceValidator.countOcrWords(result.text)
-                        if (cont.isActive) cont.resume(OcrBoxMetrics(ratio, wordCount))
                     }
-                    .addOnFailureListener {
-                        if (cont.isActive) cont.resume(OcrBoxMetrics())
-                    }
-            }
-        } finally {
-            if (!cropBitmap.isRecycled) cropBitmap.recycle()
+                    val ratio = HighPrecisionFaceEngine.computeOcrBlockOverlapRatio(
+                        faceBox = PixelBox(0f, 0f, cropW.toFloat(), cropH.toFloat()),
+                        textBoxes = boxes
+                    )
+                    val wordCount = RealHumanFaceValidator.countOcrWords(result.text)
+                    if (cont.isActive) cont.resume(OcrBoxMetrics(ratio, wordCount))
+                }
+                .addOnFailureListener {
+                    if (cont.isActive) cont.resume(OcrBoxMetrics())
+                }
+                .addOnCompleteListener {
+                    if (!cropBitmap.isRecycled) cropBitmap.recycle()
+                }
         }
     }
 
@@ -2015,19 +2023,28 @@ class FaceClusteringEngine(
                     .setMinFaceSize(FaceRescanHelper.RESCAN_MIN_FACE_SIZE)
                     .build()
             )
-            val detectedFaces = try {
-                val input = InputImage.fromBitmap(bitmap, 0)
-                suspendCancellableCoroutine<List<com.google.mlkit.vision.face.Face>> { cont ->
-                    detector.process(input)
-                        .addOnSuccessListener { faces ->
-                            if (cont.isActive) cont.resume(faces) {}
-                        }
-                        .addOnFailureListener {
-                            if (cont.isActive) cont.resume(emptyList()) {}
-                        }
-                }
-            } finally {
+            val safeCopy = try {
+                bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, false)
+            } catch (_: Throwable) {
                 runCatching { detector.close() }
+                return@withContext 0
+            } ?: run {
+                runCatching { detector.close() }
+                return@withContext 0
+            }
+            val detectedFaces = suspendCancellableCoroutine<List<com.google.mlkit.vision.face.Face>> { cont ->
+                val input = InputImage.fromBitmap(safeCopy, 0)
+                detector.process(input)
+                    .addOnSuccessListener { faces ->
+                        if (cont.isActive) cont.resume(faces) {}
+                    }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(emptyList()) {}
+                    }
+                    .addOnCompleteListener {
+                        if (!safeCopy.isRecycled) safeCopy.recycle()
+                        runCatching { detector.close() }
+                    }
             }
             if (detectedFaces.isEmpty()) return@withContext 0
 

@@ -15,7 +15,7 @@ import java.util.UUID
 
 /**
  * Manages a temporary Moment share session's identity (`sessionId` + one-time `sessionToken`),
- * share URL (`https://glimpse.app/m/<sessionId>?t=<token>`), and the **5-minute (300s) expiry timer**.
+ * share URL (`https://glimpse.sudeshcreation.shop/s/<sessionId>#k=<token>`), and the **5-minute (300s) expiry timer**.
  *
  * Rules:
  * - While status is `WAITING_FOR_SCAN`, the countdown ticks from `300 -> 0`.

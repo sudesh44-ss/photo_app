@@ -796,6 +796,32 @@ export const GLIMPSE_FEATURES: readonly GlimpseFeature[] = [
     ],
   },
   {
+    id: "extensive-media-format-support",
+    title: "Extensive Media Format Support",
+    category: "Viewing & Reels",
+    badge: "Media Engine",
+    summary:
+      "Browse and play a wide range of local image, video, and audio formats offline — with clear hardware/software decoding fallback and honest device-capability awareness.",
+    whatItIs:
+      "Glimpse combines Android platform decoders, Coil image extensions (GIF, SVG), custom image decoders (ICO, TIFF/TIF, Camera RAW preview fallback), Media3/ExoPlayer 1.5.0, and Jellyfin's FFmpeg audio decoder extension so everyday photos, animations, vector files, and videos open right on your device.",
+    howItWorks: [
+      "Images — Verified: JPG, JPEG, PNG (with transparency), static WebP, BMP, ICO (PNG & 24/32-bit DIB entries), and TIFF/TIF (Uncompressed, LZW, Deflate, PackBits, multi-strip, and orientation tag). Experimental (pending physical-device check): animated GIF (ImageDecoder/GifDecoder) and vector SVG (SvgDecoder). Device-dependent: HEIC/HEIF (Android 9+), AVIF (Android 12+), and native DNG. Limited (embedded-JPEG preview only, not full sensor demosaic): CR2, CR3, NEF, ARW, ORF, RW2, RAF, and PEF.",
+      "Video — Core containers (Media3/ExoPlayer 1.5.0 with hardware-first decoding and software fallback): MP4, MKV, MOV, WebM, 3GP, TS/M2TS, and FLV covering H.264/AVC, H.265/HEVC, VP8, VP9, and software-decoded AV1 (Device-dependent). Legacy containers (AVI, MPEG/MPG, VOB, OGG/OGM, ASF/WMV, RM/RMVB, MXF) and legacy codecs (MPEG-1/2, MPEG-4 Part 2, DivX, Xvid, Theora, MJPEG, H.263) are Device-dependent or Unsupported depending on platform codecs.",
+      "Audio — Platform + Jellyfin Media3 FFmpeg audio extension: MP3, AAC, FLAC, WAV, OGG, Opus, Vorbis, AC3, E-AC3, DTS, ALAC, and WMA (profile availability may be Device-dependent).",
+    ],
+    howToUse: [
+      "Open photos, animated GIFs, SVGs, icons, or camera RAW files directly from your folders — EXIF orientation and transparency are preserved automatically.",
+      "Play local MP4, MKV, or WebM videos with automatic hardware-first decoding; if a format or codec isn't supported on your device, Glimpse falls back safely instead of crashing.",
+      "Use YT Mode's audio track selector and playback settings to switch between embedded audio streams and decoder modes when needed.",
+    ],
+    highlights: [
+      "Images: JPG, JPEG, PNG, WebP, animated GIF, BMP, SVG, ICO, TIFF/TIF; HEIC/HEIF (Android 9+), AVIF (Android 12+); DNG & RAW embedded-JPEG previews (CR2, CR3, NEF, ARW, ORF, RW2, RAF, PEF).",
+      "Video (Core): MP4, MKV, MOV, WebM, 3GP, TS/M2TS, FLV — H.264, HEVC, VP8, VP9 (HW/SW), AV1 (SW on devices without HW AV1). Legacy containers (AVI, MPEG/MPG, VOB, OGG, ASF/WMV, RM/RMVB, MXF) depend on available platform codecs.",
+      "Audio: MP3, AAC, FLAC, WAV, OGG, Opus, Vorbis, AC3, E-AC3, DTS, ALAC, WMA via platform + Media3 FFmpeg audio extension.",
+      "Offline-first and honest about hardware limits: no fake HDR claims on SDR displays, and graceful error handling for unsupported or corrupted files.",
+    ],
+  },
+  {
     id: "localization",
     title: "Multi-Language Support (20 Languages)",
     category: "Customization",

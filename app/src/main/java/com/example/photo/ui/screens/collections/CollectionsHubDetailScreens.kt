@@ -1,6 +1,7 @@
 package com.example.photo.ui.screens.collections
 
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.GifBox
 import androidx.compose.material.icons.rounded.StickyNote2
 
 import android.graphics.Bitmap
@@ -395,6 +396,8 @@ fun CollectionsSectionSeeAllScreen(
     largeVideosTotalBytes: Long = 0L,
     onNavigateToSavedNotes: () -> Unit = {},
     savedNotesCount: Int = 0,
+    onNavigateToGifs: () -> Unit = {},
+    gifsCount: Int = 0,
     onPersonClick: (PersonCluster) -> Unit,
     onPlaceClick: (PlaceCluster) -> Unit,
     onDocumentClick: (DocumentGroup) -> Unit,
@@ -549,6 +552,17 @@ fun CollectionsSectionSeeAllScreen(
                             accentColor = Color(0xFF2DD4BF),
                             lightIconTint = Color(0xFF0D9488),
                             onClick = onNavigateToSavedNotes
+                        )
+                    }
+                    item(key = "see_all_gifs") {
+                        SmartSystemCollectionCard(
+                            title = "GIFs",
+                            subtitle = "Animated GIF images",
+                            itemCount = gifsCount,
+                            icon = Icons.Rounded.GifBox,
+                            accentColor = Color(0xFFF472B6),
+                            lightIconTint = Color(0xFFDB2777),
+                            onClick = onNavigateToGifs
                         )
                     }
                 }

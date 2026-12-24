@@ -82,8 +82,30 @@ object VideoTitleExtensionService {
 
         if (fetchedTitle != null) {
             prefs.edit().putString(key, fetchedTitle).apply()
+            return@withContext fetchedTitle
         }
-        fetchedTitle
+
+        // Fallback to clean local display title when TVMaze misses (e.g., YouTube series)
+        val localCleaned = formatCleanLocalTitle(fileName)
+        Log.d(TAG, "TVMaze miss for raw='$fileName'; using local cleaned='$localCleaned'")
+        localCleaned
+    }
+
+    internal fun formatCleanLocalTitle(rawFileName: String): String? {
+        val withoutExt = rawFileName.substringBeforeLast('.', rawFileName)
+        val cleaned = withoutExt
+            .substringBefore('|')
+            .substringBefore('｜') // fullwidth pipe used by YTDLnis
+            .replace(Regex("\\[[^\\]]*]"), " ")
+            .replace(Regex("(?i)\\b(?:480p|720p|1080p|1440p|2160p|4k|8k|hdr|hdr10|hevc|x264|x265|av1|vp9|bluray|webrip|web-dl|hdrip)\\b"), " ")
+            .replace('.', ' ')
+            .replace('_', ' ')
+            .replace('：', ':')
+            .replace(Regex("\\s*:\\s*"), " : ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trimEnd(':', '-', ' ')
+        return cleaned.takeIf { it.isNotBlank() && it != withoutExt.trim() } ?: cleaned.takeIf { it.isNotBlank() }
     }
 
     internal fun buildQueryCandidates(rawFileName: String, regexPattern: String): List<String> {

@@ -99,14 +99,26 @@ object MediaSessionMetadataHelper {
         }
 
         val bitmap = extractRawArtworkBitmap(context, mediaUri) ?: return null to null
-        val square = cropAndScaleSquare(bitmap, MAX_ARTWORK_DIM_PX)
-        if (square !== bitmap) bitmap.recycle()
-
-        val jpegBytes = ByteArrayOutputStream().use { out ->
-            square.compress(Bitmap.CompressFormat.JPEG, 88, out)
-            out.toByteArray()
+        val square = try {
+            cropAndScaleSquare(bitmap, MAX_ARTWORK_DIM_PX)
+        } catch (t: Throwable) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            throw t
         }
-        square.recycle()
+        if (square !== bitmap && !bitmap.isRecycled) {
+            bitmap.recycle()
+        }
+
+        val jpegBytes = try {
+            ByteArrayOutputStream().use { out ->
+                square.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                out.toByteArray()
+            }
+        } finally {
+            if (!square.isRecycled) {
+                square.recycle()
+            }
+        }
 
         runCatching {
             FileOutputStream(targetFile).use { fos -> fos.write(jpegBytes) }

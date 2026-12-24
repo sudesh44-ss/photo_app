@@ -9,6 +9,9 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
 import coil.ImageLoader
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
+import coil.decode.SvgDecoder
 import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.intercept.Interceptor
@@ -260,10 +263,17 @@ object AppImageLoader {
             }
             .components {
                 add(PersistentThumbnailInterceptor(context))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    add(ImageDecoderDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
+                add(SvgDecoder.Factory())
+                add(ExtendedImageDecoderFactory())
                 add(VideoFrameDecoder.Factory())
                 add(com.example.photo.engine.cloud.B2StreamFetcher.Factory(context))
             }
-            .bitmapConfig(Bitmap.Config.RGB_565)
+            .allowRgb565(true)
             .allowHardware(true)
             .crossfade(false)
             .respectCacheHeaders(false)

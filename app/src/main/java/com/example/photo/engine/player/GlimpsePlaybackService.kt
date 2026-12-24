@@ -56,6 +56,7 @@ class GlimpsePlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var attachedListenerPlayer: Player? = null
     private var hasPromotedForeground: Boolean = false
+    private var lastSyncedArtworkUri: String? = null
 
     private val playerSyncListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -239,6 +240,55 @@ class GlimpsePlaybackService : MediaSessionService() {
                 positionMs = pos,
                 isPlaying = explicitPlaying
             )
+            val missingArtwork = lastSyncedArtworkUri != uriStr ||
+                NanoPlaybackStateStore.loadSnapshot(this).artworkFilePath.isNullOrBlank()
+            if (missingArtwork && (meta?.artworkData == null || meta.artworkData!!.isEmpty())) {
+                lastSyncedArtworkUri = uriStr
+                val mediaUri = currentItem?.localConfiguration?.uri
+                if (mediaUri != null) {
+                    serviceScope.launch {
+                        val (artFile, artBytes) = withContext(Dispatchers.IO) {
+                            MediaSessionMetadataHelper.extractAndCacheArtwork(
+                                this@GlimpsePlaybackService,
+                                mediaUri
+                            )
+                        }
+                        if (artFile != null && artBytes != null && lastSyncedArtworkUri == uriStr) {
+                            NanoPlaybackStateStore.updateActiveTrack(
+                                context = this@GlimpsePlaybackService,
+                                uriString = uriStr,
+                                title = title,
+                                artist = artist,
+                                durationMs = player.duration.coerceAtLeast(dur),
+                                positionMs = player.currentPosition.coerceAtLeast(pos),
+                                isPlaying = player.isPlaying,
+                                artworkFilePath = artFile.absolutePath
+                            )
+                            val artUri = MediaSessionMetadataHelper.resolveContentArtworkUri(
+                                this@GlimpsePlaybackService,
+                                artFile
+                            )
+                            val activeItem = player.currentMediaItem
+                            if (activeItem != null &&
+                                (activeItem.localConfiguration?.uri?.toString() ?: activeItem.mediaId) == uriStr
+                            ) {
+                                val updatedMeta = activeItem.mediaMetadata.buildUpon()
+                                    .setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                                    .apply { if (artUri != null) setArtworkUri(artUri) }
+                                    .build()
+                                val updatedItem = activeItem.buildUpon().setMediaMetadata(updatedMeta).build()
+                                runCatching {
+                                    player.replaceMediaItem(player.currentMediaItemIndex, updatedItem)
+                                }
+                            }
+                            NanoMusicWidgetUpdater.requestUpdate(this@GlimpsePlaybackService)
+                            mediaSession?.let { sess ->
+                                runCatching { onUpdateNotification(sess, false) }
+                            }
+                        }
+                    }
+                }
+            }
         } else {
             NanoPlaybackStateStore.updatePlaybackState(
                 context = this,

@@ -1342,10 +1342,11 @@ class YtVideoPlaybackController(
         )
         activeSourceSignature = sig
         val shortEdge = if (video.width > 0 && video.height > 0) minOf(video.width, video.height) else 0
+        val actualFps = playerInstance?.videoFormat?.frameRate?.takeIf { it > 0f } ?: 30f
         lagSuggestion = playbackHealthMonitor.startSession(
             mediaKey = sig,
             effectiveHeightPx = shortEdge,
-            sourceFps = 30f,
+            sourceFps = actualFps,
             isProxyActive = false
         )
         currentVideo = video
@@ -1403,7 +1404,7 @@ class YtVideoPlaybackController(
                         refreshTelemetrySnapshot()
                     }
                 }
-                delay(250L)
+                delay(if (p?.isPlaying == true) 400L else 600L)
             }
         }
     }

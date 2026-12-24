@@ -190,8 +190,8 @@ object BurstStackManager {
                         detector.process(InputImage.fromBitmap(bmp, 0))
                             .addOnSuccessListener { list -> if (cont.isActive) cont.resume(list) }
                             .addOnFailureListener { if (cont.isActive) cont.resume(emptyList()) }
+                            .addOnCompleteListener { if (!bmp.isRecycled) bmp.recycle() }
                     }
-                    if (!bmp.isRecycled) bmp.recycle()
 
                     val eyeVals = faces.mapNotNull { face ->
                         val l = face.leftEyeOpenProbability

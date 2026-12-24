@@ -113,6 +113,8 @@ import com.example.photo.ui.screens.collections.BlurryPhotosScreen
 import com.example.photo.ui.screens.collections.FailedImagesScreen
 import com.example.photo.ui.screens.collections.LargeVideosHelper
 import com.example.photo.ui.screens.collections.LargeVideosScreen
+import com.example.photo.ui.screens.collections.GifsCollectionHelper
+import com.example.photo.ui.screens.collections.GifsScreen
 import com.example.photo.ui.screens.collections.SavedNotesScreen
 import com.example.photo.engine.db.dao.MediaAnnotationDao
 import com.example.photo.engine.db.dao.SavedNoteEntry
@@ -923,6 +925,29 @@ fun PhotoAppContent(viewModel: MainViewModel) {
         Unit
     }
 
+    var showSpecialModePopup by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        com.example.photo.engine.notifications.PlayfulNotificationPrefs.recordAppOpen(context)
+        if (com.example.photo.engine.notifications.PlayfulNotificationPrefs.isPlayfulEnabled(context)) {
+            com.example.photo.engine.notifications.PlayfulReminderWorker.schedule(context)
+        }
+        if (com.example.photo.engine.notifications.PlayfulNotificationPrefs.shouldShowSpecialModePopup(context)) {
+            showSpecialModePopup = true
+        }
+    }
+    if (showSpecialModePopup) {
+        com.example.photo.engine.notifications.SpecialModeOptInDialog(
+            onTurnOn = {
+                com.example.photo.engine.notifications.PlayfulNotificationPrefs.onSpecialPopupAccepted(context)
+                showSpecialModePopup = false
+            },
+            onMaybeLater = {
+                com.example.photo.engine.notifications.PlayfulNotificationPrefs.onSpecialPopupDismissed(context)
+                showSpecialModePopup = false
+            }
+        )
+    }
+
     LaunchedEffect(currentTab, activeGoogleAccount?.subId, isOnline) {
         if (currentTab == MainTab.PHOTOS && isOnline) {
             viewModel.refreshActiveCloudAccount(refreshUrls = true)
@@ -1676,6 +1701,8 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                                 largeVideosTotalBytes = videos.filter { it.sizeBytes >= LargeVideosHelper.DEFAULT_CARD_THRESHOLD_BYTES }.sumOf { it.sizeBytes },
                                 onNavigateToSavedNotes = { viewModel.navigateTo(Screen.SavedNotes) },
                                 savedNotesCount = savedNotesCount,
+                                onNavigateToGifs = { viewModel.navigateTo(Screen.Gifs) },
+                                gifsCount = remember(allItems) { GifsCollectionHelper.filterGifItems(allItems).size },
                                 onCreateCollection = { name, desc -> viewModel.repository.createCollection(name, desc) },
                                 onCreateCollectionWithItems = { name, desc, ids ->
                                     viewModel.createCollectionWithItems(name, desc, ids)
@@ -2182,6 +2209,14 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                         viewModel.openViewer(img.id, ctx)
                     },
                     onVideoClick = openVideoItem
+                )
+
+                is Screen.Gifs -> GifsScreen(
+                    allImages = allItems,
+                    onBackClick = { viewModel.navigateBack() },
+                    onImageClick = { img, ctx ->
+                        viewModel.openViewer(img.id, ctx)
+                    }
                 )
 
                 is Screen.PhotosViewSettings,
@@ -2896,6 +2931,8 @@ fun PhotoAppContent(viewModel: MainViewModel) {
                             largeVideosTotalBytes = videos.filter { it.sizeBytes >= LargeVideosHelper.DEFAULT_CARD_THRESHOLD_BYTES }.sumOf { it.sizeBytes },
                             onNavigateToSavedNotes = { viewModel.navigateTo(Screen.SavedNotes) },
                             savedNotesCount = savedNotesCount,
+                            onNavigateToGifs = { viewModel.navigateTo(Screen.Gifs) },
+                            gifsCount = remember(allItems) { GifsCollectionHelper.filterGifItems(allItems).size },
                             onPersonClick = { person -> viewModel.navigateTo(Screen.PersonDetail(person.personId)) },
                             onPlaceClick = { place -> viewModel.navigateTo(Screen.PlaceDetail(place.id, place.name)) },
                             onDocumentClick = { doc -> viewModel.navigateTo(Screen.DocumentDetail(doc.id, doc.title)) },

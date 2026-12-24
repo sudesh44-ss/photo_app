@@ -45,6 +45,9 @@ class ScanCoordinator private constructor(private val context: Context) {
     @Volatile
     private var accumulatedElapsedMs: Long = 0L
 
+    @Volatile
+    private var userRequestedCancel: Boolean = false
+
     private fun currentSessionElapsedMs(): Long {
         val start = activeSegmentStartMs
         return if (start > 0L) {
@@ -81,7 +84,8 @@ class ScanCoordinator private constructor(private val context: Context) {
             return
         }
 
-        // Clear any leftover pause state from an earlier session and reset the session timer
+        // Clear any leftover pause/cancel state from an earlier session and reset the session timer
+        userRequestedCancel = false
         preferences.setScanPausedByUser(false)
         repository.clearPauseForNewScan()
         accumulatedElapsedMs = 0L
@@ -223,14 +227,22 @@ class ScanCoordinator private constructor(private val context: Context) {
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                val idleInfo = repository.scanProgress.value.copy(
-                    state = ScanState.INITIAL,
-                    elapsedMillis = currentSessionElapsedMs(),
-                    statusMessage = "Ready to scan device • 100% On-device & private",
-                    errorMessage = null
-                )
-                repository.setScanProgress(idleInfo)
-                preferences.saveScanProgress(idleInfo)
+                if (userRequestedCancel) {
+                    val idleInfo = repository.scanProgress.value.copy(
+                        state = ScanState.INITIAL,
+                        elapsedMillis = currentSessionElapsedMs(),
+                        statusMessage = "Ready to scan device • 100% On-device & private",
+                        errorMessage = null
+                    )
+                    repository.setScanProgress(idleInfo)
+                    preferences.saveScanProgress(idleInfo)
+                } else {
+                    // OS/service cancellation: preserve checkpoint progress & RUNNING state so resume picks up here.
+                    val checkpoint = repository.scanProgress.value.copy(
+                        elapsedMillis = currentSessionElapsedMs()
+                    )
+                    preferences.saveScanProgress(checkpoint)
+                }
                 throw e
             } catch (e: Exception) {
                 android.util.Log.e("ScanCoordinator", "Error during scan pipeline execution", e)
@@ -259,6 +271,7 @@ class ScanCoordinator private constructor(private val context: Context) {
     }
 
     fun resumeScan() {
+        userRequestedCancel = false
         preferences.setScanPausedByUser(false)
         val savedElapsed = maxOf(accumulatedElapsedMs, repository.scanProgress.value.elapsedMillis).coerceAtLeast(0L)
         accumulatedElapsedMs = savedElapsed
@@ -274,6 +287,7 @@ class ScanCoordinator private constructor(private val context: Context) {
     }
 
     fun cancelScan() {
+        userRequestedCancel = true
         preferences.setScanPausedByUser(false)
         accumulatedElapsedMs = 0L
         activeSegmentStartMs = 0L

@@ -1,7 +1,11 @@
 package com.example.photo.ui.screens.home
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -273,11 +277,17 @@ fun OnboardingGreetingDialog(
                         selectedEmoji = selectedEmoji,
                         showCustomInput = showCustomInput,
                         customInput = customInput,
-                        primaryLabel = "Get Started",
+                        primaryLabel = if (selectedMode == GreetingProvider.EMOJI_MODE_CUSTOM && selectedEmoji.isNotBlank()) {
+                            "Get Started"
+                        } else {
+                            "Auto Get Started"
+                        },
                         secondaryLabel = "← Back",
                         showDots = true,
                         onSelectAuto = {
                             selectedMode = GreetingProvider.EMOJI_MODE_AUTO
+                            selectedEmoji = ""
+                            customInput = ""
                             showCustomInput = false
                         },
                         onToggleCustom = {
@@ -293,13 +303,19 @@ fun OnboardingGreetingDialog(
                             if (single.isNotBlank()) {
                                 selectedMode = GreetingProvider.EMOJI_MODE_CUSTOM
                                 selectedEmoji = single
-                            } else if (selectedMode == GreetingProvider.EMOJI_MODE_CUSTOM) {
+                            } else {
                                 selectedEmoji = ""
+                                selectedMode = GreetingProvider.EMOJI_MODE_AUTO
                             }
                         },
                         onSelectEmoji = { emoji ->
-                            selectedMode = GreetingProvider.EMOJI_MODE_CUSTOM
-                            selectedEmoji = emoji
+                            if (selectedMode == GreetingProvider.EMOJI_MODE_CUSTOM && selectedEmoji == emoji) {
+                                selectedMode = GreetingProvider.EMOJI_MODE_AUTO
+                                selectedEmoji = ""
+                            } else {
+                                selectedMode = GreetingProvider.EMOJI_MODE_CUSTOM
+                                selectedEmoji = emoji
+                            }
                             showCustomInput = false
                         },
                         onSecondaryClick = { step = 0 },
@@ -708,14 +724,22 @@ private fun GreetingEmojiPickerContent(
                     disabledContainerColor = palette.disabledBtnBg,
                     disabledContentColor = palette.disabledBtnText
                 ),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                 modifier = Modifier.height(44.dp)
             ) {
-                Text(
-                    text = primaryLabel,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                AnimatedContent(
+                    targetState = primaryLabel,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "onboardingPrimaryBtnLabel"
+                ) { label ->
+                    Text(
+                        text = label,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 

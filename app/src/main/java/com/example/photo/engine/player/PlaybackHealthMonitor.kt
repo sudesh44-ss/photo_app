@@ -30,13 +30,15 @@ class PlaybackHealthMonitor(
     private var currentEffectiveHeightPx: Int = 0
     private var sourceFps: Float = 30f
     private var isProxyActive: Boolean = false
+    private var isLocalPlayback: Boolean = true
     private var activeSuggestion: LagSuggestion? = null
 
     fun startSession(
         mediaKey: String,
         effectiveHeightPx: Int,
         sourceFps: Float,
-        isProxyActive: Boolean
+        isProxyActive: Boolean,
+        isLocalPlayback: Boolean = true
     ): LagSuggestion? {
         if (activeMediaKey != mediaKey) {
             samples.clear()
@@ -45,6 +47,7 @@ class PlaybackHealthMonitor(
         currentEffectiveHeightPx = effectiveHeightPx
         this.sourceFps = if (sourceFps in 10f..240f) sourceFps else 30f
         this.isProxyActive = isProxyActive
+        this.isLocalPlayback = isLocalPlayback
         if (isProxyActive || effectiveHeightPx < MIN_SUGGESTION_SOURCE_HEIGHT) {
             activeSuggestion = null
         }
@@ -90,10 +93,15 @@ class PlaybackHealthMonitor(
         val thresholdFrames = max(MIN_DROPPED_FRAMES_FLOOR, (expectedFramesInWindow * dropRatioThreshold).roundToInt())
 
         if (totalDropped >= thresholdFrames) {
+            val lagLabel = if (isLocalPlayback) {
+                "Decoder/rendering lag detected • Switch to Smooth ${RECOMMENDED_PROXY_HEIGHT}p"
+            } else {
+                "Playback lag detected • Lower quality to ${RECOMMENDED_PROXY_HEIGHT}p"
+            }
             val suggestion = LagSuggestion(
                 mediaKey = mediaKey,
                 targetHeight = RECOMMENDED_PROXY_HEIGHT,
-                message = "High bitrate lag detected • Switch to Smooth ${RECOMMENDED_PROXY_HEIGHT}p",
+                message = lagLabel,
                 droppedFramesInWindow = totalDropped,
                 thresholdFrames = thresholdFrames
             )

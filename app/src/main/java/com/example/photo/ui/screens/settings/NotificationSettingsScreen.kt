@@ -277,6 +277,45 @@ fun NotificationSettingsScreen(
                 }
             }
 
+            // 2b. Playful Reminders & Glimpse Special Mode Card
+            item(key = "playful_reminders_section") {
+                var playfulEnabled by remember(context) {
+                    mutableStateOf(com.example.photo.engine.notifications.PlayfulNotificationPrefs.isPlayfulEnabled(context))
+                }
+                var specialModeEnabled by remember(context) {
+                    mutableStateOf(com.example.photo.engine.notifications.PlayfulNotificationPrefs.isSpecialModeEnabled(context))
+                }
+                NotificationSectionCard(
+                    title = "Playful Reminders",
+                    modifier = Modifier.alpha(categoryAlpha)
+                ) {
+                    NotificationToggleRow(
+                        title = "Playful Reminders",
+                        subtitle = "Occasional friendly single-line nudges (quiet 10 PM – 9 AM)",
+                        checked = playfulEnabled,
+                        enabled = masterEnabled,
+                        onCheckedChange = { enabled ->
+                            playfulEnabled = enabled
+                            com.example.photo.engine.notifications.PlayfulNotificationPrefs.setPlayfulEnabled(context, enabled)
+                            if (enabled) {
+                                com.example.photo.engine.notifications.PlayfulReminderWorker.schedule(context)
+                            }
+                        }
+                    )
+                    HorizontalDivider(color = colors.border.copy(alpha = 0.55f))
+                    NotificationToggleRow(
+                        title = "Glimpse Special Mode",
+                        subtitle = "Unlocks more frequent witty, naraz, savage & filmy notifications.",
+                        checked = specialModeEnabled && playfulEnabled,
+                        enabled = masterEnabled && playfulEnabled,
+                        onCheckedChange = { enabled ->
+                            specialModeEnabled = enabled
+                            com.example.photo.engine.notifications.PlayfulNotificationPrefs.setSpecialModeEnabled(context, enabled)
+                        }
+                    )
+                }
+            }
+
             // 3. Badge Style Card (Dot | Count | Off + Live Mini-Preview)
             item(key = "notification_badge_style") {
                 val activeBadgeMode = preferences.badgeMode

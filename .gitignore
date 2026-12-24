@@ -19,3 +19,29 @@ keystore.properties
 *.p12
 *.pfx
 apk*
+
+# Local tracking / internal notes (keep on disk only)
+GREETINGS.md
+NOTIFICATIONS.md
+
+# Secrets & env
+.env
+.env.*
+
+# Build outputs & packages
+build/
+app/build/
+*.apk
+*.aab
+*.ap_
+
+# IDE / OS / Compiler caches
+.kotlin/
+Thumbs.db
+*.log
+tmp/
+
+# Website local build artifacts
+website/node_modules/
+website/.next/
+website/out/

@@ -60,7 +60,20 @@ class MomentShareServer(
         return try {
             val socket = ServerSocket(0)
             val port = socket.localPort
-            val ip = detectLocalIpv4Address() ?: "127.0.0.1"
+            val ip = detectLocalIpv4Address()
+            if (ip == null) {
+                runCatching { socket.close() }
+                MomentShareProtocol.updateProgress(
+                    MomentShareProgress(
+                        status = MomentShareStatus.ERROR,
+                        momentTitle = momentTitle,
+                        totalCount = items.size,
+                        isSender = true,
+                        errorMessage = "Turn on Hotspot or connect both phones to the same Wi-Fi"
+                    )
+                )
+                return null
+            }
             val token = UUID.randomUUID().toString().replace("-", "").take(16)
             serverSocket = socket
             sessionToken = token
@@ -300,15 +313,22 @@ class MomentShareServer(
         fun detectLocalIpv4Address(): String? {
             return runCatching {
                 val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+                var fallbackPrivate: String? = null
                 for (intf in interfaces) {
                     if (!intf.isUp || intf.isLoopback) continue
                     for (addr in intf.inetAddresses) {
-                        if (!addr.isLoopbackAddress && addr is Inet4Address) {
-                            return addr.hostAddress
+                        if (addr !is Inet4Address || addr.isLoopbackAddress) continue
+                        val host = addr.hostAddress ?: continue
+                        val name = intf.name.orEmpty().lowercase()
+                        if (name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("rndis")) {
+                            return host
+                        }
+                        if (fallbackPrivate == null && addr.isSiteLocalAddress) {
+                            fallbackPrivate = host
                         }
                     }
                 }
-                null
+                fallbackPrivate
             }.getOrNull()
         }
     }

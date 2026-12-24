@@ -177,10 +177,11 @@ object UniversalPlayerFactory {
     const val SLEEP_MAX_MINUTES = 180
     const val VERTICAL_SWIPE_DRAG_FRACTION = 0.65f
     const val VERTICAL_DOMINANCE_RATIO = 1.3f
-    const val ADAPTIVE_MIN_BUFFER_MS = 15_000
-    const val ADAPTIVE_MAX_BUFFER_MS = 50_000
-    const val ADAPTIVE_PLAYBACK_BUFFER_MS = 1_500
-    const val ADAPTIVE_REBUFFER_MS = 3_000
+    const val ADAPTIVE_MIN_BUFFER_MS = 8_000
+    const val ADAPTIVE_MAX_BUFFER_MS = 20_000
+    const val ADAPTIVE_PLAYBACK_BUFFER_MS = 1_000
+    const val ADAPTIVE_REBUFFER_MS = 2_000
+    const val ADAPTIVE_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
     const val MIN_AUDIO_SYNC_OFFSET_MS = -2_000L
     const val MAX_AUDIO_SYNC_OFFSET_MS = 2_000L
     const val AUDIO_SYNC_STEP_MS = 50L
@@ -193,8 +194,8 @@ object UniversalPlayerFactory {
     val SUPPORTED_VIDEO_EXTENSIONS = setOf(
         "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm",
         "mpeg", "mpg", "3gp", "ts", "mts", "m2ts", "m4v",
-        "vob", "asf", "ogv", "divx", "mxf", "rm", "rmvb",
-        "nut", "dvr-ms"
+        "vob", "asf", "ogg", "ogv", "ogm", "divx", "mxf",
+        "rm", "rmvb", "nut", "dvr-ms"
     )
 
     val PLAYBACK_SPEEDS = listOf(
@@ -424,7 +425,8 @@ object UniversalPlayerFactory {
                 ADAPTIVE_PLAYBACK_BUFFER_MS,
                 ADAPTIVE_REBUFFER_MS
             )
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setTargetBufferBytes(ADAPTIVE_TARGET_BUFFER_BYTES)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -432,8 +434,8 @@ object UniversalPlayerFactory {
             .build()
 
         val extractorsFactory = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
-            .setConstantBitrateSeekingAlwaysEnabled(true)
+            .setConstantBitrateSeekingEnabled(false)
+            .setConstantBitrateSeekingAlwaysEnabled(false)
 
         val trackSelector = DefaultTrackSelector(context)
         val builder = ExoPlayer.Builder(context, renderersFactory)
@@ -442,6 +444,7 @@ object UniversalPlayerFactory {
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
 
         val cloudFactory = cloudOwnerSubId?.takeIf { it.isNotBlank() }?.let { subId ->
             CloudVideoDataSourceFactory(

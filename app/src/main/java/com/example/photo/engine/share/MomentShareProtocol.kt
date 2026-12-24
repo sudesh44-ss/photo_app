@@ -77,8 +77,8 @@ object MomentShareProtocol {
     const val HOST = "moment-share"
     const val NEARBY_HOST = "nearby"
     const val APP_LINK_SCHEME = "https"
-    const val APP_LINK_HOST = "glimpse.app"
-    const val APP_LINK_PATH_PREFIX = "/m/"
+    const val APP_LINK_HOST = "glimpse.sudeshcreation.shop"
+    const val APP_LINK_PATH_PREFIX = "/s/"
     const val DEFAULT_EXPIRY_SECONDS = 300
     const val ICE_TIMEOUT_MS = 10_000L
     const val CHUNK_SIZE_BYTES = 64 * 1024
@@ -94,7 +94,7 @@ object MomentShareProtocol {
     fun buildAppLinkUrl(sessionId: String, token: String): String {
         val encSession = URLEncoder.encode(sessionId, "UTF-8")
         val encToken = URLEncoder.encode(token, "UTF-8")
-        return "$APP_LINK_SCHEME://$APP_LINK_HOST$APP_LINK_PATH_PREFIX$encSession?t=$encToken"
+        return "$APP_LINK_SCHEME://$APP_LINK_HOST$APP_LINK_PATH_PREFIX$encSession#k=$encToken"
     }
 
     fun buildNearbyUri(endpointId: String, token: String): String {
@@ -135,18 +135,20 @@ object MomentShareProtocol {
             )
         }
 
-        // Internet App Link: https://glimpse.app/m/<sessionId>?t=<token> (or #<token>)
+        // Internet App Link: https://glimpse.sudeshcreation.shop/s/<sessionId>#k=<token> (or legacy ?t=<token>)
         val prefix = "$APP_LINK_SCHEME://$APP_LINK_HOST$APP_LINK_PATH_PREFIX"
         if (text.startsWith(prefix, ignoreCase = true)) {
             val rest = text.substring(prefix.length)
             val hashPart = rest.substringAfter('#', "")
+            val hashParams = parseQueryMap(hashPart)
             val beforeHash = rest.substringBefore('#')
             val rawSessionId = beforeHash.substringBefore('?').trim('/')
             val query = beforeHash.substringAfter('?', "")
             val params = parseQueryMap(query)
-            val token = params["t"]?.takeIf { it.length >= 6 }
+            val token = hashParams["k"]?.takeIf { it.length >= 6 }
+                ?: params["t"]?.takeIf { it.length >= 6 }
                 ?: params["token"]?.takeIf { it.length >= 6 }
-                ?: hashPart.takeIf { it.length >= 6 }
+                ?: hashPart.takeIf { it.length >= 6 && !it.contains('=') }
                 ?: return null
             val sessionId = runCatching { URLDecoder.decode(rawSessionId, "UTF-8") }
                 .getOrDefault(rawSessionId)

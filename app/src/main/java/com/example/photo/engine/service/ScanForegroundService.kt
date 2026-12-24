@@ -99,7 +99,11 @@ class ScanForegroundService : Service() {
             }
         }
 
-        return START_NOT_STICKY
+        return if (action == ACTION_START || action == ACTION_RESUME) {
+            START_STICKY
+        } else {
+            START_NOT_STICKY
+        }
     }
 
     private fun promoteToForeground(progress: com.example.photo.model.ScanProgressInfo) {
@@ -208,6 +212,13 @@ class ScanForegroundService : Service() {
         notificationManager?.cancel(ScanNotificationHelper.NOTIFICATION_ID)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15+ dataSync FGS timeout: persist checkpoint cleanly before stopping.
+        val coordinator = ScanCoordinator.getInstance(this)
+        coordinator.persistCurrentState()
+        stopForegroundAndSelf()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

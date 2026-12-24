@@ -53,24 +53,10 @@ object RealVideoQualitySurface {
             nativeWidth = nativeWidth,
             nativeHeight = nativeHeight
         )
-        val textureView = videoSurfaceView as? TextureView
-        if (textureView != null && targetW > 0 && targetH > 0) {
-            runCatching {
-                textureView.surfaceTexture?.setDefaultBufferSize(targetW, targetH)
-            }
-        }
+        // Do NOT mutate active SurfaceTexture buffer sizes or attach GPU RenderEffect blur
+        // during live playback — it stalls/flickers BufferQueue frames and increases EGL/GL pressure.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && videoSurfaceView != null) {
-            if (!isInPip && blurRadiusPx > 0.1f) {
-                videoSurfaceView.setRenderEffect(
-                    AndroidRenderEffect.createBlurEffect(
-                        blurRadiusPx,
-                        blurRadiusPx,
-                        Shader.TileMode.CLAMP
-                    )
-                )
-            } else {
-                videoSurfaceView.setRenderEffect(null)
-            }
+            runCatching { videoSurfaceView.setRenderEffect(null) }
         }
         return targetW to targetH
     }

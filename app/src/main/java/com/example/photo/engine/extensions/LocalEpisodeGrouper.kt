@@ -73,12 +73,19 @@ object LocalEpisodeGrouper {
         val seasonRegexes = config.seasonEpisodeRegexes.mapNotNull { pattern ->
             runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
         }
-        val episodeRegexes = config.episodeOnlyRegexes.mapNotNull { pattern ->
+        val episodePatterns = (listOf(
+            "^(.*?)[._ \\-\u2013\u2014:]+(?:[Cc]hapter|[Cc]h)[._ \\-]*(\\d{1,3})",
+            "^(.*?)[._ \\-\u2013\u2014:]+(?:[Ee]p|[Ee]pisode|[Pp]art)[._ \\-]*(\\d{1,3})"
+        ) + config.episodeOnlyRegexes).distinct()
+        val episodeRegexes = episodePatterns.mapNotNull { pattern ->
             runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
         }
 
         val currentMeta = parseMeta(currentVideo, config, seasonRegexes, episodeRegexes)
-            ?: return emptyMap()
+        if (currentMeta == null) {
+            android.util.Log.d("LocalEpisodesExt", "No series/folder match for '${currentVideo.filename}'")
+            return emptyMap()
+        }
 
         val candidates = allVideos
             .asSequence()
@@ -93,6 +100,10 @@ object LocalEpisodeGrouper {
             for (video in candidates) {
                 val meta = parseMeta(video, config, seasonRegexes, episodeRegexes) ?: continue
                 if (meta.seriesKey == currentMeta.seriesKey) {
+                    android.util.Log.d(
+                        "LocalEpisodesExt",
+                        "MATCH '${video.filename}' -> series='${meta.seriesKey}' S${meta.seasonNumber}E${meta.episodeNumber}"
+                    )
                     add(video to meta)
                 }
             }
@@ -129,11 +140,17 @@ object LocalEpisodeGrouper {
             }
         }
 
-        return if (config.hideMissingEpisodes) {
+        val finalMap = if (config.hideMissingEpisodes) {
             result.filterValues { it.isNotEmpty() }
         } else {
             result
         }
+        android.util.Log.d(
+            "LocalEpisodesExt",
+            "video='${currentVideo.filename}' seriesKey='${currentMeta.seriesKey}' " +
+                "seasons=${finalMap.keys} totalMatched=${finalMap.values.sumOf { it.size }}"
+        )
+        return finalMap
     }
 
     fun resolvePrevNext(
@@ -154,7 +171,13 @@ object LocalEpisodeGrouper {
         seasonRegexes: List<Regex>,
         episodeRegexes: List<Regex>
     ): ParsedEpisodeMeta? {
-        val baseName = video.filename.substringBeforeLast('.', video.filename)
+        val normalizedName = video.filename
+            .substringBeforeLast('.', video.filename)
+            .substringBefore('|')
+            .substringBefore('｜')
+            .replace('：', ':')
+            .trim()
+        val baseName = normalizedName.ifBlank { video.filename.substringBeforeLast('.', video.filename) }
 
         for (regex in seasonRegexes) {
             val match = regex.find(baseName) ?: continue

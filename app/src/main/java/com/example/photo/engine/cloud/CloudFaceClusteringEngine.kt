@@ -394,29 +394,28 @@ class CloudFaceClusteringEngine(
         } catch (_: Throwable) {
             return OcrBoxMetrics()
         }
-        return try {
-            suspendCancellableCoroutine { cont ->
-                val input = InputImage.fromBitmap(cropBitmap, 0)
-                textRecognizer.process(input)
-                    .addOnSuccessListener { result ->
-                        val boxes = result.textBlocks.mapNotNull { block ->
-                            block.boundingBox?.let { r ->
-                                PixelBox(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
-                            }
+        return suspendCancellableCoroutine { cont ->
+            val input = InputImage.fromBitmap(cropBitmap, 0)
+            textRecognizer.process(input)
+                .addOnSuccessListener { result ->
+                    val boxes = result.textBlocks.mapNotNull { block ->
+                        block.boundingBox?.let { r ->
+                            PixelBox(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
                         }
-                        val ratio = HighPrecisionFaceEngine.computeOcrBlockOverlapRatio(
-                            faceBox = PixelBox(0f, 0f, cropW.toFloat(), cropH.toFloat()),
-                            textBoxes = boxes
-                        )
-                        val wordCount = RealHumanFaceValidator.countOcrWords(result.text)
-                        if (cont.isActive) cont.resume(OcrBoxMetrics(ratio, wordCount))
                     }
-                    .addOnFailureListener {
-                        if (cont.isActive) cont.resume(OcrBoxMetrics())
-                    }
-            }
-        } finally {
-            if (!cropBitmap.isRecycled) cropBitmap.recycle()
+                    val ratio = HighPrecisionFaceEngine.computeOcrBlockOverlapRatio(
+                        faceBox = PixelBox(0f, 0f, cropW.toFloat(), cropH.toFloat()),
+                        textBoxes = boxes
+                    )
+                    val wordCount = RealHumanFaceValidator.countOcrWords(result.text)
+                    if (cont.isActive) cont.resume(OcrBoxMetrics(ratio, wordCount))
+                }
+                .addOnFailureListener {
+                    if (cont.isActive) cont.resume(OcrBoxMetrics())
+                }
+                .addOnCompleteListener {
+                    if (!cropBitmap.isRecycled) cropBitmap.recycle()
+                }
         }
     }
 
@@ -428,10 +427,17 @@ class CloudFaceClusteringEngine(
         val gender: FaceGender
     )
 
-    private suspend fun detectFacesSuspend(bitmap: Bitmap) =
-        suspendCancellableCoroutine { cont ->
-            faceDetector.process(InputImage.fromBitmap(bitmap, 0))
+    private suspend fun detectFacesSuspend(bitmap: Bitmap): List<com.google.mlkit.vision.face.Face> {
+        val safeCopy = try {
+            bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, false)
+        } catch (_: Throwable) {
+            return emptyList()
+        } ?: return emptyList()
+        return suspendCancellableCoroutine { cont ->
+            faceDetector.process(InputImage.fromBitmap(safeCopy, 0))
                 .addOnSuccessListener { faces -> if (cont.isActive) cont.resume(faces) }
                 .addOnFailureListener { if (cont.isActive) cont.resume(emptyList()) }
+                .addOnCompleteListener { if (!safeCopy.isRecycled) safeCopy.recycle() }
         }
+    }
 }

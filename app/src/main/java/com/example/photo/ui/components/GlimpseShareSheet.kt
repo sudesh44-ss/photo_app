@@ -871,67 +871,69 @@ fun GlimpseShareSheet(
                         text = if (activeQr.isLanReachable) {
                             "Scan this QR code from any nearby phone on the same Wi-Fi or Hotspot to download instantly."
                         } else {
-                            "Connect both phones to the same Wi-Fi or turn on Hotspot, then scan to transfer offline."
+                            "Turn on Hotspot or connect both phones to the same Wi-Fi"
                         },
                         color = colors.textSecondary,
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(210.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color.White)
-                            .padding(14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val n = activeQr.qrMatrix.size
-                            val cell = size.width / n.toFloat()
-                            for (y in 0 until n) {
-                                for (x in 0 until n) {
-                                    if (activeQr.qrMatrix[x, y]) {
-                                        drawRect(
-                                            color = Color.Black,
-                                            topLeft = Offset(x * cell, y * cell),
-                                            size = Size(cell + 0.5f, cell + 0.5f)
-                                        )
+                    if (activeQr.isLanReachable && activeQr.shareUrl.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .size(210.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color.White)
+                                .padding(14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val n = activeQr.qrMatrix.size
+                                val cell = size.width / n.toFloat()
+                                for (y in 0 until n) {
+                                    for (x in 0 until n) {
+                                        if (activeQr.qrMatrix[x, y]) {
+                                            drawRect(
+                                                color = Color.Black,
+                                                topLeft = Offset(x * cell, y * cell),
+                                                size = Size(cell + 0.5f, cell + 0.5f)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(cardBg)
-                            .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
-                            .clickable {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("QR Share URL", activeQr.shareUrl))
-                                Toast.makeText(context, "Copied local transfer URL", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = activeQr.shareUrl,
-                            color = colors.textPrimary,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
-                            contentDescription = "Copy URL",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("QR Share URL", activeQr.shareUrl))
+                                    Toast.makeText(context, "Copied local transfer URL", Toast.LENGTH_SHORT).show()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = activeQr.shareUrl,
+                                color = colors.textPrimary,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = "Copy URL",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
             },

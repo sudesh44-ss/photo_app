@@ -1,6 +1,7 @@
 package com.example.photo.ui.screens.collections
 
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.GifBox
 import androidx.compose.material.icons.rounded.StickyNote2
 
 import android.graphics.Bitmap
@@ -180,6 +181,8 @@ fun CollectionsScreen(
     largeVideosTotalBytes: Long = 0L,
     onNavigateToSavedNotes: () -> Unit = {},
     savedNotesCount: Int = 0,
+    onNavigateToGifs: () -> Unit = {},
+    gifsCount: Int = 0,
     onCreateCollection: (String, String) -> Unit,
     onCreateCollectionWithItems: (String, String, Set<Long>) -> Unit = { name, desc, _ ->
         onCreateCollection(name, desc)
@@ -968,6 +971,18 @@ fun CollectionsScreen(
                                     accentColor = Color(0xFF2DD4BF),
                                     lightIconTint = Color(0xFF0D9488),
                                     onClick = onNavigateToSavedNotes,
+                                    modifier = Modifier.width(168.dp)
+                                )
+                            }
+                            item(key = "col_gifs") {
+                                SmartSystemCollectionCard(
+                                    title = "GIFs",
+                                    subtitle = "Animated GIF images",
+                                    itemCount = gifsCount,
+                                    icon = Icons.Rounded.GifBox,
+                                    accentColor = Color(0xFFF472B6),
+                                    lightIconTint = Color(0xFFDB2777),
+                                    onClick = onNavigateToGifs,
                                     modifier = Modifier.width(168.dp)
                                 )
                             }

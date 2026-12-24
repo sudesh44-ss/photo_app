@@ -357,14 +357,23 @@ object QrShareServerEngine {
     ): QrLocalShareSession? = withContext(Dispatchers.IO) {
         val targetUri = payload.uris.firstOrNull() ?: return@withContext null
         val targetFile = payload.preparedFiles.firstOrNull()?.takeIf { it.exists() }
-        val server = runCatching { ServerSocket(0) }.getOrNull() ?: return@withContext null
-        val running = AtomicBoolean(true)
-
-        val lanIp = findLocalIpv4Address()
-        val host = lanIp ?: "127.0.0.1"
         val safeFilename = payload.primaryFilename.ifBlank { "glimpse_share" }
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val shareUrl = "http://$host:${server.localPort}/$safeFilename"
+
+        val lanIp = findLocalIpv4Address()
+        if (lanIp == null) {
+            return@withContext QrLocalShareSession(
+                shareUrl = "",
+                qrMatrix = QrMatrixEncoder.encode("glimpse://offline"),
+                filename = safeFilename,
+                isLanReachable = false,
+                closeHandle = {}
+            )
+        }
+
+        val server = runCatching { ServerSocket(0) }.getOrNull() ?: return@withContext null
+        val running = AtomicBoolean(true)
+        val shareUrl = "http://$lanIp:${server.localPort}/$safeFilename"
         val qrMatrix = QrMatrixEncoder.encode(shareUrl)
 
         thread(start = true, isDaemon = true, name = "GlimpseQrShareHttp") {
@@ -380,7 +389,7 @@ object QrShareServerEngine {
             shareUrl = shareUrl,
             qrMatrix = qrMatrix,
             filename = safeFilename,
-            isLanReachable = lanIp != null,
+            isLanReachable = true,
             closeHandle = {
                 running.set(false)
                 runCatching { server.close() }

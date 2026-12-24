@@ -71,6 +71,7 @@ sealed class Screen : Serializable {
     object BlurryPhotos : Screen()
     object LargeVideos : Screen()
     object SavedNotes : Screen()
+    object Gifs : Screen()
     object PhotosViewSettings : Screen()
     object PhotoGridPlaybackSettings : Screen()
     object MemoriesSettings : Screen()

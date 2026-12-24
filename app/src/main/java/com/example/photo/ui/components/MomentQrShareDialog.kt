@@ -151,12 +151,20 @@ fun MomentQrShareDialog(
         }
     }
 
-    val qrBitmap = remember(p2pQrUrl) {
-        QrCodeEncoder.encodeToBitmap(p2pQrUrl.ifBlank { "https://glimpse.app" }, pixelSize = 512)
+    val isOnlineMode = shareMode == MomentShareMode.ONLINE_ANY_DISTANCE
+    val effectiveShareUrl = if (isOnlineMode) {
+        sessionShareUrl.ifBlank { p2pQrUrl }
+    } else {
+        p2pQrUrl
+    }
+    val qrBitmap = remember(effectiveShareUrl) {
+        QrCodeEncoder.encodeToBitmap(
+            effectiveShareUrl.ifBlank { "https://glimpse.sudeshcreation.shop" },
+            pixelSize = 512
+        )
     }
     val isExpired = sessionStatus == MomentShareStatus.EXPIRED ||
         transferProgress.status == MomentShareStatus.EXPIRED
-    val isOnlineMode = shareMode == MomentShareMode.ONLINE_ANY_DISTANCE
 
     GlimpseAlertDialog(
         onDismissRequest = onDismiss,
@@ -357,7 +365,7 @@ fun MomentQrShareDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         if (isOnlineMode) {
-                            val displayLink = sessionShareUrl.ifBlank { p2pQrUrl }
+                            val displayLink = effectiveShareUrl
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

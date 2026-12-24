@@ -45,7 +45,7 @@ data class BuildTapOutcome(
  * Add new models, extraction pipelines, or engine updates here and DevelopmentScreen renders them automatically.
  */
 object DevelopmentRegistry {
-    const val ENGINE_BUILD_NUMBER = "7.1"
+    const val ENGINE_BUILD_NUMBER = "7.2"
     const val REQUIRED_BUILD_TAPS = 6
     const val TAP_WINDOW_MS = 1_500L
 

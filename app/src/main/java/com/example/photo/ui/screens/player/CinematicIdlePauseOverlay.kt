@@ -368,7 +368,7 @@ fun CinematicIdlePauseOverlay(
         ) {
             Column(
                 modifier = if (isLandscape) {
-                    Modifier.fillMaxWidth(0.42f)
+                    Modifier.fillMaxWidth(0.36f)
                 } else {
                     Modifier.fillMaxWidth(0.68f)
                 },
