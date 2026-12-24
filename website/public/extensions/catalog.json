@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-24",
+  "updatedAt": "2026-12-25",
   "extensions": [
     {
       "id": "video_title_tvmaze",
       "packageId": "com.glimpse.video.title.tvmaze",
       "title": "Clean Video Title (TVMaze)",
-      "version": "1.0.0",
-      "sizeLabel": "614 Bytes",
+      "version": "2.0.0",
+      "sizeLabel": "5.6 KB",
       "type": "VIDEO_TITLE",
       "requiresInternet": true,
       "badgeLabel": "Uses Internet when enabled",
@@ -28,8 +28,8 @@
       "id": "video_episodes_local",
       "packageId": "com.glimpse.video.episodes.local",
       "title": "Local Seasons & Episodes",
-      "version": "1.0.0",
-      "sizeLabel": "100% Offline",
+      "version": "2.0.0",
+      "sizeLabel": "6.6 KB",
       "type": "VIDEO_EPISODES",
       "requiresInternet": false,
       "badgeLabel": "100% Offline",
