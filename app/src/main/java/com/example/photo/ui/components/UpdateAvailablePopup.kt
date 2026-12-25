@@ -54,6 +54,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import coil.compose.AsyncImage
 import com.example.photo.engine.update.GitHubReleaseInfo
+import com.example.photo.ui.screens.settings.RichReleaseNotesContent
 
 sealed interface ChangelogBlock {
     data class Image(val url: String) : ChangelogBlock
@@ -193,9 +194,6 @@ fun UpdateAvailablePopup(
         val raw = release.tagName.trim().ifBlank { release.versionName.trim() }
         if (raw.startsWith("v", ignoreCase = true)) raw else "v$raw"
     }
-    val changelogBlocks = remember(release.releaseNotes) {
-        parseChangelog(release.releaseNotes)
-    }
 
     Dialog(
         onDismissRequest = { if (!isForceUpdate) onDismiss() },
@@ -298,7 +296,7 @@ fun UpdateAvailablePopup(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    if (changelogBlocks.isEmpty()) {
+                    if (release.releaseNotes.isBlank()) {
                         Text(
                             text = "A newer version of Glimpse is ready to install with improvements and bug fixes.",
                             color = Color(0xCCFFFFFF),
@@ -306,62 +304,17 @@ fun UpdateAvailablePopup(
                             lineHeight = 18.sp
                         )
                     } else {
-                        changelogBlocks.forEachIndexed { index, block ->
-                            when (block) {
-                                is ChangelogBlock.Image -> {
-                                    ChangelogBannerImage(
-                                        url = block.url,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 12.dp, bottom = 14.dp)
-                                    )
-                                }
-                                is ChangelogBlock.Heading -> {
-                                    Text(
-                                        text = formatInlineMarkdown(block.text, boldColor = UpdateCoralAccent),
-                                        color = UpdateCoralAccent,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(
-                                            top = if (index == 0) 4.dp else 14.dp,
-                                            bottom = 6.dp
-                                        )
-                                    )
-                                }
-                                is ChangelogBlock.Bullet -> {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 2.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Text(
-                                            text = "•",
-                                            color = Color(0xE6FFFFFF),
-                                            fontSize = 12.sp,
-                                            lineHeight = 17.sp,
-                                            modifier = Modifier.width(12.dp)
-                                        )
-                                        Text(
-                                            text = formatInlineMarkdown(block.text, boldColor = Color.White),
-                                            color = Color(0xE6FFFFFF),
-                                            fontSize = 12.sp,
-                                            lineHeight = 17.sp,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                                is ChangelogBlock.Paragraph -> {
-                                    Text(
-                                        text = formatInlineMarkdown(block.text, boldColor = Color.White),
-                                        color = Color(0xCCFFFFFF),
-                                        fontSize = 13.sp,
-                                        lineHeight = 18.sp,
-                                        modifier = Modifier.padding(vertical = 3.dp)
-                                    )
-                                }
-                            }
-                        }
+                        RichReleaseNotesContent(
+                            rawNotes = release.releaseNotes,
+                            headingColor = UpdateCoralAccent,
+                            boldColor = Color.White,
+                            textColor = Color(0xCCFFFFFF),
+                            codeBgOverride = Color(0x26FFFFFF),
+                            tableHeaderBgOverride = Color(0x1EFFFFFF),
+                            tableSurfaceBgOverride = Color(0x14FFFFFF),
+                            borderColorOverride = UpdateChangelogBorder,
+                            showImages = true
+                        )
                     }
                 }
 

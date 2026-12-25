@@ -1026,10 +1026,16 @@ private fun MarkdownTableCard(
     table: RichNoteBlock.Table,
     boldColor: Color,
     textColor: Color,
-    codeBg: Color
+    codeBg: Color,
+    headerBgOverride: Color? = null,
+    surfaceBgOverride: Color? = null,
+    borderColorOverride: Color? = null
 ) {
     val colors = LocalAppColors.current
-    val headerBg = if (colors.isDark) Color(0x1EFFFFFF) else Color(0x0D000000)
+    val headerBg = headerBgOverride ?: if (colors.isDark) Color(0x1EFFFFFF) else Color(0x0D000000)
+    val surfaceBg = surfaceBgOverride ?: colors.surfaceElevated.copy(alpha = 0.55f)
+    val borderColor = borderColorOverride ?: colors.border.copy(alpha = 0.85f)
+    val dividerColor = borderColorOverride?.copy(alpha = 0.5f) ?: colors.border.copy(alpha = 0.6f)
     val useHorizontalScroll = table.headers.size > 3
     val colWeights = remember(table.headers) {
         if (table.headers.size == 2) listOf(1.15f, 1f) else List(table.headers.size) { 1f }
@@ -1064,7 +1070,7 @@ private fun MarkdownTableCard(
                 }
             }
             table.rows.forEach { row ->
-                HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
+                HorizontalDivider(color = dividerColor)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1099,8 +1105,8 @@ private fun MarkdownTableCard(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(colors.surfaceElevated.copy(alpha = 0.55f))
-            .border(1.dp, colors.border.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+            .background(surfaceBg)
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
     ) {
         if (useHorizontalScroll) {
             Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
@@ -1113,10 +1119,24 @@ private fun MarkdownTableCard(
 }
 
 @Composable
-private fun RichReleaseNotesContent(rawNotes: String) {
+internal fun RichReleaseNotesContent(
+    rawNotes: String,
+    headingColor: Color? = null,
+    boldColor: Color? = null,
+    textColor: Color? = null,
+    codeBgOverride: Color? = null,
+    tableHeaderBgOverride: Color? = null,
+    tableSurfaceBgOverride: Color? = null,
+    borderColorOverride: Color? = null,
+    showImages: Boolean = true
+) {
     val colors = LocalAppColors.current
+    val resolvedBold = boldColor ?: colors.textPrimary
+    val resolvedHeading = headingColor ?: resolvedBold
+    val resolvedText = textColor ?: colors.textSecondary
     val (blocks, imageUrls) = remember(rawNotes) { parseRichReleaseNotes(rawNotes) }
-    val codeBg = if (colors.isDark) Color(0x26FFFFFF) else Color(0x14000000)
+    val codeBg = codeBgOverride ?: if (colors.isDark) Color(0x26FFFFFF) else Color(0x14000000)
+    val resolvedBorder = borderColorOverride ?: colors.border.copy(alpha = 0.6f)
     var fullscreenImageUrl by remember { mutableStateOf<String?>(null) }
 
     fullscreenImageUrl?.let { url ->
@@ -1149,9 +1169,9 @@ private fun RichReleaseNotesContent(rawNotes: String) {
             when (block) {
                 is RichNoteBlock.Heading -> {
                     Text(
-                        text = formatInlineMarkdown(block.text, colors.textPrimary, codeBg, baseBold = true),
+                        text = formatInlineMarkdown(block.text, resolvedHeading, codeBg, baseBold = true),
                         style = MaterialTheme.typography.titleSmall.copy(
-                            color = colors.textPrimary,
+                            color = resolvedHeading,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         ),
@@ -1171,16 +1191,16 @@ private fun RichReleaseNotesContent(rawNotes: String) {
                         Text(
                             text = if (block.isSubBullet) "◦" else "•",
                             style = MaterialTheme.typography.bodySmall.copy(
-                                color = colors.textSecondary,
+                                color = resolvedText,
                                 fontSize = 13.sp,
                                 lineHeight = 19.sp
                             ),
                             modifier = Modifier.width(12.dp)
                         )
                         Text(
-                            text = formatInlineMarkdown(block.text, colors.textPrimary, codeBg),
+                            text = formatInlineMarkdown(block.text, resolvedBold, codeBg),
                             style = MaterialTheme.typography.bodySmall.copy(
-                                color = colors.textSecondary,
+                                color = resolvedText,
                                 fontSize = 13.sp,
                                 lineHeight = 19.sp
                             ),
@@ -1190,9 +1210,9 @@ private fun RichReleaseNotesContent(rawNotes: String) {
                 }
                 is RichNoteBlock.Paragraph -> {
                     Text(
-                        text = formatInlineMarkdown(block.text, colors.textPrimary, codeBg),
+                        text = formatInlineMarkdown(block.text, resolvedBold, codeBg),
                         style = MaterialTheme.typography.bodySmall.copy(
-                            color = colors.textSecondary,
+                            color = resolvedText,
                             fontSize = 13.sp,
                             lineHeight = 19.sp
                         )
@@ -1205,7 +1225,7 @@ private fun RichReleaseNotesContent(rawNotes: String) {
                             .padding(vertical = 4.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(codeBg)
-                            .border(1.dp, colors.border.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .border(1.dp, resolvedBorder, RoundedCornerShape(10.dp))
                             .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
@@ -1213,7 +1233,7 @@ private fun RichReleaseNotesContent(rawNotes: String) {
                             text = block.code,
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = FontFamily.Monospace,
-                                color = colors.textPrimary,
+                                color = resolvedBold,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp
                             )
@@ -1223,15 +1243,18 @@ private fun RichReleaseNotesContent(rawNotes: String) {
                 is RichNoteBlock.Table -> {
                     MarkdownTableCard(
                         table = block,
-                        boldColor = colors.textPrimary,
-                        textColor = colors.textSecondary,
-                        codeBg = codeBg
+                        boldColor = resolvedBold,
+                        textColor = resolvedText,
+                        codeBg = codeBg,
+                        headerBgOverride = tableHeaderBgOverride,
+                        surfaceBgOverride = tableSurfaceBgOverride,
+                        borderColorOverride = borderColorOverride
                     )
                 }
             }
         }
 
-        if (imageUrls.isNotEmpty()) {
+        if (showImages && imageUrls.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "Previews",
